@@ -136,14 +136,17 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 |                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target;     |
 |                              | `full`: those whose targets refuse to start one, with what each said)                           |
 | `POST /v1/coming`            | say a run, and the jobs it is still to queue, held by its connection (› Jobs to come)           |
-| `POST /v1/coming/{id}`       | these are its jobs to come now                                                                  |
+|                              | (`how`: what finishes it once its process is gone; `goesOn`: it goes on with the run `id`; 409  |
+|                              | when another process does)                                                                      |
+| `POST /v1/coming/{id}`       | these are its jobs to come now; `over` when it ends by itself                                   |
+| `GET /v1/runs/{id}`          | a run that isn't over, its jobs and what they gave (› A run whose process is gone)              |
 | `GET /v1/commits/{sha}`      | a commit's jobs and runs: whether each goes on, and what it has left (› Waiting for a commit)   |
 | `GET /v1/jobs/{id}`          | one job                                                                                         |
 | `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
 |                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
 |                              | (optional: `locks`, a list of names: it runs only when no running job holds one)                |
 |                              | (optional: `locksOn`, such lists by target, for that target only: `{"local": ["db"]}`)          |
-|                              | (optional: `dirty`, true when its working tree has changes to tracked files)                    |
+|                              | (optional: `dirty`, true when its working tree has changes to tracked files; `run`, its run)    |
 | `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
 | `POST /v1/jobs/{id}/take`    | `{"token": "…"}`: its run takes back a job of an agent before this one, as a stream like `POST` |

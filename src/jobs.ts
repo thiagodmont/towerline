@@ -1,12 +1,12 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { ACTIONS, type ActionUse } from "./actions.ts";
 import type { AgentInfo, CommitHere } from "./api.ts";
-import { gitWith } from "./checkout.ts";
+import { gitWith, lock } from "./checkout.ts";
 import type { Io } from "./cli.ts";
 import { AgentClient, ensureAgent } from "./client.ts";
-import { type Given, TELL_MS, Telling } from "./coming.ts";
+import { type Given, type RunHow, TELL_MS, Telling } from "./coming.ts";
 import { type Config, readConfig } from "./config.ts";
 import { type ContainSpec, noContainers } from "./container.ts";
 import {
@@ -73,6 +73,7 @@ import {
 import type { JobResult, StepsSpec } from "./steps.ts";
 import type { StopSignal, System } from "./system.ts";
 import { cloudTargetKind } from "./targets.ts";
+import { Before, type EndedBefore, holdOf, letGo } from "./unfinished.ts";
 import {
   blockersOn,
   type Entry,
@@ -839,6 +840,10 @@ interface Run {
   gave(name: string, given: Given): void;
   /** What passed already for its commit (`reusedOf`). */
   given: ReadonlyMap<string, Given>;
+  /** The run it goes on with, whose process is gone (`--finish`). */
+  before: Before | undefined;
+  /** Its id, when the agent hears of it. */
+  id: string | undefined;
   /** Whether it was asked for this job by name, rather than for one that needs it. */
   asked(key: string): boolean;
   /** Whether another of its jobs needs this one. */
@@ -943,13 +948,19 @@ export async function runList(
     for (const job of its) if (!planned.has(job.key)) planned.set(job.key, job);
     asked.push(its.map((job) => job.key));
   }
-  // What passed for this commit isn't run again, nor what only that needed.
-  const given = await reusedOf(options, dir, { ...sys, cwd: root });
-  const run = new Set(stillRun(keys, [...planned.values()], given).map((job) => job.key));
+  const before = options.finish === undefined ? undefined : await Before.of(dir, options.finish);
+  // What passed for this commit isn't run again, nor what only that needed. A run that goes on with another has its jobs,
+  // however they ended (each as it is come to), and what those gave: not those that a later run made pass.
+  const reused = await reusedOf(options, dir, { ...sys, cwd: root });
+  const given = new Map([...reused].filter(([key]) => before?.isOver(key) !== true));
+  for (const [name, its] of Object.entries(before?.results ?? {})) given.set(name, its);
+  const done = (key: string) => before !== undefined && Object.hasOwn(before.results, key);
+  const run = new Set(stillRun(keys, [...planned.values()], given).flatMap(({ key }) => (done(key) ? [] : [key])));
   for (const key of [...planned.keys()]) if (!run.has(key)) planned.delete(key);
   for (const found of plans) {
-    // Of those that run: where one that passed already would go is of no matter.
-    const its = { ...found, jobs: found.jobs.filter((job) => run.has(job.key)) };
+    // Of those that run: where one that ended already would go is of no matter.
+    if (found.command !== undefined && before?.isOver(found.command)) continue;
+    const its = { ...found, jobs: found.jobs.filter(({ key }) => run.has(key) && before?.isOver(key) !== true) };
     const misplaced = await misplacement(its, options, dir, sys, background !== undefined, (text) => notes.add(text));
     if (misplaced === undefined) continue;
     say(misplaced);
@@ -958,6 +969,14 @@ export async function runList(
   for (const text of notes) say(text);
   for (const { key, job } of planned.values()) for (const note of job?.notes ?? []) say(`${key}: note: ${note}`);
 
+  // One in the background can be finished once its process is gone: told by a lock, which that lets go of.
+  const id = options.finish ?? crypto.randomUUID();
+  const lasts = background !== undefined && options.args !== undefined;
+  const holds = lasts ? holdsOn(paths(dir).going, id) : undefined;
+  if (options.finish !== undefined && holds === undefined) {
+    say("the run it is to go on with is there still, or its lock can't be taken: left to itself");
+    return RUN_EXIT.failed;
+  }
   let signal: StopSignal | undefined;
   const stopping = new AbortController();
   const off = sys.onSignal((heard) => {
@@ -990,10 +1009,10 @@ export async function runList(
   let made: Awaited<ReturnType<typeof madeFor>> | undefined;
   /** Those that ran changes of the working tree, or another commit, made since then: they say nothing of its commit. */
   const changed = new Set<string>();
-  const allowed: string[] = [];
+  const allowed: string[] = [...(before?.allowed ?? [])];
   /** What its jobs gave, for a run that reuses it. */
-  const results: Record<string, Given> = {};
-  let size = 0;
+  const results: Record<string, Given> = { ...before?.results };
+  let size = Object.values(results).reduce((sum, its) => sum + JSON.stringify(its).length, 0);
   const keep = (name: string, its: Given) => {
     const more = JSON.stringify(its).length;
     if (more > GIVEN_MOST || size + more > RESULTS_MOST) return;
@@ -1015,23 +1034,41 @@ export async function runList(
     unsettled.delete(key);
     if ((result === "success" || result === "skipped") && some === undefined) keep(key, { result, outputs });
   };
+  /** How the agent goes on with it, were its process gone: only for one in the background, which nobody sits at. */
+  const how: RunHow | undefined = lasts
+    ? {
+        args: options.args as string[],
+        // A folder that has a working tree: git's own, which a bare repository's worktrees have, runs none of its jobs.
+        root: background?.from?.repo ?? root,
+      }
+    : undefined;
+  const saysItself = async () => {
+    const [found, dirty] = await Promise.all([madeFor(options, at), background === undefined ? hasChanges(at) : false]);
+    made = found;
+    return {
+      project: options.project ?? projectOf(root),
+      ...found,
+      ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
+      ...(dirty ? { dirty } : {}),
+      planned: [...planned.keys()].flatMap(namesOf),
+      ...(how === undefined ? {} : { how }),
+      ...(options.replace === undefined ? {} : { replaces: true }),
+      ...(options.finish === undefined ? {} : { goesOn: true }),
+    };
+  };
+  /** The agent took it for gone, and has another process go on with it: this one queues nothing more. */
+  let taken = false;
   // In the slot of the job that started them, its jobs are none of the queue's.
   const telling =
     sys.env.TOWERLINE_JOB && background === undefined
       ? undefined
-      : new Telling(paths(dir).socket, async () => {
-          const [found, dirty] = await Promise.all([
-            madeFor(options, at),
-            background === undefined ? hasChanges(at) : false,
-          ]);
-          made = found;
-          return {
-            project: options.project ?? projectOf(root),
-            ...found,
-            ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
-            ...(dirty ? { dirty } : {}),
-            planned: [...planned.keys()].flatMap(namesOf),
-          };
+      : new Telling(paths(dir).socket, saysItself, {
+          id,
+          taken: () => {
+            if (how === undefined) return;
+            say("the agent took this run for gone, and another goes on with it: it queues no other job");
+            taken = true;
+          },
         });
   /** What it hasn't settled, by the names its jobs have in the queue, the failures it allows, and what its jobs gave. */
   const now = () => ({
@@ -1039,23 +1076,22 @@ export async function runList(
     allowed: [...allowed],
     results: { ...results },
   });
-  /** Says the jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
-  const tellToCome = () => {
-    const over = signal !== undefined || replaced || broken !== undefined;
-    return telling?.say({
-      jobs: [...(over ? [] : left)].flatMap(({ key, needs, settings, job, inTurn }) => {
-        const needed = needs.filter((name) => !ended.has(name));
-        const after = needed.length > 0 ? needed : inTurn && here !== undefined ? [here.key] : [];
-        if (after.length === 0) return [];
-        return {
-          name: key,
-          targets: placesOf({ key, settings, ...(job === undefined ? {} : { job }) }, options, sys),
-          after: after.map((name) => ({ name, jobs: queuedAs.get(name) ?? [] })),
-        };
-      }),
-      ...now(),
+  /** Whether it queues no other job. One that is cut short has some left, for the agent to go on with. */
+  const stops = () => signal !== undefined || replaced || taken || broken !== undefined;
+  const cut = () => signal !== undefined && how !== undefined && !replaced && !taken && broken === undefined;
+  /** The jobs it is still to queue, and what each waits for: those it needs, or its turn here. */
+  const toCome = () =>
+    [...(stops() && !cut() ? [] : left)].flatMap(({ key, needs, settings, job, inTurn }) => {
+      const needed = needs.filter((name) => !ended.has(name) || (cut() && ended.get(name)?.result === "cancelled"));
+      const after = needed.length > 0 ? needed : inTurn && here !== undefined ? [here.key] : [];
+      if (after.length === 0) return [];
+      return {
+        name: key,
+        targets: placesOf({ key, settings, ...(job === undefined ? {} : { job }) }, options, sys),
+        after: after.map((name) => ({ name, jobs: queuedAs.get(name) ?? [] })),
+      };
     });
-  };
+  const tellToCome = () => telling?.say({ jobs: toCome(), ...now() });
   try {
     const shared: Run = {
       queued(key, job) {
@@ -1074,6 +1110,8 @@ export async function runList(
         void tellToCome();
       },
       given,
+      before,
+      id: telling?.id,
       asked: (key) => keys.includes(key),
       needed: (key) => [...planned.values()].some((job) => job.needs.includes(key)),
       options,
@@ -1128,7 +1166,7 @@ export async function runList(
     const live = new Set<Promise<void>>();
     for (;;) {
       for (const job of left) {
-        if (signal !== undefined || replaced || broken !== undefined) break;
+        if (stops()) break;
         if (!job.needs.every((key) => ended.has(key)) || (job.inTurn && here !== undefined)) continue;
         left.delete(job);
         if (job.inTurn) here = job;
@@ -1154,7 +1192,8 @@ export async function runList(
       await Promise.race(live);
     }
   } finally {
-    await telling?.end(now());
+    await telling?.end({ jobs: toCome(), ...now() }, cut());
+    holds?.();
     off();
     rmSync(temp, { recursive: true, force: true });
   }
@@ -1175,6 +1214,24 @@ export async function runList(
     if (ended.get(key)?.result === "skipped") say(`${key} was skipped: nothing ran`);
   }
   return 0;
+}
+
+/**
+ * Holds a run's lock for as long as this process is there, whatever ends it: what lets it go. Nothing of a run that is
+ * another process's fails it: it is only not finished after a crash.
+ */
+function holdsOn(folder: string, run: string): (() => void) | undefined {
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const held = lock(holdOf(folder, run));
+    if (held === undefined) return undefined;
+    return () => {
+      held.close();
+      letGo(folder, run);
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /** What a workflow's jobs see of the run: its commit, branch and event, and the inputs' defaults. */
@@ -1238,6 +1295,7 @@ async function queueJob(
       ...options,
       stopped,
       siblings: run.siblings,
+      ...(run.id === undefined ? {} : { run: run.id }),
       onQueued: (job) => {
         run.queued(key, job);
         (turn.queued ?? turn.done)(job);
@@ -1256,6 +1314,33 @@ async function queueJob(
   };
 }
 
+/**
+ * How a job that ended in the run before this one did (`--finish`), as if it had just: nothing of it runs again. `gives`:
+ * whether it says outputs, which only what it gave tells.
+ */
+function endedBefore(
+  { job, gave }: EndedBefore,
+  { key, gives }: { key: string; gives: boolean },
+  run: Run,
+  turn: Turn,
+  stopped: Stopped,
+): EntryEnded {
+  run.queued(key, job);
+  (turn.queued ?? turn.done)(job);
+  turn.done();
+  const outputs = gave?.outputs ?? {};
+  if (job.state === "canceled") {
+    stopped.yes = true;
+    return { result: "cancelled", outputs, code: 128 + constants.signals.SIGTERM };
+  }
+  if (job.state === "passed" && (gave !== undefined || !gives || !run.needed(key)))
+    return { result: "success", outputs, code: 0 };
+  if (job.state === "passed")
+    run.say(`${job.name}: it passed, but what it gave isn't known: what needs it doesn't run`);
+  const never = job.state !== "failed" || job.why !== undefined;
+  return { result: "failure", outputs, code: job.exitCode || RUN_EXIT.failed, ...(never ? { unrun: true } : {}) };
+}
+
 /** A one-command job (`run:` in towerline.yml): its command, through the queue, with its env and `TOWERLINE=1`. */
 async function runCommandJob(
   { key, settings, away }: Planned,
@@ -1263,6 +1348,8 @@ async function runCommandJob(
   turn: Turn,
   stopped: Stopped,
 ): Promise<JobEnded> {
+  const ended = run.before?.ended(key);
+  if (ended !== undefined) return endedBefore(ended, { key, gives: false }, run, turn, stopped);
   const routing = jobRouting(settings.routing, key);
   const asked = targetsOf(run.options, routing);
   const container = containerOf(run.options, routing, run.sys);
@@ -1526,12 +1613,18 @@ async function runWorkflowJob(
       return {
         name,
         ...(given === undefined ? {} : { given }),
+        ...(run.before?.ended(name) === undefined ? {} : { before: true as const }),
         // A job with no matrix has one, named as the job: what that gave is said of the job.
         gave: (its: Given) => (name === job.key ? undefined : run.gave(name, its)),
         // As the run's jobs do: in the working tree, or in the slot of the job that started the run.
         inTurn: planned.inTurn && (Boolean(run.sys.env.TOWERLINE_JOB) || targets.includes(LOCAL)),
         lenient: () => continuesOnError(job, scope, entry),
         start: async (turn, stopped) => {
+          const ended = run.before?.ended(name);
+          if (ended !== undefined) {
+            const gives = field(job.token, "outputs") !== undefined;
+            return endedBefore(ended, { key: job.key, gives }, run, turn, stopped);
+          }
           if (targets.length > 0) {
             const runsOn = labelsOf(runsOnFor(entry));
             // As GitHub numbers them: among all the job's entries, those for other systems too.
@@ -1566,6 +1659,8 @@ interface EntryToRun {
   inTurn: boolean;
   /** What it gave, when it passed already (`--reuse`): it doesn't run. */
   given?: Given;
+  /** Whether it ended in the run before this one (`--finish`): how is known before any other is queued. */
+  before?: true;
   /** Told what it gave, once it passed. */
   gave(given: Given): void;
   /** Whether the job goes on when it fails (`continue-on-error`). */
@@ -1591,7 +1686,9 @@ async function runEntries(
     ended.set(entry, { ...entry.given, code: 0 });
     entry.gave(entry.given);
   }
-  const left = new Set(entries.filter((entry) => !ended.has(entry)));
+  const left = new Set(
+    entries.filter((entry) => !ended.has(entry)).sort((a, b) => Number(b.before === true) - Number(a.before === true)),
+  );
   /** Those that came to the queue, now or before. */
   const came = new Set<EntryToRun>(ended.keys());
   /** Those that run or wait, and how fail-fast cancels each. */
@@ -1604,6 +1701,7 @@ async function runEntries(
     for (const entry of left) {
       if (run.signal !== undefined || newer || broken !== undefined || failedFirst !== undefined) break;
       if (live.size >= maxParallel) break;
+      if (entry.before === undefined && [...live.keys()].some((other) => other.before)) break;
       if (entry.inTurn && [...live.keys()].some((other) => other.inTurn)) continue;
       left.delete(entry);
       const turn = next ?? run.turn();

@@ -12,6 +12,7 @@ import {
   parseEnd,
   parseRequest,
   parseStop,
+  type RunBefore,
   type ServiceName,
 } from "./api.ts";
 import { mirrorCommits } from "./boxes.ts";
@@ -49,10 +50,11 @@ import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { type KeptIn, MoveRefused, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
+import { Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import { lsView, type SaidWait, sayWaits } from "./views.ts";
-import { WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
+import { startCommand, WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
 import { clearRuns, Worker, type WorkerOptions } from "./worker.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
@@ -87,6 +89,8 @@ export interface AgentOptions {
   checkMs?: number;
   /** How long after it starts a run from before may take to say itself again: until then it may go on, in milliseconds. */
   runsMs?: number;
+  /** How long a background run that was cut short may still be this agent's shutdown, in milliseconds (`CUT_MS`). */
+  leaveMs?: number;
   /** How long it tries to take the folder's lock (`LOCK_MS`). */
   lockMs?: number;
   /** How it finds the pull request of a job's branch, when its run didn't say one (its code host, by default). */
@@ -273,6 +277,7 @@ export function startAgent({
   folderMs = 30_000,
   checkMs = 250,
   runsMs = 15_000,
+  leaveMs,
   lockMs = LOCK_MS,
   pullRequests = new PullRequests(),
   hostOf,
@@ -372,6 +377,7 @@ export function startAgent({
       files: p.files,
       targets: [others, ...(targets ?? [])],
       ...(followMs === undefined ? {} : { followMs }),
+      ...(leaveMs === undefined ? {} : { leaveMs }),
       ...(checkTargetsMs === undefined ? {} : { checkMs: checkTargetsMs }),
       ...(refusals === undefined ? {} : { refusals }),
     });
@@ -456,7 +462,7 @@ export function startAgent({
       pushed: new PushedJobs({
         queue,
         logs: p.logs,
-        runs: () => coming.list(queue.targets().map((t) => t.name)),
+        runs: () => toCome(),
         waiting: (who) => pushes.of(who),
         usual: (jobs) => usualOfRepos(queue, jobs, Date.now()),
         commit: (commit) => commitHere(commit, false),
@@ -535,14 +541,17 @@ export function startAgent({
       // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
       const given = jobs.findLast((job) => job.given !== undefined)?.given;
       const took = its.routerOf(commit);
+      const runs = its.runsOf(commit).map(({ endedAt, results: gave, ...run }) => ({
+        ...run,
+        ...(results ? { results: gave } : {}),
+        going: coming.has(run.id) || (endedAt === null && (early || unfinished.has(run.id))),
+      }));
+      const going = new Set(runs.filter((run) => run.going).map((run) => run.id));
       return {
         startedAt,
-        jobs: jobs.filter((job) => job.given === undefined),
-        runs: its.runsOf(commit).map(({ endedAt, results: gave, ...run }) => ({
-          ...run,
-          ...(results ? { results: gave } : {}),
-          going: coming.has(run.id) || (endedAt === null && early),
-        })),
+        // One that only waited as its run was cut short didn't end: that run is to queue it again.
+        jobs: jobs.filter((job) => job.given === undefined && !(job.cut === true && going.has(job.run ?? ""))),
+        runs,
         fetching: pushes.has(commit),
         router: took ?? given ?? null,
         pushed: took !== undefined,
@@ -550,7 +559,31 @@ export function startAgent({
     };
     let { slotsFrom } = config;
     const streams = new Set<() => void>();
-    const coming = new Coming(store);
+    const coming = new Coming(store, leaveMs);
+    // The runs an agent before this one had, and whose process may be gone: in a copy, they are the other agent's.
+    if (copy) for (const { id } of store.openRuns()) store.runEnded(id);
+    const unfinished = new Unfinished({
+      store,
+      coming,
+      folder: p.going,
+      start: (id) =>
+        startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir }),
+      say,
+    });
+    let finishing: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (stopping || unfinished.none) return;
+      // Asked to leave, it takes no new job: the next agent finishes them.
+      if (leaving?.why !== "asked") unfinished.look();
+      finishing = setTimeout(finish, Math.max(10, runsMs / 3));
+      finishing.unref?.();
+    };
+    finishing = setTimeout(finish, runsMs);
+    finishing.unref?.();
+    const toCome = () => {
+      const here = queue.targets().map((t) => t.name);
+      return [...unfinished.list(here), ...coming.list(here)];
+    };
     let leave!: (left: Left) => void;
     const left = new Promise<Left>((resolve) => {
       leave = resolve;
@@ -688,9 +721,8 @@ export function startAgent({
           ls: (now) => {
             const live = queue.list("queued", "running");
             const waits = sayWaits(queue.lockWaits(live));
-            const toCome = coming.list(queue.targets().map((t) => t.name));
             const away = Object.fromEntries(queue.away(live));
-            return lsView(info(), live, { usual: usualOf(queue, live, now), waits, away, coming: toCome }, now);
+            return lsView(info(), live, { usual: usualOf(queue, live, now), waits, away, coming: toCome() }, now);
           },
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
@@ -765,6 +797,9 @@ export function startAgent({
           info,
           heartbeatMs,
           coming,
+          toCome,
+          taken: (run) => unfinished.taken(run),
+          run: (id) => runBefore(store as Store, id),
           streams,
           refusing: () => stopping || leaving?.why === "asked",
           findPullRequest,
@@ -887,6 +922,8 @@ export function startAgent({
         clearInterval(check);
         clearInterval(folderLooks);
         clearTimeout(unheld);
+        clearTimeout(finishing);
+        coming.stop();
         clearInterval(pruning);
         clearInterval(branchLooks);
         clearInterval(sweeps);
@@ -1004,8 +1041,13 @@ interface Context {
   queue: Queue;
   info: (repo?: string) => AgentInfo;
   heartbeatMs: number;
-  /** The jobs the runs connected now are still to queue. */
   coming: Coming;
+  /** The jobs that the runs are still to queue: those connected now, and those to be finished. */
+  toCome: () => RunToCome[];
+  /** Whether another process was started to finish this run (`Unfinished.taken`). */
+  taken: (run: RunToCome) => boolean;
+  /** A run that isn't over, for the one that finishes it. */
+  run: (id: string) => RunBefore | undefined;
   /** Keeps that a router took a push of this machine's. */
   pushed: (push: Push, router: string) => void;
   /** What there is of a commit here (`GET /v1/commits/{sha}`), with what its jobs gave when `results`. */
@@ -1079,6 +1121,7 @@ const LABEL = /^\/v1\/machines\/([^/]+)\/label$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
+const RUN = /^\/v1\/runs\/([^/]+)$/;
 const TAKE = /^\/v1\/jobs\/([^/]+)\/take$/;
 const COMING = /^\/v1\/coming\/([^/]+)$/;
 const COMMIT = /^\/v1\/commits\/([0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -1232,6 +1275,12 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       ? json(200, {})
       : json(404, { error: "no such run" });
   }
+  const run = RUN.exec(path);
+  if (run !== null) {
+    if (method !== "GET") return notAllowed("GET");
+    const found = ctx.run(decodeURIComponent(run[1] as string));
+    return found === undefined ? json(404, { error: "no such run that isn't over" }) : json(200, found);
+  }
   if (path === "/v1/jobs") {
     if (method === "GET") {
       // `?state=queued,running`: only those (what runs and waits), not every job there was.
@@ -1258,7 +1307,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       }
       // `coming=1`: the jobs the runs connected now are still to queue.
       if (url.searchParams.get("coming") === "1") {
-        extra.coming = ctx.coming.list(ctx.queue.targets().map((t) => t.name));
+        extra.coming = ctx.toCome();
       }
       if (url.searchParams.get("usual") === "1") extra.usual = usualOf(ctx.queue, jobs, Date.now());
       const recent = url.searchParams.get("recent");
@@ -1462,6 +1511,7 @@ function hold(ctx: Context, begin: (send: (event: Event) => void) => Job): { job
 async function come(req: Request, ctx: Context): Promise<Response> {
   const run = parseRunToCome(await body(req));
   if (typeof run === "string") return json(400, { error: run });
+  if (ctx.taken(run)) return json(409, { error: "it was taken for gone, and another process goes on with it" });
   const encoder = new TextEncoder();
   const { id, remove } = ctx.coming.add(run);
   let beat: ReturnType<typeof setInterval> | undefined;
@@ -1487,6 +1537,18 @@ async function come(req: Request, ctx: Context): Promise<Response> {
     },
   });
   return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
+}
+
+/** A run that isn't over, with its jobs and what those gave: nothing when it is over, or can't be finished. */
+function runBefore(store: Store, id: string): RunBefore | undefined {
+  const [run] = store.openRuns(id);
+  if (run === undefined) return undefined;
+  const jobs = store.jobsOfRun(id);
+  const gave = jobs.flatMap((job) => {
+    const its = store.gave(job.id);
+    return its === undefined ? [] : [[job.id, its] as const];
+  });
+  return { run, jobs, gave: Object.fromEntries(gave) };
 }
 
 /** Stands for a body that isn't JSON. */

@@ -58,6 +58,8 @@ export interface Paths {
   celesto: string;
   /** What the background runs of `run --detach` say. */
   detachedLog: string;
+  /** The background runs of the project's jobs that go on: each holds a lock there (`holdOf`). */
+  going: string;
   /** What tells the state from a backup of it put back (`KeptIn.mark`). */
   mark: string;
   /** The heads the agent saw of the watched branches (`watch:`). */
@@ -102,6 +104,7 @@ export function paths(dir: string): Paths {
     boat: join(dir, "boat"),
     celesto: join(dir, "celesto"),
     detachedLog: join(dir, "detached.log"),
+    going: join(dir, "going"),
     mark: join(dir, "state.mark"),
     watched: join(dir, "watched.json"),
     certificate: join(dir, "certificate.pem"),

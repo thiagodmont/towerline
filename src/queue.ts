@@ -1,6 +1,7 @@
 import { appendFileSync } from "node:fs";
 import type { Ahead, Event, FullAt, LockAhead } from "./api.ts";
 import type { PullRequest } from "./codehost.ts";
+import { CUT_MS } from "./coming.ts";
 import { keepIts, pruneFiles } from "./files.ts";
 import { labelsProblem, noneHas } from "./labels.ts";
 import { logOf, pruneLogs } from "./logs.ts";
@@ -98,6 +99,8 @@ export class Queue {
   readonly #followMs: number;
   /** How long a target has to say how a job is doing. */
   readonly #askMs: number;
+  /** How long a cloud's job goes on without the background run that left it. */
+  readonly #leaveMs: number;
   #follow: ReturnType<typeof setInterval> | undefined;
   #polling = false;
   #pass: Promise<void> = Promise.resolve();
@@ -127,6 +130,7 @@ export class Queue {
       targets = [],
       followMs = 10_000,
       askMs = 60_000,
+      leaveMs = CUT_MS,
       checkMs = 5 * 60_000,
       refusals,
     }: {
@@ -140,6 +144,7 @@ export class Queue {
       targets?: readonly Target[];
       followMs?: number;
       askMs?: number;
+      leaveMs?: number;
       checkMs?: number;
       refusals?: RefusalTimes;
     } = {},
@@ -154,6 +159,7 @@ export class Queue {
     this.#retryIn = retryMs;
     this.#followMs = followMs;
     this.#askMs = askMs;
+    this.#leaveMs = leaveMs;
     this.local = new LocalTarget({
       slots,
       ...(labels === undefined ? {} : { labels }),
@@ -291,18 +297,22 @@ export class Queue {
     );
   }
 
-  /** The jobs followed on from an agent before this one, whose run hasn't come for them. */
+  /** The jobs that go on with no run there: from an agent before this one, until theirs comes; and those it left (`leave`). */
   readonly #followedOn = new Set<string>();
+  /** When each of those that a run left is stopped (`leave`). */
+  readonly #leaving = new Map<string, ReturnType<typeof setTimeout>>();
 
   /**
    * Lets go of the jobs followed on that a run in a terminal waited for, and that no run came to take back: as when that
-   * run leaves, its job is stopped. A background run's goes on, as no one watches those.
+   * run leaves, its job is stopped. A background run's goes on, as no one watches those: one that was left since this
+   * agent started is stopped in its own time (`leave`).
    */
   unheld(): void {
-    for (const id of this.#followedOn) {
-      if (this.#store.get(id)?.background !== true) this.leave(id);
+    for (const id of [...this.#followedOn]) {
+      if (this.#store.get(id)?.background === true) continue;
+      this.#followedOn.delete(id);
+      this.#leaveNow(id);
     }
-    this.#followedOn.clear();
   }
 
   /**
@@ -510,6 +520,8 @@ export class Queue {
       return job;
     }
     this.#followedOn.delete(id);
+    clearTimeout(this.#leaving.get(id));
+    this.#leaving.delete(id);
     this.#listeners.set(id, listen);
     this.#tokens.set(id, token);
     if (keepLog) this.#keepLog.add(id);
@@ -619,8 +631,29 @@ export class Queue {
     return ended;
   }
 
-  /** A run's connection closed. A job it was waiting for is canceled; one it ran without saying how it ended, lost. */
+  /**
+   * A run's connection closed. A job it was waiting for is canceled; one it ran without saying how it ended, lost. One of
+   * a background run, on a cloud, goes on for a moment more: its run may have been stopped as this agent is about to be (the
+   * computer shuts down), and then the next one follows it.
+   */
   leave(id: string): void {
+    const job = this.#closed ? undefined : this.#store.get(id);
+    if (job?.background === true && this.#goesOn(job) && !this.#followedOn.has(id)) {
+      this.#listeners.delete(id);
+      this.#tokens.delete(id);
+      this.#followedOn.add(id);
+      const timer = setTimeout(() => {
+        this.#leaving.delete(id);
+        if (!this.#closed && this.#followedOn.delete(id)) this.#leaveNow(id);
+      }, this.#leaveMs);
+      timer.unref?.();
+      this.#leaving.set(id, timer);
+      return;
+    }
+    this.#leaveNow(id);
+  }
+
+  #leaveNow(id: string): void {
     this.#listeners.delete(id);
     this.#told.delete(id);
     this.#tokens.delete(id);
@@ -644,7 +677,7 @@ export class Queue {
   #depart(id: string): void {
     const job = this.#store.get(id);
     const target = this.#targets.find((t) => t.name === job?.target);
-    if (job?.state === "queued") this.#store.end(id, "canceled");
+    if (job?.state === "queued") this.#store.left(id);
     else if (job?.state === "running" && target?.runsJobs === true) {
       if (this.#canceling.has(id)) return;
       this.#canceling.add(id);
@@ -1185,6 +1218,8 @@ export class Queue {
       this.#told.delete(job.id);
       this.#overtaken.delete(job.id);
       this.#followedOn.delete(job.id);
+      clearTimeout(this.#leaving.get(job.id));
+      this.#leaving.delete(job.id);
       if (job.remote !== undefined) this.#refusals.left(placeIn(target, job));
       target.kept?.(job);
       this.#listeners.get(job.id)?.({

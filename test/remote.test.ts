@@ -43,11 +43,12 @@ function run() {
   };
 }
 
-function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs = 60_000) {
+function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs = 60_000, leaveMs = 30_000) {
   const q = new Queue(store, {
     targets: [target],
     followMs: 2,
     askMs,
+    leaveMs,
     logs: dir,
     onError: (error) => errors.push(error instanceof Error ? error.message : String(error)),
   });
@@ -446,6 +447,37 @@ describe("a job on a cloud whose agent goes away", () => {
     expect(target.canceled).toEqual([id]);
     await until(() => q.get(id)?.state === "canceled");
     expect(q.empty()).toBe(true);
+    await q.close();
+  });
+
+  it("is stopped a moment after its run left it, though the runs from before are let go of meanwhile", async () => {
+    const target = new LastingTarget();
+    const { q } = queue(target, undefined, undefined, 20);
+    const r = run();
+    const { id } = q.submit({ ...request, background: true }, r.listen);
+    await until(() => q.get(id)?.remote !== undefined);
+    q.leave(id);
+    q.unheld();
+    expect(target.canceled).toEqual([]);
+    await until(() => q.get(id)?.state === "canceled");
+    expect(target.canceled).toEqual([id]);
+    await q.close();
+  });
+
+  it("has its whole moment again after its run came back and left once more", async () => {
+    const target = new LastingTarget();
+    const { q } = queue(target, undefined, undefined, 60);
+    const r = run();
+    const { id } = q.submit({ ...request, background: true }, r.listen);
+    await until(() => q.get(id)?.remote !== undefined);
+    q.leave(id);
+    await Bun.sleep(40);
+    q.take(id, tokenOf(r), () => {});
+    q.leave(id);
+    // Past the first one's end, not the second's.
+    await Bun.sleep(35);
+    expect(target.canceled).toEqual([]);
+    await until(() => q.get(id)?.state === "canceled");
     await q.close();
   });
 

@@ -35,6 +35,8 @@ describe("the jobs a run is still to queue", () => {
     expect(parseRunToCome({ project: "web", jobs: [] })).toEqual({ project: "web", jobs: [] });
     const said = { id: "r1", dirty: true, planned: ["a", "b"], left: ["b"], allowed: ["j1"] };
     expect(parseRunToCome({ project: "web", jobs: [], ...said })).toEqual({ project: "web", jobs: [], ...said });
+    const again = { how: { args: ["--set", "all"], root: "/web" }, replaces: true, goesOn: true, over: true };
+    expect(parseRunToCome({ project: "web", jobs: [], ...again })).toEqual({ project: "web", jobs: [], ...again });
   });
 
   it("are refused when they aren't right, saying why", () => {
@@ -50,6 +52,9 @@ describe("the jobs a run is still to queue", () => {
       [{ ...ok, planned: "b" }, "`planned` is a list of jobs' names"],
       [{ ...ok, left: [1] }, "`left` is a list of jobs' names"],
       [{ ...ok, allowed: [""] }, "`allowed` is a list of jobs' ids"],
+      [{ ...ok, how: { args: "--set all", root: "/web" } }, "`how` is `{args, root}`: a list of strings, and a folder"],
+      [{ ...ok, goesOn: 1 }, "`goesOn` is true or false"],
+      [{ ...ok, replaces: "running" }, "`replaces` is true or false"],
       [{ ...ok, jobs: undefined }, list],
       [{ ...ok, jobs: [{ ...job("b"), targets: [] }] }, list],
       [{ ...ok, jobs: [{ ...job("b"), after: "a" }] }, list],
@@ -78,12 +83,25 @@ describe("the jobs a run is still to queue", () => {
     full = false;
     expect(coming.set("r1", { jobs: [], left: [] })).toBe(true);
     remove();
-    const { jobs: _, ...kept } = run;
     expect(said).toEqual([
-      ["began", { ...kept, allowed: [], results: {} }],
-      ["now", "r1", { left: [], allowed: [], results: {} }],
+      ["began", { ...run, allowed: [], results: {} }],
+      ["now", "r1", { left: [], allowed: [], results: {}, jobs: [] }],
       ["ended", "r1"],
     ]);
+  });
+
+  it("are over a while after their run was cut short, tried again when that can't be kept", async () => {
+    let tries = 0;
+    const runEnded = () => {
+      if (++tries < 3) throw new Error("no space left on the disk");
+    };
+    const coming = new Coming({ runBegan: () => {}, runNow: () => {}, runEnded }, 1);
+    const how = { args: ["--set", "all"], root: "/web" };
+    coming.add({ project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [], how }).remove();
+    expect(tries).toBe(0);
+    await until(() => tries === 3);
+    await Bun.sleep(10);
+    expect(tries).toBe(3);
   });
 
   it("go to the targets there are, or are said as they came when there is none", () => {
@@ -218,6 +236,27 @@ describe("a run telling the agent of them", () => {
     expect(asked).toBe(after);
     await telling.end({ left: [] });
     await odd.stop(true);
+  });
+
+  it("is told when another process goes on with its run, and asks no more", async () => {
+    let asked = 0;
+    const other = Bun.serve({
+      unix: paths(home).socket,
+      fetch: () => {
+        asked++;
+        return Response.json({ error: "another process goes on with it" }, { status: 409 });
+      },
+    });
+    let taken = 0;
+    const telling = new Telling(paths(home).socket, async () => ({ project: "web" }), {
+      ...{ id: "r1", againMs: 1, endMs: 10 },
+      taken: () => void taken++,
+    });
+    await telling.say({ jobs: [] });
+    await telling.say({ jobs: [job("b")] });
+    await telling.end({ left: [] });
+    expect([telling.id, asked, taken]).toEqual(["r1", 1, 1]);
+    await other.stop(true);
   });
 
   it("keeps its connection while the agent is too busy to hear a change, and finds what it says of itself once", async () => {

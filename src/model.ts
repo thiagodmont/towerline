@@ -105,6 +105,8 @@ export interface JobRequest {
   given?: string;
   /** The machine that pushed it here, by the id this router has for it (`Machines.pusher`): it may ask about it. */
   pushedBy?: string;
+  /** The run of the project's jobs it is one of, by its id (`RunToCome.id`). */
+  run?: string;
 }
 
 /**
@@ -168,6 +170,8 @@ export interface Job extends JobRequest {
   remote?: Remote;
   /** The newer job that replaced it (`replace`), when one did: it ended `canceled`. */
   replacedBy?: string;
+  /** It only waited when its run or its agent went away, and ended `canceled` for that: its run may be finished (`Unfinished`). */
+  cut?: true;
   /** Why it never ran, when its target couldn't start it. */
   why?: string;
   /**

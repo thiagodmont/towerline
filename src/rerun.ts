@@ -15,6 +15,7 @@ import { folder, paths } from "./paths.ts";
 import { MACHINE } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import type { System } from "./system.ts";
+import { runBefore } from "./unfinished.ts";
 import { commitNow, commitOf, fine, isToCome, plans } from "./wait.ts";
 import { repoRoot } from "./workflows.ts";
 
@@ -23,6 +24,11 @@ import { repoRoot } from "./workflows.ts";
  * run of its repository. It is a `towerline run --detach` with what the queue kept of the job, so it goes where that
  * would.
  */
+
+/** `towerline rerun --finish <run>`: what the agent starts for a run whose process is gone (`Unfinished`). */
+interface Finish {
+  finish: string;
+}
 
 const USAGE = "usage: towerline rerun <job> [--on TARGET], or towerline rerun --failed [--commit C] [--on TARGET]";
 
@@ -33,7 +39,8 @@ interface Options {
   on?: string;
 }
 
-function parse(args: readonly string[]): Options | string {
+function parse(args: readonly string[]): Options | Finish | string {
+  if (args.length === 2 && args[0] === "--finish") return { finish: args[1] as string };
   const options: Options = { failed: false };
   for (let i = 0; i < args.length; i++) {
     const [flag, joined] = (args[i] as string).split(/=(.*)/s, 2) as [string, string | undefined];
@@ -59,11 +66,14 @@ async function folderOf(
   { project, repo, commit }: Pick<Job, "project" | "repo"> & { commit: string },
   sys: System,
   dir: string,
+  /** Where it was run from, when that is known. */
+  before?: string,
 ): Promise<string | undefined> {
   const git = gitWith(sys.env);
   const known = repositories(paths(dir).checkouts);
   const here = repoRoot(sys.cwd);
   const roots = [
+    ...(before === undefined ? [] : [before]),
     ...known.filter((one) => one.project === project).map((one) => one.root),
     ...(here === undefined ? [] : [here]),
     ...known.filter((one) => one.project !== project).map((one) => one.root),
@@ -131,6 +141,7 @@ export async function rerun(args: readonly string[], io: Io, sys: System): Promi
   const dir = folder(sys.env, sys.platform, sys.home);
   const client = new AgentClient(paths(dir).socket);
   try {
+    if ("finish" in options) return await finish(options.finish, client, io, sys, dir);
     return options.failed
       ? await rerunFailed(options, client, io, sys, dir)
       : await rerunOne(options, client, io, sys, dir);
@@ -138,6 +149,22 @@ export async function rerun(args: readonly string[], io: Io, sys: System): Promi
     say((error as Error).message);
     return EXIT.error;
   }
+}
+
+/** Goes on with a run whose process is gone, as it was started. */
+async function finish(id: string, client: AgentClient, io: Io, sys: System, dir: string): Promise<number> {
+  const { run: its } = await runBefore(client, id);
+  const { how, commit, repo } = its;
+  const root = await folderOf(its, sys, dir, how.root);
+  if (root === undefined) {
+    io.err(
+      `towerline rerun: no repository known here has ${commit.slice(0, 12)}${repo === undefined ? "" : ` of ${printable(repo)}`}: its folder is gone, or the commit is\n`,
+    );
+    return EXIT.error;
+  }
+  // As it was: its worktree may have had another name, and its folder may be on another branch by now.
+  const as = ["--project", its.project, "--branch", its.branch ?? "HEAD"];
+  return run(["--detach", "--finish", id, ...as, ...how.args], io, { ...sys, cwd: root });
 }
 
 async function rerunOne({ job: ref, on }: Options, client: AgentClient, io: Io, sys: System, dir: string) {

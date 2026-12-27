@@ -16,6 +16,7 @@ import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
 import { isContainer, type KnownTarget } from "./routing.ts";
 import { DISPATCHER } from "./settings.ts";
+import type { OpenRun } from "./store.ts";
 
 /**
  * The agent's API version: every path starts with `/v{API}`. A change that breaks a client gets a new version, and
@@ -101,6 +102,15 @@ export interface CommitHere {
   router: string | null;
   /** Whether that router took its push from here: it may be asked about its jobs (`GET /v1/pushed?commit=`). */
   pushed?: boolean;
+}
+
+/** A run in the background that isn't over (`GET /v1/runs/{id}`), for the one that finishes it (`rerun --finish`). */
+export interface RunBefore {
+  run: OpenRun;
+  /** Its jobs, in the order they came. */
+  jobs: Job[];
+  /** What those that a target ran itself gave, by id. */
+  gave: Record<string, unknown>;
 }
 
 /**
@@ -223,6 +233,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
   }
   if (b.pushedBy !== undefined && !isText(b.pushedBy)) return "`pushedBy` is a machine's id";
+  if (b.run !== undefined && !isText(b.run)) return "`run` is the id of the run it is of";
   if (b.again !== undefined && !isAgain(b.again)) {
     return "`again` is `{job, entry?}` or `{folder}`, with `on`, `container`, `weight` and `locks` when they were given: strings, a whole number, and a list of strings";
   }
@@ -254,6 +265,7 @@ export function parseRequest(body: unknown): JobRequest | string {
     ...((b.labels as string[] | undefined)?.length ? { labels: labelList(b.labels as string[]) } : {}),
     ...(b.steps === undefined ? {} : { steps: b.steps }),
     ...(b.pushedBy === undefined ? {} : { pushedBy: b.pushedBy }),
+    ...(b.run === undefined ? {} : { run: b.run }),
     ...(b.again === undefined ? {} : { again: b.again }),
   };
 }

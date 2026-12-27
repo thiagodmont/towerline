@@ -1,0 +1,256 @@
+import { existsSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import type { RunBefore } from "./api.ts";
+import { lock } from "./checkout.ts";
+import { AgentClient } from "./client.ts";
+import { type Coming, type JobToCome, onTargets, type RunToCome } from "./coming.ts";
+import { FINAL, type Job } from "./model.ts";
+import { paths } from "./paths.ts";
+import { isStepsResult } from "./remote.ts";
+import type { JobResult } from "./steps.ts";
+import type { OpenRun, Store } from "./store.ts";
+import { lastLine, type Ran } from "./watch.ts";
+
+/*
+ * A run whose process is gone (docs/plan/commits.md › A run whose process is gone): the computer restarted in the middle
+ * of a push's jobs, or its container was replaced. The agent that starts then finishes it: what was never started, or
+ * only waited, runs; whatever ended has ended, however it did.
+ */
+
+/** How old a run may be and still be finished: what a push wanted days ago is no longer what its user wants. */
+export const MOST_MS = 24 * 3600_000;
+
+/** How long a run that can't be gone on with yet is tried again (a computer that just started may have no Docker yet). */
+const TRY_MS = 10 * 60_000;
+
+/** How long between two tries. */
+const AGAIN_MS = 30_000;
+
+/** The file a background run holds a lock on while its process is there: the system frees it, however that ends. */
+export const holdOf = (folder: string, run: string): string => join(folder, `${run}.lock`);
+
+/** Removes what is left of a run's lock file. */
+export function letGo(folder: string, run: string): void {
+  for (const end of ["", "-journal"]) rmSync(`${holdOf(folder, run)}${end}`, { force: true });
+}
+
+/** Whether the process of a run is there still. */
+function isThere(folder: string, run: string): boolean {
+  const path = holdOf(folder, run);
+  if (!existsSync(path)) return false;
+  const held = lock(path);
+  held?.close();
+  return held === undefined;
+}
+
+export interface UnfinishedOptions {
+  store: Pick<Store, "openRuns" | "jobsOfRun" | "plannedSince" | "isOpen" | "runEnded">;
+  coming: Pick<Coming, "has">;
+  /** Where the runs hold their locks (`Paths.going`). */
+  folder: string;
+  /** Starts what goes on with a run (`towerline rerun --finish`), and says how that ended. */
+  start: (id: string) => Promise<Ran>;
+  say: (line: string) => void;
+  now?: () => number;
+}
+
+/** The runs that an agent before this one had, and that aren't over: finished by this one once no process of theirs is there. */
+export class Unfinished {
+  readonly #o: UnfinishedOptions;
+  readonly #runs: Map<string, OpenRun>;
+  /** Those another process was started for: the one they had, were it there after all, is to leave them to it. */
+  readonly #started = new Set<string>();
+  /** Those that couldn't be gone on with: when that was first, and when they are tried next. */
+  readonly #failed = new Map<string, { since: number; next: number }>();
+
+  constructor(options: UnfinishedOptions) {
+    this.#o = options;
+    this.#runs = new Map(options.store.openRuns().map((run) => [run.id, run]));
+  }
+
+  /** Whether a run is still to be finished, or about to be. */
+  has(id: string): boolean {
+    return this.#runs.has(id) && !this.#o.coming.has(id);
+  }
+
+  /** Whether another process goes on with this run than the one that says so. */
+  taken({ id, goesOn }: Pick<RunToCome, "id" | "goesOn">): boolean {
+    return id !== undefined && goesOn !== true && this.#started.has(id);
+  }
+
+  /** Whether none is left to finish. */
+  get none(): boolean {
+    return this.#runs.size === 0;
+  }
+
+  /** What each is still to run, as a run that is connected says it (`Coming.list`). */
+  list(here: readonly string[]): RunToCome[] {
+    return [...this.#runs.values()].flatMap((run) => {
+      // One that said itself again may have ended since the last look.
+      if (this.#o.coming.has(run.id) || !this.#o.store.isOpen(run.id)) return [];
+      const its = this.#o.store.jobsOfRun(run.id);
+      const goes = new Set(its.filter((job) => !FINAL.has(job.state)).map((job) => job.id));
+      const jobs: JobToCome[] = [
+        ...lastOf(its)
+          .filter((job) => job.cut)
+          .map(({ name, targets }) => ({ name, targets: [...targets], after: [] })),
+        ...run.jobs,
+      ].map(({ name, targets, after }) => ({
+        name,
+        targets,
+        after: after.flatMap((one) => {
+          const jobs = one.jobs.filter((id) => goes.has(id));
+          return jobs.length === 0 ? [] : [{ name: one.name, jobs }];
+        }),
+      }));
+      if (jobs.length === 0) return [];
+      const { project, commit, branch, repo, pushedBy } = run;
+      return {
+        project,
+        commit,
+        ...(branch === undefined ? {} : { branch }),
+        ...(repo === undefined ? {} : { repo }),
+        ...(pushedBy === undefined ? {} : { pushedBy }),
+        jobs: onTargets(jobs, here),
+      };
+    });
+  }
+
+  /**
+   * One look at them: those whose process said itself again are its own; those of which nothing goes on, here or on a
+   * cloud, are finished. What is decided of one is decided once.
+   */
+  look(): void {
+    for (const run of [...this.#runs.values()]) {
+      try {
+        this.#look(run);
+      } catch (error) {
+        this.#o.say(`${at(run)}: couldn't look at its run, which was cut short: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  #look(run: OpenRun): void {
+    const { store, coming, folder, say } = this.#o;
+    const { id } = run;
+    const now = (this.#o.now ?? Date.now)();
+    const failed = this.#failed.get(id);
+    if (this.#started.has(id) || (failed !== undefined && now < failed.next)) return;
+    // Its process is there: it goes on by itself.
+    if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
+    if (isThere(folder, id)) return;
+    const jobs = store.jobsOfRun(id);
+    if (jobs.some((job) => !FINAL.has(job.state))) return;
+    const left = leftOf(run, jobs);
+    const newer = store.plannedSince(id);
+    const over = (why?: string) => {
+      this.#forget(id);
+      letGo(folder, id);
+      store.runEnded(id);
+      if (why !== undefined) say(`${at(run)}: its run was cut short, and isn't finished: ${why}`);
+    };
+    if (left.length === 0) return over();
+    if (left.some((name) => newer.some((other) => isOf(other, name) || isOf(name, other)))) {
+      return over("a newer run has its jobs");
+    }
+    if (now - run.beganAt > MOST_MS) return over("it began more than a day ago");
+    this.#started.add(id);
+    letGo(folder, id);
+    if (failed === undefined)
+      say(`${at(run)}: its run was cut short: goes on with what is left of it (${left.join(", ")})`);
+    void this.#o
+      .start(id)
+      .catch((error: Error): Ran => ({ code: 1, out: "", err: error.message }))
+      .then(({ code, err }) => {
+        // It says its own end, once an agent heard of it: not over, and not there, it never began.
+        if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
+        const why = lastLine(err) || `it ended with ${code}`;
+        const since = failed?.since ?? now;
+        const next = (this.#o.now ?? Date.now)() + AGAIN_MS;
+        this.#failed.set(id, { since, next });
+        this.#started.delete(id);
+        const tries = next - since <= TRY_MS;
+        if (failed === undefined && tries) say(`${at(run)}: couldn't go on with its run yet: ${why}`);
+        if (tries) return;
+        this.#forget(id);
+        store.runEnded(id);
+        say(`${at(run)}: couldn't go on with its run: ${why}`);
+      })
+      // The agent stopped meanwhile: the next one looks at it again.
+      .catch(() => {});
+  }
+
+  #forget(id: string): void {
+    this.#runs.delete(id);
+  }
+}
+
+/** A run that isn't over, as the agent has it: throws why it hasn't. */
+export async function runBefore(client: Pick<AgentClient, "request">, id: string): Promise<RunBefore> {
+  const path = `/v1/runs/${encodeURIComponent(id)}`;
+  const res = await client.request("GET", path, undefined, AbortSignal.timeout(5000));
+  if (!res.ok) throw new Error(`the agent has no run \`${id}\` that isn't over`);
+  return (await res.json()) as RunBefore;
+}
+
+/** How a job of the run before ended, for the one that goes on with it. */
+export interface EndedBefore {
+  job: Job;
+  /** What its steps gave: nothing when it isn't known. */
+  gave?: { result: JobResult; outputs: Record<string, string> };
+}
+
+/** What a run that goes on with another (`--finish`) knows of it. */
+export class Before {
+  /** What its jobs gave, and those of a matrix by their entry's name, as it said while it was there. */
+  readonly results: OpenRun["results"];
+  readonly allowed: readonly string[];
+  readonly #ended: ReadonlyMap<string, EndedBefore>;
+
+  constructor({ run, jobs, gave }: RunBefore) {
+    this.results = run.results;
+    this.allowed = run.allowed;
+    this.#ended = new Map(
+      lastOf(jobs)
+        .filter((job) => !job.cut)
+        .map((job) => {
+          const its = gave[job.id];
+          const known = isStepsResult(its) ? its : run.results[job.name];
+          return [job.name, { job, ...(known === undefined ? {} : { gave: known }) }];
+        }),
+    );
+  }
+
+  /** Whether a job needs nothing of any target, as it ended: one with a matrix, once all of it did. */
+  isOver(key: string): boolean {
+    return Object.hasOwn(this.results, key) || this.#ended.has(key);
+  }
+
+  /** How the job of this name ended: nothing for one that never started, or only waited. */
+  ended(name: string): EndedBefore | undefined {
+    return this.#ended.get(name);
+  }
+
+  static async of(dir: string, id: string): Promise<Before> {
+    return new Before(await runBefore(new AgentClient(paths(dir).socket), id));
+  }
+}
+
+const at = ({ project, commit }: OpenRun) => `${project} at ${commit.slice(0, 12)}`;
+
+/** Whether a name in the queue is a job's (`ci/test`), or one of its matrix's (`ci/test (1)`). */
+const isOf = (name: string, job: string) => name === job || name.startsWith(`${job} (`);
+
+/** The last job of each name. */
+export function lastOf<Of extends Pick<Job, "name">>(jobs: readonly Of[]): Of[] {
+  return [...new Map(jobs.map((job) => [job.name, job])).values()];
+}
+
+/** What a run has left: the jobs that never came to the queue, or only waited there. As its jobs say, not only itself. */
+export function leftOf({ left }: Pick<OpenRun, "left">, jobs: readonly Job[]): string[] {
+  const last = lastOf(jobs);
+  const waited = last.filter((job) => job.cut).map((job) => job.name);
+  // The run says an entry's name once its matrix is known, and the job's own before that.
+  const never = left.filter((name) => !last.some((job) => job.name === name));
+  return [...new Set([...waited, ...never])];
+}

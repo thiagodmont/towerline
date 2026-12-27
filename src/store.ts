@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
-import type { Given, RunBegan, RunKept } from "./coming.ts";
+import type { Given, JobToCome, RunBegan, RunHow, RunKept } from "./coming.ts";
 import { labelList } from "./labels.ts";
 import {
   type Again,
@@ -154,6 +154,16 @@ const MIGRATIONS: readonly string[] = [
   // (JSON), when a target ran it itself.
   `alter table jobs add column token text;
    alter table jobs add column gave text;`,
+  // What finishes a run whose process is gone (docs/plan/commits.md › A run whose process is gone): its jobs, and which
+  // of them only waited; how it was started (JSON: `RunHow`, nothing for one that is never finished), whether it
+  // replaces the older ones of its branch, that branch, and the jobs it was still to queue (JSON).
+  `alter table jobs add column run text;
+   alter table jobs add column cut integer not null default 0;
+   create index jobs_by_run on jobs (run);
+   alter table runs add column how text;
+   alter table runs add column replaces integer not null default 0;
+   alter table runs add column branch text;
+   alter table runs add column to_come text;`,
 ];
 
 interface Row {
@@ -178,6 +188,8 @@ interface Row {
   given: string | null;
   pushed_by: string | null;
   again: string | null;
+  run: string | null;
+  cut: number;
   command: string;
   weight: number;
   targets: string;
@@ -196,7 +208,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, labels, given, pushed_by, again, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, labels, given, pushed_by, again, run, cut, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -224,6 +236,8 @@ function toJob(row: Row): Job {
     ...(row.given === null ? {} : { given: row.given }),
     ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
     ...(row.again === null ? {} : { again: JSON.parse(row.again) as Again }),
+    ...(row.run === null ? {} : { run: row.run }),
+    ...(row.cut === 1 ? { cut: true } : {}),
     command: JSON.parse(row.command) as string[],
     weight: row.weight,
     targets: JSON.parse(row.targets) as string[],
@@ -269,6 +283,15 @@ export interface KeptRun {
   /** The machine that pushed it (`JobRequest.pushedBy`), and its repository. */
   pushedBy?: string;
   repo?: string;
+}
+
+/** A run in the background that isn't over, as the agent last heard: with what finishes it (`Unfinished`). */
+export interface OpenRun extends Omit<KeptRun, "endedAt"> {
+  commit: string;
+  branch?: string;
+  how: RunHow;
+  /** The jobs it was still to queue. */
+  jobs: JobToCome[];
 }
 
 /** How the store tells the time and makes ids: real ones by default, fixed ones in tests. */
@@ -328,10 +351,10 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, labels, given, pushed_by, again, token, command, weight, targets,
+                           locks, locks_on, steps, max_jobs, labels, given, pushed_by, again, run, token, command, weight, targets,
                            state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $pushed_by, $again, $token, $command, $weight, $targets,
+                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $pushed_by, $again, $run, $token, $command, $weight, $targets,
                  'queued', $now)`,
       )
       .run({
@@ -361,6 +384,7 @@ export class Store {
         given: request.given ?? null,
         pushed_by: request.pushedBy ?? null,
         again: request.again === undefined ? null : JSON.stringify(request.again),
+        run: request.run ?? null,
         token: token === undefined ? null : hashed(token),
         command: JSON.stringify(request.command),
         weight: request.weight,
@@ -578,14 +602,74 @@ export class Store {
     }));
   }
 
+  /** The runs that aren't over and can be finished, in the order they began; or that one (`id`). */
+  openRuns(id?: string): OpenRun[] {
+    const rows = this.#db
+      .query(
+        `select id, project, commit_sha, branch, repo, pushed_by, planned, unsettled, allowed, results, how, to_come, began_at
+         from runs where ended_at is null and how is not null and id = coalesce($id, id) order by seq`,
+      )
+      .all({ id: id ?? null }) as (Record<
+      "id" | "project" | "commit_sha" | "planned" | "unsettled" | "allowed" | "results" | "how",
+      string
+    > &
+      Record<"branch" | "repo" | "pushed_by" | "to_come", string | null> & { began_at: number })[];
+    return rows.map((row) => ({
+      id: row.id,
+      project: row.project,
+      commit: row.commit_sha,
+      planned: JSON.parse(row.planned) as string[],
+      left: JSON.parse(row.unsettled) as string[],
+      allowed: JSON.parse(row.allowed) as string[],
+      results: JSON.parse(row.results) as Record<string, Given>,
+      how: JSON.parse(row.how) as RunHow,
+      jobs: JSON.parse(row.to_come ?? "[]") as JobToCome[],
+      beganAt: row.began_at,
+      ...(row.branch === null ? {} : { branch: row.branch }),
+      ...(row.repo === null ? {} : { repo: row.repo }),
+      ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
+    }));
+  }
+
+  /** The jobs of a run, in the order they came. */
+  jobsOfRun(id: string): Job[] {
+    const rows = this.#db.query(`select ${COLUMNS} from jobs where run = $id order by seq`).all({ id }) as Row[];
+    return rows.map(toJob);
+  }
+
+  /**
+   * The jobs planned by the runs that began after this one, for its commit, or for its branch when their jobs replace
+   * those of older runs: what a newer push has, or its user ran again.
+   */
+  plannedSince(id: string): string[] {
+    const rows = this.#db
+      .query(
+        `select newer.planned from runs newer, runs this
+         where this.id = $id and newer.seq > this.seq and newer.project = this.project and newer.repo is this.repo
+           and (newer.commit_sha = this.commit_sha
+                or (newer.branch = this.branch and newer.replaces = 1))`,
+      )
+      .all({ id }) as { planned: string }[];
+    return rows.flatMap((row) => JSON.parse(row.planned) as string[]);
+  }
+
+  /** Whether a run may be finished still: how it was started is known, and it isn't over. */
+  isOpen(id: string): boolean {
+    return (
+      this.#db.query("select 1 from runs where id = $id and ended_at is null and how is not null").get({ id }) !== null
+    );
+  }
+
   /** Keeps a run that began, or one that is there again after an agent before this one: it keeps its place. */
   runBegan(run: RunBegan & RunKept): void {
     this.#db
       .query(
-        `insert into runs (id, project, commit_sha, planned, unsettled, allowed, results, began_at, pushed_by, repo)
-         values ($id, $project, $commit, $planned, $left, $allowed, $results, $now, $by, $repo)
+        `insert into runs (id, project, commit_sha, planned, unsettled, allowed, results, began_at, pushed_by, repo,
+                           branch, how, replaces, to_come)
+         values ($id, $project, $commit, $planned, $left, $allowed, $results, $now, $by, $repo, $branch, $how, $replaces,
+                 $jobs)
          on conflict (id) do update set unsettled = excluded.unsettled, allowed = excluded.allowed,
-                                        results = excluded.results, ended_at = null`,
+                                        results = excluded.results, to_come = excluded.to_come, ended_at = null`,
       )
       .run({
         id: run.id,
@@ -597,6 +681,10 @@ export class Store {
         results: JSON.stringify(run.results),
         by: run.pushedBy ?? null,
         repo: run.repo ?? null,
+        branch: run.branch ?? null,
+        how: run.how === undefined ? null : JSON.stringify(run.how),
+        replaces: run.replaces === true ? 1 : 0,
+        jobs: JSON.stringify(run.jobs ?? []),
         now: this.#clock.now(),
       });
   }
@@ -617,18 +705,24 @@ export class Store {
   }
 
   /** Keeps how a run is now. */
-  runNow(id: string, { left, allowed, results }: RunKept): void {
-    this.#db.query("update runs set unsettled = $left, allowed = $allowed, results = $results where id = $id").run({
-      id,
-      left: JSON.stringify(left),
-      allowed: JSON.stringify(allowed),
-      results: JSON.stringify(results),
-    });
+  runNow(id: string, { left, allowed, results, jobs = [] }: RunKept): void {
+    this.#db
+      .query(
+        "update runs set unsettled = $left, allowed = $allowed, results = $results, to_come = $jobs where id = $id",
+      )
+      .run({
+        id,
+        left: JSON.stringify(left),
+        allowed: JSON.stringify(allowed),
+        results: JSON.stringify(results),
+        jobs: JSON.stringify(jobs),
+      });
   }
 
-  /** A run is over: what it has left never ran. */
+  /** A run is over: what it has left never ran. So those of its jobs that only waited are canceled, which is news. */
   runEnded(id: string): void {
     this.#db.query("update runs set ended_at = $now where id = $id").run({ id, now: this.#clock.now() });
+    for (const job of this.jobsOfRun(id)) if (job.cut) this.#heard(job);
   }
 
   /** Says the pull request a job was run for, once found: only a job that has none yet. Whether it took it. */
@@ -719,6 +813,11 @@ export class Store {
     });
   }
 
+  /** Ends a queued job whose run or agent went away, which did nothing but wait. */
+  left(id: string): Job {
+    return this.#move(id, "canceled", { ended_at: this.#clock.now(), cut: 1 });
+  }
+
   /**
    * Ends the jobs no one is left to run or wait for, when the agent starts: running ones are `lost`, queued ones
    * `canceled` (their runs were connected to the agent before it). Says which, in the order they came. Not those that go
@@ -731,7 +830,7 @@ export class Store {
       ended = this.#db.transaction(() =>
         this.list("queued", "running")
           .filter((job) => !goesOn(job))
-          .map((job) => this.end(job.id, job.state === "running" ? "lost" : "canceled")),
+          .map((job) => (job.state === "running" ? this.end(job.id, "lost") : this.left(job.id))),
       )();
     } finally {
       this.#quiet = false;

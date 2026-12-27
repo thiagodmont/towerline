@@ -157,7 +157,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 20 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 21 });
     db.close();
   });
 
@@ -230,7 +230,12 @@ describe("the store", () => {
     after.close();
     const db = new Database(path);
     const indexes = db.query("select name from sqlite_master where type = 'index' and name like 'jobs_by%'").all();
-    expect(indexes).toEqual([{ name: "jobs_by_state" }, { name: "jobs_by_end" }, { name: "jobs_by_commit" }]);
+    expect(indexes).toEqual([
+      { name: "jobs_by_state" },
+      { name: "jobs_by_end" },
+      { name: "jobs_by_commit" },
+      { name: "jobs_by_run" },
+    ]);
     db.close();
   });
 

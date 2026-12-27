@@ -73,9 +73,10 @@ its job waiting for one in line here, `towerline ls` showed no sign of it, nor w
 - **A connection says them.** The run opens `POST /v1/coming` with what it was made for and its jobs to come, each with
   its targets and the jobs it waits for: those it needs that haven't ended, or in the foreground the one whose turn it
   is. The first line of the answer gives an id, and each change goes to `POST /v1/coming/{id}`. The agent keeps them in
-  memory for as long as the connection is open. So they are gone once queued, skipped, canceled or replaced, when the
-  run says so, and when it ends or dies, with nothing to say. A run with no such job holds one too (› Waiting for a
-  commit).
+  memory for as long as the connection is open, and those of a run it could finish in its database too, where the next
+  agent finds them (docs/plan/commits.md › A run whose process is gone). So they are gone once queued, skipped, canceled
+  or replaced, when the run says so, and when it ends or dies, with nothing to say. A run with no such job holds one too
+  (› Waiting for a commit).
 - **They are said, not queued**: they hold no place, slot or lock, count in neither `running` nor `queued`, don't keep
   an agent from leaving, and a job's `if:` may still skip them.
 - **It never fails the run**: what can't be said (an agent from before this, one that went away) isn't shown, and is said

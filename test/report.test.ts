@@ -290,6 +290,27 @@ describe("the reporter", () => {
     expect(said).toEqual(["can't report jobs of `https://example.com/web.git`: Towerline doesn't know its code host"]);
   });
 
+  it("leaves a job that only waited, and is said to come, to the agent its queue was copied from", async () => {
+    const { posted, fake } = host();
+    const { store, reporter } = reporting(fake);
+    store.runBegan({
+      ...{ id: "r", project: "web", commit: sha, planned: ["check"], left: ["check"], allowed: [], results: {} },
+      how: { args: ["--set", "all"], root: "/web" },
+    });
+    const job = store.add({ ...request, run: "r" });
+    store.left(job.id);
+    const coming = "pending: waiting to be queued again, as its run was cut short";
+    await until(() => store.reported(job.id) === coming);
+    const before = [...posted];
+    // As an agent does that starts on a copy.
+    reporter.leave();
+    expect(store.reported(job.id)).toBe(GAVE_UP);
+    store.runEnded("r");
+    reporter.sweep();
+    await Bun.sleep(20);
+    expect(posted).toEqual(before);
+  });
+
   it("knows the code hosts Towerline knows, and says what it can't do in the agent's log, by default", async () => {
     const s = new Store(":memory:");
     store = s;
