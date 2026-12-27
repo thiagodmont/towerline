@@ -142,6 +142,14 @@ describe("towerline router add cloudflare", () => {
     expect(left()).toEqual([]);
   });
 
+  it("says before it asks which projects it wouldn't hear, and why", async () => {
+    view.missing = [{ project: "docs", why: "its `towerline.yml` watches no branch (`watch:`)" }];
+    typed = { secrets: [], lines: ["n"] };
+    expect((await asks("add", "cloudflare")).err).toContain(
+      "It hears the pushes of acme/web\n  not those of docs: its `towerline.yml` watches no branch (`watch:`)\n",
+    );
+  });
+
   it("sends files that make one, with nothing else beside them", async () => {
     await add();
     const its = join(dir, "sent");
