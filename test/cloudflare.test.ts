@@ -346,18 +346,23 @@ describe("a standby's container at Cloudflare", () => {
   });
 });
 
+/** When the token ends. */
+const ENDS = Date.UTC(2027, 0, 3, 5);
+
+/** GitHub, of a token that may push and post statuses, and may not start a workflow. */
+const mayPost = (path: string): Response => {
+  if (path.endsWith("/dispatches")) return new Response("{}", { status: 403 });
+  if (path.includes("/statuses/")) return new Response("{}", { status: 422 });
+  const headers = { "github-authentication-token-expiration": "2027-01-03 05:00:00 UTC" };
+  return Response.json({ permissions: { push: true } }, { headers });
+};
+
 describe("the GitHub token of a standby at Cloudflare", () => {
   it("is tried with GitHub's repositories, for workflows too when it is to start them", async () => {
     const repo = "https://github.com/acme/web.git";
-    const headers = { "github-authentication-token-expiration": "2027-01-03 05:00:00 UTC" };
-    answer = (path) => {
-      if (path.endsWith("/dispatches")) return new Response("{}", { status: 403 });
-      if (path.includes("/statuses/")) return new Response("{}", { status: 422 });
-      return Response.json({ permissions: { push: true } }, { headers });
-    };
+    answer = mayPost;
     const its = { ...env, GH_TOKEN: "gh" };
-    const ends = Date.UTC(2027, 0, 3, 5);
-    expect(await hostOf(its).tries([repo, "https://git.example/a.git"])).toEqual({ lacks: {}, ends });
+    expect(await hostOf(its).tries([repo, "https://git.example/a.git"])).toEqual({ lacks: {}, ends: ENDS });
     expect(asked.map((line) => line.replace("https://api.github.com/", ""))).toEqual([
       "GET rate_limit Bearer gh",
       "GET repos/acme/web Bearer gh",
@@ -365,7 +370,7 @@ describe("the GitHub token of a standby at Cloudflare", () => {
       `POST repos/acme/web/statuses/${"0".repeat(40)} Bearer gh`,
     ]);
     expect(await hostOf({ ...its, STARTS: "1" }).tries([repo])).toEqual({
-      ...{ lacks: { [repo]: "it may not start its workflows (Actions: read and write)" }, ends },
+      ...{ lacks: { [repo]: "it may not start its workflows (Actions: read and write)" }, ends: ENDS },
     });
     // With none, GitHub refuses what is asked.
     answer = () => new Response("{}", { status: 401 });
@@ -382,7 +387,12 @@ describe("what Cloudflare runs", () => {
     });
   const beat = {
     ...{ schema: 1, version: "0.32.0", stand: true, holds: 0 },
-    standsFor: { router: {}, machines: [], targets: [], repositories: [] },
+    standsFor: {
+      router: {},
+      machines: [],
+      targets: [],
+      repositories: [{ repo: "https://github.com/acme/web.git", heads: {} }],
+    },
   };
   /** The Worker with its one object, which is made when it is first asked for. */
   const workerOf = async (its: { default: typeof worker; StandbyStarter: typeof StandbyStarter }) => {
@@ -432,10 +442,11 @@ describe("what Cloudflare runs", () => {
         expect(JSON.parse(input).standsFor).toEqual(beat.standsFor);
       return command[2] === "look" ? JSON.stringify(looked) : "";
     };
+    answer = mayPost;
     await say();
     await ring();
     expect([cloud.did.at(-1), during]).toEqual(["destroy", START + 20 * 60_000]);
-    expect((await say()).prepared).toEqual({ version: "0.32.0", sent: "s1", keys: { lacks: {} } });
+    expect((await say()).prepared).toEqual({ version: "0.32.0", sent: "s1", keys: { lacks: {}, ends: ENDS } });
     expect(cloud.alarm).toBe(START + SILENT_MS);
     ran.length = 0;
     for (let step = 0; step < 2; step++) await ring();
