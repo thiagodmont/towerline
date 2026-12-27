@@ -116,9 +116,9 @@ export async function tryToken(api: GitHubApi, repos: readonly string[], starts:
     // 422: there is no such commit.
     if ((await asks([422, 403, 404], "POST", `${its}/statuses/${NO_COMMIT}`, posted)).status !== 422)
       return "it doesn't have it, or may not post its statuses (Commit statuses: read and write)";
-    // One that isn't there: who may start it is told so, and nothing starts.
+    // One that isn't there, at a name that git allows no branch: who may start it is told so, and nothing starts.
     const none = `${its}/actions/workflows/towerline-has-no-such.yml/dispatches`;
-    if (starts && (await asks([404, 422, 403], "POST", none, { ref: "main" })).status === 403)
+    if (starts && (await asks([404, 422, 403], "POST", none, { ref: "no..such" })).status === 403)
       return "it may not start its workflows (Actions: read and write)";
     return undefined;
   };

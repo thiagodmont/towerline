@@ -538,8 +538,15 @@ describe("towerline router add cloudflare", () => {
     account.answers = (_, url) => (url.endsWith("/dispatches") ? new Response("{}", { status: 403 }) : undefined);
     expect((await add()).err).toEndWith("  acme/web: it may not start its workflows (Actions: read and write)\n");
     expect([account.workers.size, account.asked.includes(its)]).toEqual([0, true]);
-    account.answers = (_, url) => (url.endsWith("/dispatches") ? new Response("{}", { status: 404 }) : undefined);
+    // Whatever a repository calls its workflows, none starts by this.
+    const refs: string[] = [];
+    account.answers = (_, url, body) => {
+      if (!url.endsWith("/dispatches")) return undefined;
+      refs.push(JSON.parse(body).ref);
+      return new Response("{}", { status: 404 });
+    };
     expect((await add()).code).toBe(EXIT.ok);
+    expect(refs).toEqual(["no..such"]);
     const vars = () => JSON.parse(theWorker().files["wrangler.json"] as string).vars;
     expect(vars().STARTS).toBe("1");
     // One that starts none isn't asked for that.
