@@ -98,6 +98,12 @@ describe("what a standby gave back, on the router", () => {
     expect(place.said).toContain("towerline agent: the standby gave back 3 jobs of 1 push");
     // What it was taken in through is gone.
     expect(readdirSync(p.runs)).toEqual([]);
+    // Away again since, with nothing pushed: what the time before had is shown no more.
+    const empty = new Store(join(place.root, "empty.db"));
+    const { heads: _, ...copy } = copyOf(empty, p, []);
+    empty.close();
+    await agent.takeBack({ copy, logs: {} }, Date.now() + 1);
+    expect(await listed("?back=1")).not.toHaveProperty("back");
   });
 
   it("has the statuses that its standby couldn't post", async () => {

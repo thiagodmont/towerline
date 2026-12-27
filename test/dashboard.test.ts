@@ -97,6 +97,12 @@ describe("the dashboard's server", () => {
     expect(await at("")).toContain("While this machine was away <span>5 h 12 min, 7 jobs</span>");
     expect(await at("project=api")).toContain("While this machine was away <span>5 h 12 min, 1 job</span>");
     expect(await at("project=nope")).not.toContain("While this machine was away");
+    // A name or a project that only they have, as they ended long ago, is one to choose too.
+    const old = back.jobs.map((job) => ({ ...job, project: "far", endedAt: historyAt - 50 * 3600_000 }));
+    const away = { ...source(), back: () => ({ ...back, jobs: old }) };
+    const shown = await (await serve(ask("/api/runs?name=ci/test"), away, ACCESS, PORT)).text();
+    expect(shown).toContain('<option value="far">');
+    expect(shown).toContain("1 job</span>");
     expect(await (await serve(ask("/api/runs"), source(jobs), ACCESS, PORT)).text()).not.toContain("was away");
   });
 

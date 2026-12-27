@@ -612,6 +612,25 @@ describe("a router's beats", () => {
     expect(told.beats[2]?.took).toBe("w1");
   });
 
+  it("say since when one stood in as what it did began to come, whatever starter is there by its end", async () => {
+    at();
+    told.parcels = { w1: "{}", "w1/j1": "one" };
+    told.answers = [{ standby: { since: 5 }, parcel: { id: "w1", logs: ["j1"] } }];
+    told.holds = Promise.withResolvers<void>();
+    const sinces: (number | undefined)[] = [];
+    const its = starts({ takeBack: async (_, since) => void sinces.push(since) });
+    await until("it to be asked for", () => told.asked.length > 0);
+    const other = new Told(await hashOf(KEY));
+    other.answers = [{ standby: { since: 9 } }];
+    writeFileSync(file(), JSON.stringify({ address: other.address, key: KEY }));
+    await until("the other to be heard", () => its.view()?.stands?.since === 9);
+    told.holds.resolve();
+    await until("it to be taken in", () => sinces.length > 0);
+    expect(sinces).toEqual([5]);
+    its.stop();
+    await other.server.stop(true);
+  });
+
   it("know nothing of one starter with another", async () => {
     at();
     told.parcels = { w1: "{}" };

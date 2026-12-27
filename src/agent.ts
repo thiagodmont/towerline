@@ -794,7 +794,9 @@ export function startAgent({
     /** What its standby did while this machine was away, for as long as that is shown. */
     const backNow = (now: number): BackJobs | undefined => {
       const back = readBack(p.back, now);
-      if (back === undefined) return undefined;
+      const stands = beats?.view()?.stands ?? undefined;
+      // One that stands in for it again is what there is to see.
+      if (back === undefined || (stands !== undefined && stands.since > back.at)) return undefined;
       const jobs = back.jobs.flatMap((id) => (store as Store).get(id) ?? []);
       return jobs.length === 0 ? undefined : { ...back, jobs };
     };
@@ -1007,9 +1009,10 @@ export function startAgent({
       say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
       queue.tookIn(jobs);
       queue.pruneLogs();
-      const first = jobs.map((id) => opened.get(id)?.createdAt ?? Number.POSITIVE_INFINITY);
+      const from = since ?? Math.min(...jobs.map((id) => opened.get(id)?.createdAt ?? Number.POSITIVE_INFINITY));
       try {
-        if (jobs.length > 0) keepBack(p.back, { since: since ?? Math.min(...first), at: Date.now(), jobs });
+        // With no job either: what it did the time before is shown no more.
+        if (Number.isFinite(from)) keepBack(p.back, { since: from, at: Date.now(), jobs });
       } catch (error) {
         say(`couldn't keep which jobs the standby ran: ${(error as Error).message}`);
       }

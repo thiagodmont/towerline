@@ -510,6 +510,8 @@ export class Beats {
     // One that was taken in is given until the starter hears so.
     if (this.#taking || this.#took === id) return;
     this.#taking = true;
+    // As it is now: another starter may be there by the time that all of it came.
+    const since = this.#stood;
     try {
       const path = `parcels/${encodeURIComponent(id)}`;
       let left = this.#o.parcelMost ?? PARCEL_MOST;
@@ -534,7 +536,7 @@ export class Beats {
           if (log !== undefined) all[job] = log;
         }
         if (tooMuch > 0) this.#o.say(`what its standby gave back has more logs than are kept: ${tooMuch} are left out`);
-        await this.#o.takeBack({ copy: copyIn(copy), logs: all }, this.#stood);
+        await this.#o.takeBack({ copy: copyIn(copy), logs: all }, since);
       }
       this.#isHere(at, id);
     } catch (error) {

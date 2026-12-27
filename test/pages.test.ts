@@ -917,7 +917,7 @@ describe("the standby's part of the machines' page", () => {
       `<b class="bad">It can't start.</b> npm has no &lt;0.32.0&gt; yet.`,
     );
     expect(says({ wrong: "no network", paused: true })).toBe(
-      `<b class="bad">Its starter doesn't answer:</b> no network.${paused}`,
+      `<b class="bad">Its starter doesn't answer:</b> no network. It is paused here, and its starter is told once it answers.`,
     );
     expect(says({ stands }, { takes: false })).toBe(
       "<b>It has your pushes</b>, for 5 h 0 min. This machine takes them back in a minute, with all that it did.",

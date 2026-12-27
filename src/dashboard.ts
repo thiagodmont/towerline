@@ -418,8 +418,8 @@ function runs(query: URLSearchParams, source: DashboardSource, now: number, ther
   const recent = jobs.filter((job) => job.endedAt === null || job.endedAt >= now - ms);
   const ls = source.ls(now);
   const back = source.back?.(now);
-  // With the jobs to come, and those pushed from here: a name that only they have is a name too.
-  const among = [...recent, ...ls.targets.flatMap((t) => t.toCome), ...madeThere(there)];
+  // With the jobs to come, those pushed from here, and what its standby did: a name that only they have is a name too.
+  const among = [...recent, ...ls.targets.flatMap((t) => t.toCome), ...madeThere(there), ...(back?.jobs ?? [])];
   const only = asks(filter, among);
   const done = recent.filter((job) => ended(job) && only(job));
   const counts: Record<string, number> = {};

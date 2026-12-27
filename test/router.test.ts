@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import type { AgentInfo } from "../src/api.ts";
+import { keepBack } from "../src/back.ts";
 import type { RouterView, StandbyView } from "../src/beats.ts";
 import { checkoutsOf, REPOSITORY_FILE } from "../src/checkout.ts";
 import { cli, EXIT } from "../src/cli.ts";
@@ -11,8 +12,10 @@ import { AgentClient } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 import { routerText } from "../src/router.ts";
 import { hashOf } from "../src/starterapi.ts";
+import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import { keepTold } from "../src/takeback.ts";
+import type { LsExtra } from "../src/views.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
 
@@ -108,6 +111,27 @@ describe("towerline router", () => {
     expect((await says())?.is).toBe("ready");
     rmSync(file());
     expect(await pause(true)).toEqual([409, "no standby is set up from this machine"]);
+  });
+
+  it("shows what its standby did, until that one stands in for it again", async () => {
+    setUp();
+    const store = new Store(paths(dir).state);
+    const { id } = store.add({ project: "web", name: "ci/test", command: ["true"], weight: 1, targets: ["local"] });
+    store.start(id, "local");
+    store.end(id, "passed", 0);
+    store.close();
+    const at = Date.now() - 60_000;
+    keepBack(paths(dir).back, { since: at - 3600_000, at, jobs: [id] });
+    told.answers = [{ standby: { since: at - 3600_000 } }];
+    starts();
+    const client = new AgentClient(paths(dir).socket);
+    const back = async () => ((await (await client.request("GET", "/v1/jobs?back=1")).json()) as LsExtra).back;
+    await until("it to be heard", () => told.beats.length > 0);
+    expect((await back())?.jobs.map((job) => job.id)).toEqual([id]);
+    told.answers = [{ standby: { since: at + 30_000 } }];
+    // It says itself again at once, and is answered.
+    await router("resume");
+    expect(await back()).toBeUndefined();
   });
 
   it("keeps the heads that its standby dealt with, of the repositories that it was told of alone", async () => {

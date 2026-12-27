@@ -383,8 +383,8 @@ func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
   let place = its.on.map { " on \(printable($0, max: 40))" } ?? ""
   if !its.takes, its.is == "there", its.why == nil {
     let since = its.since.map { "\(place.isEmpty ? "There" : "On \(place.dropFirst(4))") for \(about(now - $0)). " } ?? ""
-    return StandbyRow(
-      title: "Your pushes: the standby", detail: "\(since)This Mac takes them back in a minute", paused: its.paused)
+    let detail = "\(since)This Mac takes them back in a minute\(tokenText(its, now: now))"
+    return StandbyRow(title: "Your pushes: the standby", detail: detail, paused: its.paused)
   }
   let why = its.why.map { printable($0) }
   var how: String
@@ -396,13 +396,18 @@ func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
   case "silent": how = "doesn't answer" + (why.map { ": \($0)" } ?? "")
   default: how = printable(its.is, max: 20)
   }
-  if its.short > 0 {
-    how += ". Its GitHub token isn't enough for \(its.short) \(its.short == 1 ? "repository" : "repositories")"
-  } else if let ends = its.tokenEnds, ends - now < tokenSoon {
-    how += ". Its GitHub token \(ends > now ? "ends in \(about(ends - now))" : "has ended")"
-  }
+  how += tokenText(its, now: now)
   let whose = its.takes ? "this Mac" : "this Mac, in a moment"
   return StandbyRow(title: "Your pushes: \(whose)", detail: "Standby\(place): \(how)", paused: its.paused)
+}
+
+/// What is wrong with a standby's GitHub token, or will be soon, after how that one is; nothing when it is good.
+func tokenText(_ its: LsView.Standby, now: Double) -> String {
+  if its.short > 0 {
+    return ". Its GitHub token isn't enough for \(its.short) \(its.short == 1 ? "repository" : "repositories")"
+  }
+  guard let ends = its.tokenEnds, ends - now < tokenSoon else { return "" }
+  return ". Its GitHub token \(ends > now ? "ends in \(about(ends - now))" : "has ended")"
 }
 
 /// How many jobs to come are named, of one target: a run may have dozens.

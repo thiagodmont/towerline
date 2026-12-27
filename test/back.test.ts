@@ -25,6 +25,8 @@ describe("what came back from a standby", () => {
     // Away again since: only what that time had.
     keepBack(file, { since: at + 10 * 60_000, at: at + 30 * 60_000, jobs: ["d"] });
     expect(readBack(file, at + 30 * 60_000)?.jobs).toEqual(["d"]);
+    keepBack(file, { since: at + 40 * 60_000, at: at + 45 * 60_000, jobs: [] });
+    expect(readBack(file, at + 45 * 60_000)?.jobs).toEqual([]);
     expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 

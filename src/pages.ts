@@ -1445,7 +1445,9 @@ function standbyPart(router: RouterView, pauses: boolean, now: number): Html | s
 function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number, isDeaf: boolean): Part {
   const because = quoted(why === null ? "" : `${why}.`);
   const rests = paused ? " It is paused, and takes over no more." : "";
-  if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${rests}`;
+  // Whether it heard of the pause isn't known then.
+  const kept = paused ? " It is paused here, and its starter is told once it answers." : "";
+  if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${kept}`;
   if (is === "there") {
     const there = span(now - (since ?? now));
     if (why !== null) return html`<b class="bad">It is there for ${there}, and doesn't work:</b> ${because}${rests}`;
