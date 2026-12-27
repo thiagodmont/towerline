@@ -22,7 +22,7 @@
   `towerline/ci/check`; `menubar/build.sh --check` and `launcher/build.sh --check` as `towerline/checks/menubar`; the
   dashboard's own code (`src/web/app.js`) tested in Chrome (`pnpm check:dashboard`, which `pnpm check` leaves out) as
   `towerline/checks/dashboard`; and the website's typecheck, lint and build (`site/`) as `towerline/site/check`. All but
-  `ci/check` run on the pusher's own machine when GitHub has no room or won't take them. GitHub runs only a workflow's
+  `ci/check` run on the pusher's own machines when GitHub has no room or won't take them. GitHub runs only a workflow's
   jobs (`.towerline/workflows`), never a `run:` one of `towerline.yml`. A pull request from a branch here is
   ready when all five pass; one from a fork or a bot, which no hook sees, gets the same jobs as the dispatcher's `pull request (…)` checks. Without Towerline 0.20.0 or later, or when it
   can't queue the set, the hook runs `pnpm check` (and on a Mac the menu bar's check) before the push, and posts
