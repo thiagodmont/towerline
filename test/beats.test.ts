@@ -458,6 +458,11 @@ describe("a router's beats", () => {
     const { length } = given;
     await heard(told.beats.length + 2);
     expect(given).toHaveLength(length);
+    // One of its logs that can't be had now is asked for again, with the rest.
+    told.parcels = { ...told.parcels, w3: "{}", "w3/j1": "broken" };
+    told.answers = [{ parcel: { id: "w3", logs: ["j1"] } }];
+    await until("it to be said", () => said.some((line) => line.includes("it answers 500")));
+    expect(given).toHaveLength(length);
     // One that its starter has no more is said to be here too, or it would be asked for forever.
     told.answers = [{ parcel: { id: "w2", logs: [] } }];
     await until("the other to be said", () => told.beats.some((beat) => beat.took === "w2"));
@@ -472,14 +477,14 @@ describe("a router's beats", () => {
     await until("the first to be said", () => said.length > 0);
     expect(said).toEqual(["its standby doesn't work: ?[31mno room?all is well"]);
     await until("the second to be too much", () => its.view()?.wrong === "it says more than a starter does");
+    its.stop();
     // Of what was given back, the logs that are too much alone are left out.
-    told.parcels = { w1: '{"asked":[]}', "w1/j1": "x".repeat(1000), "w1/j2": "two" };
-    told.answers = [{ parcel: { id: "w1", logs: ["j1", "j2"] } }];
+    told.parcels = { w1: '{"asked":[]}', "w1/j1": "x".repeat(1000), "w1/j2": "2".repeat(80), "w1/j3": "3".repeat(80) };
+    told.answers = [{ parcel: { id: "w1", logs: ["j1", "j2", "j3"] } }];
     starts({ parcelMost: 100 });
     await until("it to be brought", () => given.length === 1);
-    expect(given[0]?.logs).toEqual({ j2: "two" });
-    expect(said).toContain("what its standby gave back has more logs than are kept: 1 are left out");
-    its.stop();
+    expect(given[0]?.logs).toEqual({ j2: "2".repeat(80) });
+    expect(said).toContain("what its standby gave back has more logs than are kept: 2 are left out");
   });
 
   it("say at once that something was taken in, and take in one at a time", async () => {

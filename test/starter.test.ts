@@ -614,7 +614,7 @@ describe("the times", () => {
     // Once it gives them back, or the computer slept, it has as long again.
     theirs(ANYWAY_MS + 6 * MINUTE, true);
     expect(beats(ANYWAY_MS + 7 * MINUTE, 2 * ANYWAY_MS + 11 * MINUTE)).toEqual([]);
-    expect(beats(3 * ANYWAY_MS, 4 * ANYWAY_MS + 4 * MINUTE)).toEqual([]);
+    expect(beats(4 * ANYWAY_MS, 5 * ANYWAY_MS + 4 * MINUTE)).toEqual([]);
     // As it does when its clock was set back.
     expect(beats(0, ANYWAY_MS + 4 * MINUTE)).toEqual([]);
   });

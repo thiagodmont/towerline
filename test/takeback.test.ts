@@ -276,7 +276,11 @@ describe("taking in another queue's state", () => {
     });
     const asked = [{ key: `towerline-${crypto.randomUUID()}`, job: "j1", request: {}, box: "b1" }];
     const { heads: _, ...rest } = copyOf(from, there, []);
-    const copy = { ...rest, asked };
+    // Those that are no one's are left out: a machine's id is a part of an address.
+    const wrong = [{ box: "../b2" }, { job: 1 }, { by: {} }].map((its) => ({
+      ...{ key: `towerline-${crypto.randomUUID()}`, job: "j1", request: {}, box: "b1", ...its },
+    }));
+    const copy = { ...rest, asked: [...asked, ...wrong, null] as typeof asked };
     const log = packed("passed\n");
     const logs = { [first.id]: log, jnone: log };
     expect(takeBack(to, here, { copy, logs }, { ...options, now: 5 })).toEqual({

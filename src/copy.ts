@@ -116,7 +116,7 @@ export function putHeads(p: Paths, heads: Copy["heads"]): void {
 }
 
 /** A job's id, as Towerline makes them: its log is a file of that name. */
-export const JOB_ID = /^[a-z0-9]{1,64}$/;
+const JOB_ID = /^[a-z0-9]{1,64}$/;
 
 /**
  * Puts a copy in a folder with no queue: what goes on from there is the one agent of those jobs, so it is no copy any

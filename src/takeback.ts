@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { parseRequest } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
 import { parseRunToCome, type RunHow } from "./coming.ts";
-import { aFile, type Copy, JOB_ID, LOG_MOST, logIn, removeState, STATE_MOST, unpacked } from "./copy.ts";
+import { aFile, type Copy, LOG_MOST, logIn, removeState, STATE_MOST, unpacked } from "./copy.ts";
 import { ownKept } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
 import type { Again, Job } from "./model.ts";
@@ -83,9 +83,8 @@ function onlyRows(file: string): void {
   }
 }
 
-/** What is wrong with a job of a copy, or nothing. */
+/** What is wrong with a job of a copy, or nothing: but for its id, which `logIn` looks at. */
 function wrongJob(job: Job, ends: unknown): string | undefined {
-  if (!JOB_ID.test(job.id)) return "whose id isn't one of Towerline's";
   const wrong = parseRequest(job);
   if (typeof wrong === "string") return `which isn't one: ${wrong}`;
   if (job.commit !== undefined && !FULL_SHA.test(job.commit)) return "whose commit isn't a full id";

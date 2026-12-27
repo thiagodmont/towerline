@@ -1,13 +1,14 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitWith } from "../src/checkout.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming } from "../src/coming.ts";
 import type { Ended } from "../src/model.ts";
 import { hashOf } from "../src/starterapi.ts";
+import { readTold } from "../src/takeback.ts";
 import { FolderHost } from "./fixtures/folderhost.ts";
-import { type Computer, Place } from "./fixtures/place.ts";
+import { type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
 
 /*
@@ -265,9 +266,12 @@ watch: { "*": all }
   it("know at once whose the pushes are, and which head was dealt with", async () => {
     const head = place.push();
     writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
+    rmSync(place.laptop().told);
     // Neither looks again by itself: what it knows, it knows as it happened.
     place.router(undefined, { starterTimes: { now, pace: 0.001 } }, { everyMs: 3_600_000 });
     await until("the starter to know its head", async () => (await host.read("router"))?.includes(head));
+    // Which repositories its standby may give jobs back of is kept, too.
+    expect([...readTold(place.laptop().told)]).toEqual([[REPO, "web"]]);
   });
 
   it("changes nothing when the computer wakes for a moment", async () => {

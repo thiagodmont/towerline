@@ -497,6 +497,7 @@ describe("towerline router remove cloudflare", () => {
     await add();
     snapshots();
     account.applications.set("another", "towerline");
+    writeFileSync(p().told, "{}");
     standbys = [{ stands: { since: 1, why: null }, owes: true }, { owes: true }, {}];
     let paused: boolean | undefined;
     account.before = ([first]) => {
@@ -510,7 +511,11 @@ describe("towerline router remove cloudflare", () => {
       ...[0, ["another"], [{ id: "s3", application_id: "another" }]],
     ]);
     // This machine had none any more before anything was deleted.
-    expect([paused, existsSync(p().starter), existsSync(p().cloudflare), left()]).toEqual([false, false, false, []]);
+    const { starter, told, cloudflare } = p();
+    expect([paused, ...[starter, told, cloudflare].map(existsSync), left()]).toEqual([
+      ...[false, false, false, false],
+      [],
+    ]);
     expect((await remove()).err).toBe("towerline router: this machine has set up no standby on Cloudflare\n");
   });
 
