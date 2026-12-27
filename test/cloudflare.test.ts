@@ -170,9 +170,27 @@ describe("what a container at Cloudflare starts from", () => {
     expect(cloud.db.query("select count(*) as n from snapshot").get()).toEqual({ n: 1 });
   });
 
+  it("leaves no container, also when one was cut short as it had made the snapshot", async () => {
+    await hostOf().prepare("0.32.0");
+    cloud.running = true;
+    await hostOf().prepare("0.32.0");
+    expect([cloud.running, cloud.snapshots.size]).toEqual([false, 1]);
+  });
+
+  it("says why npm installed nothing, which isn't the last that it writes", async () => {
+    const said = [
+      ...["npm error code ETARGET", "npm error notarget No matching version found for towerline@9.9.9.", "npm notice"],
+      "npm error A complete log of this run can be found in: /root/.npm/_logs/x-debug-0.log",
+    ];
+    cloud.program = (command) => (command[0] === "sh" ? { code: 1, err: `${said.join("\n")}\n` } : "");
+    expect(await whyOf(hostOf().prepare("9.9.9"))).toEndWith(
+      "container: notarget No matching version found for towerline@9.9.9.",
+    );
+  });
+
   it("isn't there when it can't be made, and leaves no container", async () => {
     const host = hostOf();
-    cloud.program = (command) => (command[0] === "sh" ? 1 : "");
+    cloud.program = (command) => (command[0] === "sh" ? { code: 1, err: "warned\nit broke\n" } : "");
     // One was cut short as it was made.
     cloud.running = true;
     expect(await whyOf(host.prepare("0.32.0"))).toBe("Towerline 0.32.0 couldn't be installed in a container: it broke");
@@ -259,9 +277,9 @@ describe("a standby's container at Cloudflare", () => {
       [["towerline", "standby", "load"], input.length, its],
       [["towerline", "standby", "look"], 0, its],
     ]);
-    cloud.program = () => 1;
+    cloud.program = () => ({ code: 1, err: "warned\nit broke\n" });
     expect(await whyOf(host.run(["standby", "look"], "", 1000))).toBe("it broke");
-    cloud.program = () => 137;
+    cloud.program = () => ({ code: 137, err: "" });
     expect(await whyOf(host.run(["standby", "look"], "", 1000))).toBe("`towerline standby look` ended with 137");
   });
 

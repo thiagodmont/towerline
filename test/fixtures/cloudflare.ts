@@ -1,11 +1,17 @@
 import { Database } from "bun:sqlite";
 import type { Container, Ended, State } from "../../src/cloudflare/host.ts";
 
-/** What a program does in a container of `Cloudflare`: what it writes, or a number, which is how it fails. */
+/** How a program fails. */
+interface Failed {
+  code: number;
+  err: string;
+}
+
+/** What a program does in a container of `Cloudflare`: what it writes, or how it fails. */
 export type Program = (
   command: string[],
   its: { input: string; env: Record<string, string>; signal: AbortSignal },
-) => string | number | Promise<string | number>;
+) => string | Failed | Promise<string | Failed>;
 
 type Started = Parameters<Container["start"]>[0];
 
@@ -94,8 +100,8 @@ export class Cloudflare {
   async #ended(command: string[], its: Parameters<Program>[1]): Promise<Ended> {
     const said = await this.program(command, its);
     const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
-    return typeof said === "number"
-      ? { exitCode: said, stdout: bytes(""), stderr: bytes(said === 1 ? "warned\nit broke\n" : "") }
-      : { exitCode: 0, stdout: bytes(said), stderr: bytes("") };
+    return typeof said === "string"
+      ? { exitCode: 0, stdout: bytes(said), stderr: bytes("") }
+      : { exitCode: said.code, stdout: bytes(""), stderr: bytes(said.err) };
   }
 }

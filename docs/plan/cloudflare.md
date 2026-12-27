@@ -52,8 +52,8 @@ keeps.
   standby load`) and makes that file, and the shell becomes the agent, which has the keys. The commands that the starter runs
   beside it are given none.
 - **Git signs in with `GH_TOKEN`** itself, at github.com alone (`src/load.ts`): `gh` isn't there.
-- A router's own version that isn't released (a developer's) is not on npm: it can't be prepared, and the answer to a beat
-  says so.
+- A router that runs from its source (a developer's) has the version that was released last, as `package.json` says it, and its
+  standby gets that one from npm: not the same code, then.
 
 Not known yet, and to be shown on Cloudflare: that a container is held for hours (3 minutes were), and a private repository with
 a token. How often Cloudflare restarts a container isn't said in its docs.

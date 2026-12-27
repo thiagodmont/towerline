@@ -179,9 +179,9 @@ export class CloudflareHost implements Host {
 
   async prepare(version: string): Promise<void> {
     const script = installScript(version, this.#env);
-    if (this.#snapshot(script) !== undefined) return;
-    // One that was cut short may have left its container.
+    // One that was cut short may have left its container, also once its snapshot was kept.
     await this.stop();
+    if (this.#snapshot(script) !== undefined) return;
     try {
       // With no key in it: what is installed is others' code, and a snapshot is kept.
       await this.#begin({ image: IMAGE }, INSTALL_SIZE, ["sleep", "infinity"], {});
@@ -268,8 +268,17 @@ export class CloudflareHost implements Host {
     const { exitCode, stdout, stderr } = await Promise.race([program, late.promise]).finally(() => clearTimeout(timer));
     const text = (bytes: ArrayBuffer) => new TextDecoder().decode(bytes);
     if (exitCode === 0) return text(stdout);
-    throw new Error(text(stderr).trim().split("\n").at(-1) || `\`${what}\` ended with ${exitCode}`);
+    throw new Error(whyOf(text(stderr)) || `\`${what}\` ended with ${exitCode}`);
   }
+}
+
+/** Why a program failed, of all that it wrote: the last line, but for npm, whose last is where its log is. */
+function whyOf(wrote: string): string | undefined {
+  const lines = wrote.trim().split("\n");
+  const npm = "npm error ";
+  // Its first are codes, of a word or two.
+  const its = lines.find((line) => line.startsWith(npm) && line.split(" ").length > 6);
+  return its?.slice(npm.length) ?? lines.at(-1);
 }
 
 /** What each program there is given: Cloudflare gives one that is run in a container only `PATH`. */
