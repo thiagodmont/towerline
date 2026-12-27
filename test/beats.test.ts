@@ -6,8 +6,8 @@ import {
   type AboutRouter,
   Beats,
   type BeatsOptions,
+  heardOf,
   LET_LIE_MS,
-  missingOf,
   readStarter,
   standsForOf,
 } from "../src/beats.ts";
@@ -131,25 +131,31 @@ describe("what a standby would need", () => {
 /** Whether it has a standby: one that has any head, then. */
 const has = async (its: Beats) => (await its.elsewhere(HEAD, REPO, async () => true)) === true;
 
-describe("the projects that no standby hears", () => {
-  it("are those that watch nothing, whose code host isn't known, or whose settings can't be read", () => {
+describe("the projects whose pushes a standby hears", () => {
+  it("are those that watch a branch on a code host that is known, each repository once; the others say why not", () => {
     const its = (project: string, repo: string | undefined): Watched => ({
       ...{ project, root: `/${project}`, repo, watch: { main: "all" } },
     });
-    const missing = missingOf({
-      now: [its("web", REPO), its("far", "https://git.example/a/b.git")],
-      before: [its("slow", REPO), its("own", undefined)],
-      ...{ never: ["shut"], none: ["quiet"] },
-    });
     const host = "Towerline doesn't know its code host";
-    expect(missing).toEqual([
-      { project: "quiet", why: "its `towerline.yml` watches no branch (`watch:`)" },
-      ...[
-        { project: "far", why: host },
-        { project: "own", why: host },
+    const listed = {
+      now: [its("web", REPO), its("again", REPO), its("far", "https://git.example/a/b.git")],
+      before: [its("slow", OTHER), its("own", undefined)],
+      ...{ never: ["shut"], none: ["quiet"] },
+    };
+    expect(heardOf(listed)).toEqual({
+      hears: [
+        { project: "web", repo: REPO },
+        { project: "slow", repo: OTHER },
       ],
-      { project: "shut", why: "its settings can't be read now" },
-    ]);
+      missing: [
+        { project: "quiet", why: "its `towerline.yml` watches no branch (`watch:`)" },
+        { project: "shut", why: "its settings can't be read now (the agent's log says why)" },
+        ...[
+          { project: "far", why: host },
+          { project: "own", why: host },
+        ],
+      ],
+    });
   });
 });
 

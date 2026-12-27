@@ -1125,6 +1125,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
     "owes": false,
     "prepared": { "version": "0.32.0", "why": null }
   },
+  "hears": [{ "project": "web", "repo": "https://github.com/acme/web.git" }],
   "missing": [{ "project": "docs", "why": "its `towerline.yml` watches no branch (`watch:`)" }]
 }
 ```
@@ -1140,7 +1141,8 @@ Whose the pushes of this machine's watched branches are now, and how its standby
 | `standby.stands` | object or `null` | When a standby is there: `since` when, and `why` it doesn't work, or `null`. |
 | `standby.owes` | boolean | Whether something of what the standby did isn't on this machine yet. |
 | `standby.prepared` | object or `null` | The `version` of Towerline it was prepared with, and `why` it can't start, or `null`. `null`: not yet. |
-| `missing[]` | array | The projects whose pushes the standby doesn't hear: each `project`, and `why`. |
+| `hears[]` | array | The projects whose pushes the standby hears: each `project`, and its `repo`. |
+| `missing[]` | array | Those whose pushes it doesn't hear: each `project`, and `why`. |
 
 </Accordion>
 <Accordion title="agent status --json">

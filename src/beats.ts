@@ -111,15 +111,20 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   };
 }
 
-/** The projects whose pushes no standby hears, and why. */
-export function missingOf({ now, before, never, none }: Listed): RouterView["missing"] {
+/** The projects whose pushes a standby hears, each repository once, and those that it doesn't, and why. */
+export function heardOf({ now, before, never, none }: Listed): Pick<RouterView, "hears" | "missing"> {
+  const hears: RouterView["hears"] = [];
   const saying = (why: string) => (project: string) => ({ project, why });
-  const strange = [...now, ...before].filter(({ repo }) => repo === undefined || hostOf(repo) === undefined);
-  return [
+  const missing = [
     ...none.map(saying("its `towerline.yml` watches no branch (`watch:`)")),
-    ...strange.map(({ project }) => project).map(saying("Towerline doesn't know its code host")),
-    ...never.map(saying("its settings can't be read now")),
+    ...never.map(saying("its settings can't be read now (the agent's log says why)")),
   ];
+  for (const { project, repo } of [...now, ...before]) {
+    if (repo === undefined || hostOf(repo) === undefined)
+      missing.push({ project, why: "Towerline doesn't know its code host" });
+    else if (!hears.some((its) => its.repo === repo)) hears.push({ project, repo });
+  }
+  return { hears, missing };
 }
 
 /** What a starter answered, checked as far as it is used here. Throws when it isn't that. */
@@ -152,7 +157,9 @@ export interface RouterView {
   takes: boolean;
   /** Its standby, or null when none was set up. */
   standby: StandbyView | null;
-  /** This machine's projects whose pushes a standby doesn't hear, and why. */
+  /** The projects whose pushes a standby hears, or would, and their repositories' addresses. */
+  hears: { project: string; repo: string }[];
+  /** This machine's other projects, whose pushes it doesn't hear, and why. */
   missing: { project: string; why: string }[];
 }
 

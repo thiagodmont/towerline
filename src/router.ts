@@ -76,7 +76,7 @@ export function pauses(p: Paths, paused: boolean): void {
 }
 
 /** Whose the pushes are now, how the standby is, and which projects it doesn't hear. */
-export function routerText({ takes, standby, missing }: RouterView, now: number): string {
+export function routerText({ takes, standby, hears, missing }: RouterView, now: number): string {
   if (standby === null) return "pushes: this machine's\nstandby: none is set up\n";
   const { address, heard, wrong, stands } = standby;
   const lines = [
@@ -93,7 +93,10 @@ export function routerText({ takes, standby, missing }: RouterView, now: number)
     ...(address === null
       ? []
       : [`starter: ${address}${heard === null ? "" : `, which answered ${ago(now - heard)} ago`}`]),
-    ...missing.map(({ project, why }) => `not its: the pushes of ${printable(project)}: ${why}`),
+    ...(hears.length === 0
+      ? []
+      : [`hears: the pushes of ${hears.map(({ project }) => printable(project)).join(", ")}`]),
+    ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${why}`),
   ];
   return `${lines.join("\n")}\n`;
 }

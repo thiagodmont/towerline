@@ -15,7 +15,7 @@ import {
   type RunBefore,
   type ServiceName,
 } from "./api.ts";
-import { Beats, type BeatsOptions, missingOf, type RouterView, standsForOf } from "./beats.ts";
+import { Beats, type BeatsOptions, heardOf, type RouterView, standsForOf } from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -389,7 +389,7 @@ export function startAgent({
     let lookAtBranches = () => {};
     /** What there is to say of the branches it watches: nothing, until it watches any. */
     let routerView = async (_ask: boolean): Promise<RouterView> => ({
-      ...{ schema: 1, takes: standing?.takes !== false, standby: null, missing: [] },
+      ...{ schema: 1, takes: standing?.takes !== false, standby: null, hears: [], missing: [] },
     });
     const standing =
       standsFor === undefined || saving === undefined
@@ -1012,7 +1012,7 @@ export function startAgent({
         beats = said;
         routerView = async (ask) => {
           if (ask) await said.asks();
-          return { schema: 1, takes: said.takes, standby: said.view(), missing: missingOf(await its.list()) };
+          return { schema: 1, takes: said.takes, standby: said.view(), ...heardOf(await its.list()) };
         };
       }
       const look = () => {

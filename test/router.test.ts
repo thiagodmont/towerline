@@ -54,7 +54,7 @@ describe("towerline router", () => {
     const { out, ...rest } = await router("status", "--json");
     expect([rest, JSON.parse(out)]).toEqual([
       { code: EXIT.ok, err: "" },
-      { schema: 1, takes: true, standby: null, missing: [] },
+      { schema: 1, takes: true, standby: null, hears: [], missing: [] },
     ]);
     for (const what of ["pause", "resume"])
       expect(await router(what)).toEqual({
@@ -81,7 +81,7 @@ describe("towerline router", () => {
     // A project that ran something here, and whose settings watch no branch.
     const root = join(dir, "docs");
     mkdirSync(join(root, ".towerline"), { recursive: true });
-    writeFileSync(join(root, ".towerline", "towerline.yml"), "jobs:\n  check: { run: make }\n");
+    writeFileSync(join(root, ".towerline", "towerline.yml"), "jobs:\n  ci/check: { run: make }\n");
     const its = checkoutsOf(paths(dir).checkouts, "docs", root);
     mkdirSync(its, { recursive: true, mode: 0o700 });
     writeFileSync(join(its, REPOSITORY_FILE), JSON.stringify({ project: "docs", root }));
@@ -90,8 +90,10 @@ describe("towerline router", () => {
     await until("the pushes to be its", async () => (await says()).takes);
     const said = await says();
     expect(said.standby.heard).toBeWithin(Date.now() - 60_000, Date.now() + 1);
+    expect(said.hears).toEqual([]);
     expect({
       ...said,
+      hears: sample.hears,
       standby: { ...said.standby, address: sample.standby.address, heard: sample.standby.heard },
     }).toEqual(sample);
   });
@@ -165,7 +167,7 @@ describe("what it says of a standby", () => {
     ...{ prepared: { version: "1.2.3", why: null }, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
-    routerText({ schema: 1, takes: true, missing: [], ...more, standby: standby(change) }, NOW);
+    routerText({ schema: 1, takes: true, hears: [], missing: [], ...more, standby: standby(change) }, NOW);
 
   it("is whose the pushes are", () => {
     const pushes = (takes: boolean, wrong: string | null, stands: StandbyView["stands"] = null) =>
@@ -201,9 +203,11 @@ describe("what it says of a standby", () => {
 
   it("is where its starter is, and which projects it doesn't hear", () => {
     const missing = [{ project: "we\nb", why: "its settings can't be read now" }];
-    expect(text({}, { missing }).split("\n").slice(2)).toEqual([
+    const hears = ["web", "a\npi"].map((project) => ({ project, repo: "" }));
+    expect(text({}, { hears, missing }).split("\n").slice(2)).toEqual([
       "starter: https://its.example, which answered 20 s ago",
-      "not its: the pushes of we?b: its settings can't be read now",
+      "hears: the pushes of web, a?pi",
+      "doesn't hear: those of we?b: its settings can't be read now",
       "",
     ]);
     expect(text({ heard: null })).toContain("starter: https://its.example\n");
