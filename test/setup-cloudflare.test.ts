@@ -234,7 +234,7 @@ describe("towerline router add cloudflare", () => {
     }));
     const refused = "Resource not accessible by personal access token";
     account.answers = (method, url) => {
-      if (url.endsWith("/repos/acme/web")) return Response.json({ message: "Not Found" }, { status: 404 });
+      if (url.includes("/repos/acme/web")) return Response.json({ message: "Not Found" }, { status: 404 });
       if (url.includes("/acme/api/branches")) return Response.json({ message: refused }, { status: 403 });
       if (method === "POST" && url.includes("/acme/docs/statuses/"))
         return Response.json({ message: refused }, { status: 403 });
