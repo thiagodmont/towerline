@@ -10,7 +10,7 @@ import { type Again, FINAL, type Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { SET_NAME } from "./routing.ts";
-import { hasOwnTables, type KeptRun, type OpenRun, Store } from "./store.ts";
+import { type KeptRun, type OpenRun, Store, tablesOf } from "./store.ts";
 
 /*
  * What a standby gave back, as its router takes it in (docs/plan/standby.md › What protects the standby). It was made and kept
@@ -98,13 +98,15 @@ export function keepTold(file: string, repositories: readonly { project: string;
   writeSecret(file, JSON.stringify(Object.fromEntries(told)));
 }
 
-/** Throws unless the file of a state has the rows of Towerline's own tables, and nothing else (`hasOwnTables`). */
+/** Throws unless the file of a state has the rows of Towerline's own tables, and nothing else (`tablesOf`). */
 function onlyRows(file: string): void {
   const db = new Database(file, { readonly: true, strict: true });
   try {
     db.run("pragma trusted_schema = off");
     // Before anything is read of a table: what a check of the file does with one is up to that one's words.
-    if (!hasOwnTables(db)) throw new Error("the copy has other tables than Towerline's");
+    const whose = tablesOf(db);
+    if (whose === "others") throw new Error("the copy has other tables than Towerline's");
+    if (whose === "newer") return;
     const { quick_check: found } = db.query("pragma quick_check(1)").get() as { quick_check: string };
     if (found !== "ok") throw new Error(`the copy is broken: ${found}`);
   } finally {

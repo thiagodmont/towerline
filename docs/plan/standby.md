@@ -201,7 +201,7 @@ the logs, each once however often it is given, and finishes the runs:
   `add`, makes a new one.
 - **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept
   (`src/takeback.ts`). The copy is a file of SQLite's, whose tables can have a program in them: they must be Towerline's own, word
-  for word (`hasOwnTables`), before a row is read. The rows go into a state made here, and each job and run is checked there as one
+  for word (`tablesOf`), before a row is read. The rows go into a state made here, and each job and run is checked there as one
   that any machine sends is; there are 20,000 jobs at most, and none of a time to come. It is of a repository that this router
   told its standby of (`told.json`), or left out: no status is posted for another. Of a run the router makes the command itself,
   with the set that the commit's own settings name for its branch. That the commit is on the branch isn't enough: the middle of a

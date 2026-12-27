@@ -363,17 +363,17 @@ function tablesIn(db: Database): string {
 }
 
 /**
- * Whether a file has the tables that this Towerline, or one before it, makes, and nothing else. SQLite takes far more for a
- * table than rows: a column with an expression, a check, a trigger, each done as the rows are read or changed. One of a newer
- * Towerline has tables that aren't known here: a `Store` says so.
+ * Whether a file has the tables that this Towerline, or one before it, makes, and nothing else ("own"). SQLite takes far
+ * more for a table than rows: a column with an expression, a check, a trigger, each done as the rows are read or changed.
+ * One that says it is a newer Towerline's may have any: nothing of it is read, and a `Store` says so.
  */
-export function hasOwnTables(db: Database): boolean {
+export function tablesOf(db: Database): "own" | "newer" | "others" {
   const { user_version: version } = db.query("pragma user_version").get() as { user_version: number };
-  if (version > MIGRATIONS.length) return true;
+  if (version > MIGRATIONS.length) return "newer";
   const own = new Database(":memory:");
   try {
     for (const step of MIGRATIONS.slice(0, Math.max(0, version))) own.run(step);
-    return tablesIn(db) === tablesIn(own);
+    return tablesIn(db) === tablesIn(own) ? "own" : "others";
   } finally {
     own.close();
   }

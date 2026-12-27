@@ -332,7 +332,7 @@ describe("taking in another queue's state", () => {
     follows: () => false,
     say: (line: string) => void said.push(line),
   };
-  const packed = (text: string) => Buffer.from(Bun.gzipSync(text)).toString("base64");
+  const packed = (text: string) => Buffer.from(Bun.gzipSync(Buffer.from(text, "latin1"))).toString("base64");
   beforeEach(() => void said.splice(0));
 
   /** A standby's state, changed by SQL as whoever keeps it may. */
@@ -455,34 +455,34 @@ describe("taking in another queue's state", () => {
       "pragma user_version = 3",
     ])
       expect(() => takeBack(to, here, { copy: changed(from, sql), logs: {} }, options)).toThrow("other tables than");
-    // So would a table whose own words are more than what its columns are called: SQLite does them as it reads or keeps a row.
+    // So would a table whose own words are more than what its columns are called: SQLite does them as it reads or keeps a
+    // row. None is done, whatever version it says it is of: one that is would end in an error of its own.
+    const fine = "abs(-9223372036854775807 - 0)";
     for (const [column, more] of [
-      ["gave", "gave text generated always as (printf('%.*c', 200000000, 'x'))"],
+      ["gave", `gave text generated always as (${fine})`],
       ["log", "log text unique on conflict ignore"],
-      ["log", "log text check (length(replace(printf('%.*c', 300000000, 'x'), 'x', 'y')) > 0)"],
-      ["log", "log text default (randomblob(200000000))"],
+      ["log", `log text check (${fine})`],
+      ["log", `log text default (${fine})`],
     ] as const) {
-      const copy = changed(from, "select 1", (db) => {
+      const words = (db: Database) => {
         const { sql } = db.query("select sql from sqlite_schema where name = 'jobs'").get() as { sql: string };
         const names = (db.query("pragma table_info(jobs)").all() as { name: string }[]).map(({ name }) => name);
         const others = names.filter((name) => name !== column).join(", ");
         db.run("alter table jobs rename to before");
         db.run(sql.replace(new RegExp(`\\b${column} +text`), more));
-        db.run("pragma ignore_check_constraints = on");
         db.run(`insert into jobs (${others}) select ${others} from before`);
         db.run("drop table before");
-        for (const [name, on] of [
-          ["state", "state, seq"],
-          ["end", "ended_at"],
-          ["commit", "commit_sha"],
-          ["run", "run"],
-        ])
-          db.run(`create index jobs_by_${name} on jobs (${on})`);
-      });
-      const began = performance.now();
-      expect(() => takeBack(to, here, { copy, logs: {} }, options)).toThrow("other tables than");
-      // Not one of them was done.
-      expect(performance.now() - began).toBeLessThan(200);
+      };
+      for (const [sql, why] of [
+        ["select 1", "other tables than"],
+        ["pragma user_version = 9999", "newer Towerline"],
+      ] as const) {
+        const { state, asked } = changed(from, sql, words);
+        // Its words are changed in the file itself, where no row is asked: abs has no answer for this number.
+        const file = Buffer.from(Bun.gunzipSync(Buffer.from(state, "base64"))).toString("latin1");
+        const copy = { asked, state: packed(file.replaceAll(fine, fine.replace("- 0", "- 1"))) };
+        expect(() => takeBack(to, here, { copy, logs: {} }, options)).toThrow(why);
+      }
     }
     expect([to.list(), to.runs(), readdirSync(here.runs)]).toEqual([[], [], []]);
     from.close();

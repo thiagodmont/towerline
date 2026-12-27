@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { JobRequest } from "../src/model.ts";
-import { type Clock, hasOwnTables, MoveRefused, Store } from "../src/store.ts";
+import { type Clock, MoveRefused, Store, tablesOf } from "../src/store.ts";
 
 const request: JobRequest = {
   project: "web",
@@ -185,24 +185,24 @@ describe("the store", () => {
 
   it("knows the tables that it makes, those of an empty file and of one it wrote whole too, and none with more", () => {
     const path = join(dir, "state.db");
-    const isOwn = (file: string) => {
+    const whose = (file: string) => {
       const db = new Database(file, { create: true });
-      const own = hasOwnTables(db);
+      const own = tablesOf(db);
       db.close();
       return own;
     };
-    expect(isOwn(path)).toBe(true);
+    expect(whose(path)).toBe("own");
     const store = new Store(path);
     store.add(request);
     store.copyTo(join(dir, "copy.db"));
     store.close();
-    expect([isOwn(path), isOwn(join(dir, "copy.db"))]).toEqual([true, true]);
+    expect([whose(path), whose(join(dir, "copy.db"))]).toEqual(["own", "own"]);
     const db = new Database(path);
     db.run("alter table runs rename column rests to rested");
-    expect(hasOwnTables(db)).toBe(false);
+    expect(tablesOf(db)).toBe("others");
     // A newer one's aren't known: a `Store` says that it is.
     db.run("pragma user_version = 99");
-    expect(hasOwnTables(db)).toBe(true);
+    expect(tablesOf(db)).toBe("newer");
     db.close();
   });
 
