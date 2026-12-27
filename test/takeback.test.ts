@@ -60,14 +60,14 @@ describe("what a standby gave back, on the router", () => {
     await agent.takeBack(given());
     // An answer that was lost: given once more.
     await agent.takeBack(given());
-    await until("the rest to run", () => place.last(commit).mine === "success");
+    // Each says how it ended by itself.
+    await until("the rest to run", () => Object.values(place.last(commit)).join() === "success,success,success");
     expect(jobs.call({ agent } as Computer).map(({ name, state, target }) => [name, state, target])).toEqual([
       ["ci/build", "passed", "instabox"],
       ["ci/test", "passed", "instabox"],
       ["ci/mine", "canceled", null],
       ["ci/mine", "passed", "local"],
     ]);
-    expect(place.last(commit)).toEqual({ build: "success", test: "success", mine: "success" });
     expect(readFileSync(join(p.logs, `${build.id}.log`), "utf8")).toEndWith("\nbuilt\n");
     expect(place.cloud.started).toHaveLength(2);
     // It is run from the project's own folder, where its commit wasn't yet.
@@ -182,7 +182,7 @@ describe("what a standby gave back, on the router", () => {
     await until("it to be given", async () => (await keeper.once({ take: false, hand: true })).handed === true);
     await router.agent.takeBack(given());
     await until("it to be left", () => place.said.some((line) => line.includes("a newer run has its jobs")));
-    expect(place.last(commit).mine).toBe("error");
+    await until("that to be said", () => place.last(commit).mine === "error");
   });
 });
 

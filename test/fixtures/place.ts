@@ -87,7 +87,11 @@ export class Computer {
     if (this.#gone) return;
     this.#gone = true;
     // A standby takes no push from here on.
-    await this.look({ hand: false }).catch(() => {});
+    try {
+      await this.look({ hand: false });
+    } catch {
+      // It is none.
+    }
     this.#kill();
     await this.agent.stop();
     // Until none is left, as each may start another: a run that finds no agent starts one, which would serve this folder.

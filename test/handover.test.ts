@@ -92,7 +92,10 @@ describe("a router and its standby", () => {
     place.cloud.end(build.id, passed({ word: "yes" }), "built\n");
     const test = await place.started("ci/test");
     place.cloud.end(test.id, passed(), "tested\n");
-    await until("both to be said", () => place.last(commit).test === "success");
+    await until("each to be said", () => {
+      const { test, mine } = place.last(commit);
+      return test === "success" && mine !== undefined;
+    });
     expect(place.last(commit)).toEqual({ build: "success", test: "success", mine: "pending" });
     expect(place.statuses.get(commit)?.get("mine")?.description).toContain("mac");
 
