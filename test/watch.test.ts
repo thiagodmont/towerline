@@ -634,6 +634,15 @@ describe("the watched branches", () => {
     gitless = false;
     await w.pass();
     expect(starts).toBe(1);
+    // One that has more than is read has it at each look: it is dealt with.
+    const large = await push(elsewhere, { [SETTINGS_FILE]: `${SETTINGS}# ${"x".repeat(1024 ** 2)}` });
+    await w.pass();
+    expect(said.at(-1)).toBe(
+      `web main at ${large.slice(0, 12)}: not run: .towerline/towerline.yml is over 1 MB at ${large.slice(0, 12)}`,
+    );
+    const { length } = said;
+    await w.pass();
+    expect([starts, said.length]).toEqual([1, length]);
   });
 });
 

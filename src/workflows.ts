@@ -15,10 +15,17 @@ import { ACTIONS, type ActionUse, actionName, RUST_PARTS, rustParts, unrunnableA
 import { ifOf, type Scope, text, type Value, valueOf } from "./expressions.ts";
 import { systemsOf } from "./model.ts";
 import { type JobRouting, jobRouting, LOCAL, skipped } from "./routing.ts";
-import { type Files, NO_SETTINGS, type Settings, TOWERLINE_DIR, treeFiles } from "./settings.ts";
+import {
+  type Files,
+  isWorkflow,
+  NO_SETTINGS,
+  type Settings,
+  TOWERLINE_DIR,
+  treeFiles,
+  WORKFLOWS_DIR,
+} from "./settings.ts";
 
-/** Where a project's workflows are: Towerline's own, never `.github/workflows` (GitHub starts those itself). */
-export const WORKFLOWS_DIR = join(TOWERLINE_DIR, "workflows");
+export { WORKFLOWS_DIR };
 
 /** A workflow file in `.towerline/workflows`, read. */
 export interface Workflow {
@@ -97,7 +104,7 @@ export function readWorkflows(
 ): Workflow[] {
   return files
     .list(WORKFLOWS_DIR)
-    .filter((name) => [".yml", ".yaml"].includes(extname(name)))
+    .filter(isWorkflow)
     .sort()
     .map((name) => readWorkflow(root, join(WORKFLOWS_DIR, name), settings, files, target));
 }
