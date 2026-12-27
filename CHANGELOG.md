@@ -4,8 +4,8 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
-- **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux, on arm64 and x64. Each package
-  says which commit and workflow made it.
+- **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on
+  arm64 and x64. Each package says which commit and workflow made it.
 
 ## 0.31.0
 

@@ -163,6 +163,13 @@ describe("on npm", () => {
         expect(await stopped("wait", early)).toMatchObject({ code: 7, text: "1 args\n[wait]\ngot TERM\n" });
         // A binary that SIGTERM stops: the launcher ends by it too, as the binary did.
         expect((await stopped("die")).signal).toBe("SIGTERM");
+        // One whose own loader isn't there, as glibc's on Alpine.
+        writeFileSync(join(pkg, "towerline"), "#!/nowhere/ld-linux.so\n");
+        const lost = run("--version");
+        expect(await lost.exited).toBe(125);
+        expect(await new Response(lost.stderr).text()).toMatch(
+          process.platform === "linux" ? /can't run .*: it needs glibc/ : /can't run .*ENOENT/,
+        );
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

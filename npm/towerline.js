@@ -26,7 +26,11 @@ for (const signal of ["SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(
 process.on("SIGINT", () => {});
 const child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
 child.on("error", (error) => {
-  process.stderr.write(`towerline: can't run ${binary}: ${error.message}\n`);
+  // The binary is there: on Linux what isn't is what starts it, glibc's own loader.
+  const why = error.code === "ENOENT" && process.platform === "linux";
+  process.stderr.write(
+    `towerline: can't run ${binary}: ${why ? "it needs glibc, as Debian and Ubuntu have, and Alpine doesn't" : error.message}\n`,
+  );
   process.exit(125);
 });
 child.on("exit", (code, signal) => {
