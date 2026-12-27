@@ -47,8 +47,8 @@ export interface TakeBackOptions {
   repositories: ReadonlyMap<string, string>;
   /** Whether a job that ran on a cloud still is followed from here. */
   follows: (job: Job) => boolean;
-  /** Which key of Celesto's this machine gave the standby (`StarterAt.celesto`): none of its computers is taken without. */
-  celesto?: string | undefined;
+  /** Which keys of Celesto's this machine gave the standby (`StarterAt.celesto`): none of its computers is taken without. */
+  celesto?: readonly string[] | undefined;
   /** Hears what couldn't be kept, though the rest was taken in. */
   say: (line: string) => void;
   now?: number;
@@ -144,7 +144,8 @@ function wrongJob(job: Job, ends: unknown): string | undefined {
   if (job.dirty) return "that ran changes of a working tree";
   const lines = [job.name, job.branch, target, replacedBy];
   if (lines.some((line) => (line?.length ?? 0) > LINE_MOST)) return "with a line too long";
-  if (JSON.stringify({ ...job, steps: undefined }).length > WORDS_MOST) return "that says too much";
+  // Why it ended so is cut, and not refused.
+  if (JSON.stringify({ ...job, steps: undefined, why: undefined }).length > WORDS_MOST) return "that says too much";
   if ((FINAL.has(job.state) && endedAt === null) || (job.state === "running" && startedAt === null))
     return `that is ${job.state}, and doesn't say since when`;
   if (job.remote !== undefined) {
@@ -246,8 +247,10 @@ export function takeBack(
     try {
       const others = reads(() => {
         given.takeIn(theirs);
-        given.cutWhys(LINE_MOST);
         check(given);
+        // What was looked at is what everyone reads from here on.
+        given.rewriteJson();
+        given.cutWhys(LINE_MOST);
         const left = given.keepOnly(repositories);
         given.notAfter(now);
         given.moveTo({

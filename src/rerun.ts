@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { cannot } from "./again.ts";
 import type { CommitHere } from "./api.ts";
-import { gitWith, remoteAddress, repositories } from "./checkout.ts";
+import { type Git, gitWith, remoteAddress, repositories } from "./checkout.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
 import { repoUrl } from "./codehost.ts";
@@ -61,16 +61,17 @@ function parse(args: readonly string[]): Options | Finish | string {
 }
 
 /**
- * The top folder of a repository that has the commit of a job: one its project's background runs start from, as their
- * checkouts say, else this one. By its remote, which is said too, and its commit: two projects may share a name.
+ * The top folders of a repository, and its remote's name in each: those that background runs start from, as their checkouts
+ * say, its project's first, and this one. By its remote's address, as two projects may share a name. With a commit, those
+ * alone that have it.
  */
-async function folderOf(
-  { project, repo, commit }: Pick<Job, "project" | "repo"> & { commit: string },
+async function* foldersOf(
+  { project, repo, commit }: Pick<Job, "project" | "repo" | "commit">,
   sys: System,
   dir: string,
   /** Where it was run from, when that is known. */
   before?: string,
-): Promise<{ root: string; remote: string } | undefined> {
+): AsyncGenerator<{ root: string; remote: string }> {
   const git = gitWith(sys.env);
   const known = repositories(paths(dir).checkouts);
   const here = repoRoot(sys.cwd);
@@ -81,21 +82,38 @@ async function folderOf(
     ...known.filter((one) => one.project !== project).map((one) => one.root),
   ];
   for (const root of new Set(roots)) {
-    if (!existsSync(root) || (await git(["cat-file", "-e", `${commit}^{commit}`], root)).code !== 0) continue;
-    if (repo === undefined) return { root, remote: "origin" };
-    const remotes = (await git(["remote"], root)).out.split("\n").filter((name) => name !== "");
-    for (const name of remotes) {
-      // What git makes of it, and what the settings have: a watched branch's job has that, whatever `insteadOf` says.
-      const asked = [
-        ["remote", "get-url", name],
-        ["config", "--get", `remote.${name}.url`],
-      ];
-      for (const { out } of await Promise.all(asked.map((args) => git(args, root)))) {
-        // As it is written too: a job from before Towerline 0.30.0 has the relative path.
-        if (repoUrl(out) === repo || (await remoteAddress(out, root, git)) === repo) return { root, remote: name };
-      }
+    if (!existsSync(root)) continue;
+    if (commit !== undefined && (await git(["cat-file", "-e", `${commit}^{commit}`], root)).code !== 0) continue;
+    const remote = repo === undefined ? "origin" : await remoteOf(root, repo, git);
+    if (remote !== undefined) yield { root, remote };
+  }
+}
+
+/** What a folder calls the remote with this address, or nothing when it has none. */
+async function remoteOf(root: string, repo: string, git: Git): Promise<string | undefined> {
+  const remotes = (await git(["remote"], root)).out.split("\n").filter((name) => name !== "");
+  for (const name of remotes) {
+    // What git makes of it, and what the settings have: a watched branch's job has that, whatever `insteadOf` says.
+    const asked = [
+      ["remote", "get-url", name],
+      ["config", "--get", `remote.${name}.url`],
+    ];
+    for (const { out } of await Promise.all(asked.map((args) => git(args, root)))) {
+      // As it is written too: a job from before Towerline 0.30.0 has the relative path.
+      if (repoUrl(out) === repo || (await remoteAddress(out, root, git)) === repo) return name;
     }
   }
+  return undefined;
+}
+
+/** The first of them that has the job's commit. */
+async function folderOf(
+  job: Pick<Job, "project" | "repo"> & { commit: string },
+  sys: System,
+  dir: string,
+  before?: string,
+): Promise<{ root: string; remote: string } | undefined> {
+  for await (const folder of foldersOf(job, sys, dir, before)) return folder;
   return undefined;
 }
 
@@ -258,20 +276,33 @@ async function rerunFailed({ commit: asked, on }: Options, client: AgentClient, 
   return code;
 }
 
+/** Why no folder here of the job's repository has its branch watched, or nothing when one has: as the agent goes by them. */
+async function unwatched(job: Pick<Job, "project" | "repo" | "branch">, sys: System, dir: string) {
+  let why: string | undefined;
+  const { project, repo, branch = "" } = job;
+  for await (const { root } of foldersOf({ project, ...(repo === undefined ? {} : { repo }) }, sys, dir)) {
+    const its = readSettings(root);
+    if (typeof its !== "string" && watchedBy(its.watch ?? {}, branch)?.set) return undefined;
+    why ??= typeof its === "string" ? its : `\`${root}\` doesn't watch its branch`;
+  }
+  return why ?? "no folder of its repository is known here";
+}
+
 /**
- * Why jobs that a standby ran aren't what the watched branches run here, or nothing when they are: the folder's settings watch
- * the branch, and the set that the commit's own settings name for it has the jobs, or some that need them. What ran there is what
- * its copy says, and another's branch, or a job that only a person starts, isn't to be run by a click.
+ * Why jobs that a standby ran aren't what the watched branches run here, or nothing when they are: the settings of a folder here
+ * watch the branch, and the set that the commit's own settings name for it has the jobs, or some that need them. What ran there is
+ * what its copy says, and another's branch, or a job that only a person starts, isn't to be run by a click.
  */
 async function otherThanWatched(
   root: string,
-  { commit, branch = "" }: Pick<Job, "commit" | "branch">,
+  like: Pick<Job, "project" | "repo" | "commit" | "branch">,
   jobs: readonly { job: string }[],
   sys: System,
+  dir: string,
 ): Promise<string | undefined> {
-  const here = readSettings(root);
-  if (typeof here === "string") return here;
-  if (!watchedBy(here.watch ?? {}, branch)?.set) return `\`${root}\` doesn't watch its branch`;
+  const why = await unwatched(like, sys, dir);
+  if (why !== undefined) return why;
+  const { commit, branch = "" } = like;
   const files = await commitFiles(root, commit as string, sys.env);
   const own = typeof files === "string" ? files : readSettings(root, files);
   if (typeof files === "string" || typeof own === "string") return own as string;
@@ -319,7 +350,7 @@ async function start(
       );
       return EXIT.error;
     }
-    const other = await otherThanWatched(root, like, wanted, sys);
+    const other = await otherThanWatched(root, like, wanted, sys, dir);
     if (other !== undefined) {
       say(
         `can't run ${title(jobs[0] ?? { project: like.project, name: never[0] as string })} again: this machine's standby ran it, and ${printable(other)}. In a terminal there, \`towerline run --job\` runs a job of any commit that is checked out`,

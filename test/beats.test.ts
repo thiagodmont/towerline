@@ -44,7 +44,7 @@ describe("where a starter is", () => {
     expect(written(JSON.stringify({ address: "https://its.example/", key: KEY }))).toEqual({
       ...{ address: "https://its.example", key: KEY, paused: false },
     });
-    const here = { address: "http://127.0.0.1:8787", key: KEY, paused: true, celesto: "0123456789ab" };
+    const here = { address: "http://127.0.0.1:8787", key: KEY, paused: true, celesto: ["0123456789ab"] };
     expect(written(JSON.stringify(here))).toEqual(here);
   });
 
@@ -58,6 +58,7 @@ describe("where a starter is", () => {
       [{ key: `${KEY}\n` }, "`key`"],
       [{ paused: "yes" }, "`paused`"],
       [{ celesto: 5 }, "`celesto`"],
+      [{ celesto: [5] }, "`celesto`"],
     ] as const)
       expect(() => written(JSON.stringify({ ...its, ...change }))).toThrow(why);
     expect(() => written("{")).toThrow("isn't JSON");

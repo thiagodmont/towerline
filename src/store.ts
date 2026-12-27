@@ -219,6 +219,12 @@ const COLUMNS =
   "created_at, " +
   "started_at, ended_at, exit_code, log, cpu_p95, cpu_avg, peak_rss, wait_load, why";
 
+/** The columns that are JSON, in the tables that a copy brings (`rewriteJson`). */
+const JSON_TEXTS = {
+  jobs: "command targets locks locks_on steps remote max_jobs labels again gave ends".split(" "),
+  runs: "planned unsettled allowed results how to_come".split(" "),
+};
+
 function toJob(row: Row): Job {
   return {
     id: row.id,
@@ -941,6 +947,31 @@ export class Store {
     this.#db.transaction(() => {
       until("jobs", "created_at", "started_at", "ended_at");
       until("runs", "began_at", "ended_at");
+    })();
+  }
+
+  /**
+   * Has each of its texts that are JSON (`JSON_TEXTS`) say what `JSON.parse` reads in it, and nothing else. SQLite reads some of
+   * them too, and takes the first of two keys of one name where that takes the last: what was looked at would be another.
+   */
+  rewriteJson(): void {
+    this.#db.transaction(() => {
+      for (const [table, columns] of Object.entries(JSON_TEXTS)) {
+        const all = this.#db.query(`select seq, ${columns.join(", ")} from ${table}`).all() as Record<
+          string,
+          string | null
+        >[];
+        const write = this.#db.query(
+          `update ${table} set ${columns.map((c) => `${c} = $${c}`).join(", ")} where seq = $seq`,
+        );
+        for (const { seq, ...texts } of all)
+          write.run({
+            seq: seq as string,
+            ...Object.fromEntries(
+              Object.entries(texts).map(([column, text]) => [column, text && JSON.stringify(JSON.parse(text))]),
+            ),
+          });
+      }
     })();
   }
 

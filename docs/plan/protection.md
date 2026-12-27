@@ -26,20 +26,22 @@ their code.
 - **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept
   (`src/takeback.ts`). The copy is a file of SQLite's, whose tables can have a program in them: they must be Towerline's own, word
   for word (`tablesOf`), before a row is read. The rows go into a state made here, and each job and run is checked there as one
-  that any machine sends is, and none of a time to come. It is of a repository that this router told its standby of
+  that any machine sends is, and none of a time to come. What was checked is what everyone reads from then on: each text that is
+  JSON is written anew, as SQLite and JavaScript take each another of two keys of one name (`rewriteJson`). It is of a repository that this router told its standby of
   (`told.json`), or left out: no status is posted for another. There are bounds, by what is here already: 1,000 jobs of a commit,
   50,000 in all, 500 of them running still, 512 MB (`MOST_HERE`). Copies come one after the other, so bounds on each alone would
   hold nothing.
 - **A run given back is one that this router's own watcher would have begun**, or it is left. The router makes its command itself.
-  The branch is one that the folder's own settings watch, as anyone who may push a branch writes that one's settings. The commit is
+  The branch is one that the settings of a folder here watch, as anyone who may push a branch writes that one's settings. The commit is
   its head, asked of the remote by its name: the middle of a merged pull request is on the branch too, and nobody looked at that
   one alone. The set is the one that the commit's settings name. `rerun` asks for the same of each job given back, as they are
   marked: a click runs neither another's branch nor a job that only a person starts.
 - **This machine does nothing for it with sign-ins of its own**, but for what the standby itself had begun. A job that runs on a cloud
   still is followed only in a box that its provider says is that job's: no script runs in another, and none is deleted
   (`BoxTarget`). Celesto can't say whose a computer is, so a copy says which were asked for. One is taken when it was asked for with
-  the key that `router add` gave this standby (`starter.json` has a hash of it), the way Towerline asks, for a job that the copy
-  has. The rest are left out, and said: they may run still.
+  a key that `router add` gave this standby, the way Towerline asks, for a job that the copy has. `add` writes a hash of each down
+  before it sends it (`cloudflare.json`, `starter.json`), and one that was replaced stays there: what it asked for may run still.
+  The rest are left out, and said.
 - **A job's page** is one on GitHub, or none: its status on the commit leads there.
 - **What can't be used is left out**, and said: a copy that is refused would be each time, and those after it were never given.
   After one, the next is asked for a minute later, then twice as long each time, an hour at most. After one that was good the

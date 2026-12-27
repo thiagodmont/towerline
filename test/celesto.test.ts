@@ -221,7 +221,7 @@ describe("Celesto's computers", () => {
     const [first] = spying.asked as [Ask];
     expect(before).toEqual([{ key: first.key as string, job: "j1", request: first.body, by: hashOfKey("k3y") }]);
     // Another Towerline that has the same key asked for it the same way.
-    expect(isAskedWith(hashOfKey("k3y"), (before as Asked[])[0] as Asked)).toBe(true);
+    expect(isAskedWith([hashOfKey("old"), hashOfKey("k3y")], (before as Asked[])[0] as Asked)).toBe(true);
     // Of the key it was asked for with, nothing.
     expect(JSON.stringify(before)).not.toContain("k3y");
     expect(spying.left()).toMatchObject([{ job: "j1", box: "cmp_9" }]);

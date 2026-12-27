@@ -181,11 +181,11 @@ export interface CelestoOptions extends CourierOptions {
 export const hashOfKey = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 12);
 
 /**
- * Whether a computer that another Towerline says it asked for is one that Towerline asks for, with the key of that hash. This
- * machine asks for it again, and has it deleted, with its own sign-in: whoever changed what the other says names any.
+ * Whether a computer that another Towerline says it asked for is one that Towerline asks for, with a key of one of these hashes.
+ * This machine asks for it again, and has it deleted, with its own sign-in: whoever changed what the other says names any.
  */
-export const isAskedWith = (hash: string | undefined, { by, request }: Asked): boolean =>
-  hash !== undefined && by === hash && Bun.deepEquals(request, COMPUTER);
+export const isAskedWith = (hashes: readonly string[] = [], { by, request }: Asked): boolean =>
+  by !== undefined && hashes.includes(by) && Bun.deepEquals(request, COMPUTER);
 
 /**
  * Celesto's computers, through its API: its CLI can't make one with a key of ours, which is all that finds it again. It

@@ -23,8 +23,8 @@ export interface StarterAt {
   key: string;
   /** Whether a standby is to stand in for it no more, until it is told to again. */
   paused: boolean;
-  /** Which key of Celesto's the standby was given (`hashOfKey`): what it says it asked for with another isn't its own. */
-  celesto?: string;
+  /** Which keys of Celesto's the standby was given (`hashOfKey`): what it says it asked for with another isn't its own. */
+  celesto?: readonly string[];
 }
 
 /** How long an answer may take, and a log or a copy that is given back. */
@@ -83,7 +83,8 @@ function parseStarter(text: string): StarterAt | string {
     return "`address` is the starter's, over https";
   if (typeof key !== "string" || !/^[\w-]{32,200}$/.test(key)) return "`key` is what the starter knows this router by";
   if (typeof paused !== "boolean") return "`paused` is true or false";
-  if (celesto !== undefined && typeof celesto !== "string") return "`celesto` says which key its standby has";
+  if (celesto !== undefined && !(Array.isArray(celesto) && celesto.every((hash) => typeof hash === "string")))
+    return "`celesto` says which keys its standby was given";
   return { address: url.origin, key, paused, ...(celesto === undefined ? {} : { celesto }) };
 }
 

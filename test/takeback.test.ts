@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -13,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMPUTER } from "../src/celesto.ts";
+import { remember } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { copyOf, LOG_MOST, unpacked } from "../src/copy.ts";
@@ -114,7 +116,7 @@ describe("what a standby gave back, on the router", () => {
     expect(new Made(p.celesto).all()).toEqual([]);
     writeFileSync(
       p.starter,
-      JSON.stringify({ address: "http://127.0.0.1:1", key: "k".repeat(43), celesto: "its key" }),
+      JSON.stringify({ address: "http://127.0.0.1:1", key: "k".repeat(43), celesto: ["before", "its key"] }),
     );
     await takes();
     expect(new Made(p.celesto).all()).toEqual([theirs]);
@@ -291,6 +293,13 @@ describe("what a standby gave back, on the router", () => {
     const well = readFileSync(settings, "utf8");
     writeFileSync(settings, well.replace("{ main: all }", "{ other: all }"));
     expect(await again(last)).toEqual([1, expect.stringMatching(/ran it, and `\S+` doesn't watch its branch\. /)]);
+    // Any folder of its repository that the agent knows can have it watched, one with the commit or not.
+    place.git("clone", "-q", "--depth", "1", join(place.root, "remote.git"), join(place.root, "more"));
+    place.git("-C", join(place.root, "more"), "remote", "set-url", "origin", REPO);
+    mkdirSync(join(p.checkouts, "web-more"));
+    remember(join(p.checkouts, "web-more"), { project: "web", root: join(place.root, "more") });
+    expect(await again(strange)).toEqual([1, expect.stringContaining("settings don't run `ci/deploy`")]);
+    rmSync(join(place.root, "more"), { recursive: true });
     writeFileSync(settings, "watch: main\n");
     expect(await again(last)).toEqual([1, expect.stringContaining("`watch:`")]);
     writeFileSync(settings, well);
@@ -450,7 +459,7 @@ describe("taking in another queue's state", () => {
     const copy = { ...rest, asked: [...asked, ...wrong, null] as typeof asked };
     const log = packed("passed\n");
     const logs = { [first.id]: log, jnone: log };
-    expect(takeBack(to, here, { copy, logs }, { ...options, celesto: "its key", now: 5 })).toEqual({
+    expect(takeBack(to, here, { copy, logs }, { ...options, celesto: ["its key"], now: 5 })).toEqual({
       jobs: [first.id, waits.id],
       runs: ["r1"],
     });
@@ -627,14 +636,22 @@ describe("taking in another queue's state", () => {
     const well = changed(from, `update jobs set ${ends}, remote = '{"id":"b_1.x:2","url":"${page}"}'`);
     expect(takeBack(to, here, { copy: well, logs: {} }, { ...options, follows: () => true }).jobs).toEqual([id]);
     expect(to.get(id)?.remote).toEqual({ id: "b_1.x:2", url: page });
-    // Its status leads there: to nowhere but its provider's.
-    for (const url of ["https://github.com.its.example/1", "https://its.example/github.com/1", "http://github.com/a"]) {
+    // Its status leads there: to nowhere but its provider's. Nor does one that is said twice, of which SQLite reads the first.
+    for (const url of [
+      `"https://github.com.its.example/1"`,
+      `"https://its.example/github.com/1"`,
+      `"http://github.com/a"`,
+      `null,"url":"https://its.example/1"`,
+      `"${page}","url":"https://its.example/2"`,
+    ]) {
       const from = new Store(folder(url.replace(/\W/g, "")).state);
       const { id } = from.add({ ...request, targets: ["instabox"] });
       from.start(id, "instabox");
-      const copy = changed(from, `update jobs set remote = '{"id":"b1","waits":true,"url":"${url}"}'`);
+      const whys = `{"state":"passed","exitCode":0,"why":"no","why":"${"y".repeat(5000)}"}`;
+      const copy = changed(from, `update jobs set remote = '{"id":"b1","waits":true,"url":${url}}', ends = '${whys}'`);
       takeBack(to, here, { copy, logs: {} }, { ...options, follows: () => true });
       expect(to.get(id)?.remote).toEqual({ id: "b1", waits: true });
+      expect(to.ends(id)?.why).toBe("y".repeat(4096));
       from.close();
     }
     from.close();
@@ -743,7 +760,7 @@ describe("taking in another queue's state", () => {
         from.end(id, "failed", 1);
         return id;
       });
-      const copy = changed(from, "update jobs set why = printf('%.*c', 9000, 'x')");
+      const copy = changed(from, "update jobs set why = printf('%.*c', 300000, 'x')");
       from.close();
       return { copy, logs: Object.fromEntries(ids.map((id) => [id, logs.each ?? ""])) };
     };
@@ -771,7 +788,7 @@ describe("taking in another queue's state", () => {
       const [job = ""] = Object.keys(logs);
       const asked = () => ({ key: `towerline-${crypto.randomUUID()}`, job, request: COMPUTER, by: "k" });
       const all = { copy: { ...copy, asked: [asked(), asked(), asked()] }, logs: {} };
-      takeBack(to, here, all, { ...options, celesto: "k", most: { asked: 2 } });
+      takeBack(to, here, all, { ...options, celesto: ["k"], most: { asked: 2 } });
       expect(said.at(-1)).toStartWith(`left out ${left} of the computers that the standby says`);
     }
     expect(readdirSync(here.celesto)).toHaveLength(2);

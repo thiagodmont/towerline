@@ -151,19 +151,39 @@ describe("towerline router add cloudflare", () => {
     targets.push("celesto");
     env.CI_CELESTO_KEY = "its-own";
     await add();
-    expect(read(p().starter).celesto).toBe(hashOfKey("its-own"));
+    expect(read(p().starter).celesto).toEqual([hashOfKey("its-own")]);
     // It keeps the key that it has, and that one is known still, through a pause too.
     delete env.CI_CELESTO_KEY;
     await add();
     await asks("pause");
-    expect(read(p().starter)).toMatchObject({ celesto: hashOfKey("its-own"), paused: true });
+    expect(read(p().starter)).toMatchObject({ celesto: [hashOfKey("its-own")], paused: true });
+    // One that takes its place is there too, also when that `add` was cut short: some asked for with the first may run still.
     env.CI_CELESTO_KEY = "another";
+    account.failures.set("deploy", { message: "no" });
     await add();
-    expect(read(p().starter).celesto).toBe(hashOfKey("another"));
-    targets.pop();
+    const both = [hashOfKey("its-own"), hashOfKey("another")];
+    expect(read(p().starter)).toMatchObject({ celesto: both, paused: true });
+    account.failures.clear();
+    delete env.CI_CELESTO_KEY;
     await add();
-    expect(read(p().starter)).not.toHaveProperty("celesto");
-    expect(JSON.stringify(read(p().starter))).not.toContain("its-own");
+    expect(read(p().starter).celesto).toEqual(both);
+    expect(JSON.stringify([read(p().starter), read(p().cloudflare)])).not.toContain("its-own");
+  });
+
+  it("knows the key of Celesto's that the first `add` sent, when that one was cut short and the next keeps it", async () => {
+    targets.push("celesto");
+    env.CI_CELESTO_KEY = "its-own";
+    account.failures.set("deploy", { message: "no" });
+    await add();
+    expect(existsSync(p().starter)).toBe(false);
+    account.failures.clear();
+    // It had got there with its keys all the same.
+    const secrets = { GH_TOKEN: "gh-key", CI_CELESTO_KEY: "its-own" };
+    account.workers.set(read(p().cloudflare).worker, { secrets, files: {} });
+    delete env.CI_CELESTO_KEY;
+    await add();
+    expect(theWorker().secrets).toMatchObject(secrets);
+    expect(read(p().starter).celesto).toEqual([hashOfKey("its-own")]);
   });
 
   it("says before it asks which projects it wouldn't hear, and why", async () => {
