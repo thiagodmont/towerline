@@ -442,7 +442,7 @@ export class Telling {
 
   /** Whether an agent has what was said last. */
   get heard(): boolean {
-    return this.#said !== "" && this.#saying === undefined;
+    return !this.#over && this.#said !== "" && this.#saying === undefined;
   }
 
   /** Lets go of the agent. */

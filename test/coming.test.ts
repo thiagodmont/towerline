@@ -300,6 +300,7 @@ describe("a run telling the agent of them", () => {
     });
     await telling.say({ jobs: [] });
     await telling.say({ jobs: [job("b")] });
+    expect(telling.heard).toBe(false);
     await telling.end({ left: [] });
     expect([telling.id, asked, taken]).toEqual(["r1", 1, 1]);
     await other.stop(true);
@@ -327,13 +328,15 @@ describe("a run telling the agent of them", () => {
       return Promise.reject(new Error("timed out"));
     });
     try {
+      expect(telling.heard).toBe(true);
       await telling.say({ jobs: [], left: ["b"] });
-      expect(refused).toBe(2);
+      expect([refused, telling.heard]).toEqual([2, false]);
       expect(await going()).toEqual([[["a", "b"], true]]);
     } finally {
       deaf.mockRestore();
     }
     await until(async () => Bun.deepEquals(await going(), [[["b"], true]]));
+    await until("it to know that it was heard", () => telling.heard);
     // Another agent: the run is the same.
     await agent.stop();
     agent = startAgent({ dir: home });
