@@ -7,6 +7,7 @@ import { type Job, type JobRequest, StartRefused, systemsOf } from "../src/model
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { resultIn } from "../src/remote.ts";
 import { Saving, Unsaved } from "../src/saving.ts";
+import type { StandsFor } from "../src/standby.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget, LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
@@ -44,8 +45,17 @@ function run() {
   };
 }
 
-function queue(target = new FakeTarget(), store = new Store(":memory:"), askMs = 60_000, leaveMs = 30_000) {
+function queue(
+  target = new FakeTarget(),
+  store = new Store(":memory:"),
+  askMs = 60_000,
+  leaveMs = 30_000,
+  away?: StandsFor["router"],
+  saved?: () => Promise<void>,
+) {
   const q = new Queue(store, {
+    ...(away === undefined ? {} : { away }),
+    ...(saved === undefined ? {} : { saved }),
     targets: [target],
     followMs: 2,
     askMs,
@@ -703,6 +713,69 @@ describe("a job on a cloud whose agent goes away", () => {
     await until(() => q.get(id)?.state === "canceled");
     expect(target.canceled).toEqual([id]);
     await q.close();
+  });
+
+  /** Whom a standby stands in for. */
+  const router = { name: "mac", system: "macos", arch: "arm64", slots: 2, containers: false, labels: [] };
+
+  it("goes on to its end on a standby, where nobody stops a run by hand", async () => {
+    const target = new LastingTarget();
+    const { q } = queue(target, undefined, undefined, 5, router);
+    const { id } = q.submit({ ...request, background: true }, run().listen);
+    await until(() => q.get(id)?.remote !== undefined);
+    q.leave(id);
+    await Bun.sleep(40);
+    expect([q.get(id)?.state, target.canceled]).toEqual(["running", []]);
+    target.end(id, { state: "passed", exitCode: 0 });
+    await until(() => q.get(id)?.state === "passed");
+    await q.close();
+  });
+
+  it("goes on there as well when its cloud was only being asked for it, or that wasn't saved yet", async () => {
+    const target = new LastingTarget();
+    let goOn = () => {};
+    target.hold = new Promise((resolve) => {
+      goOn = resolve;
+    });
+    const saving = new Saving();
+    const { q } = queue(target, undefined, undefined, 5, router, () => saving.saved());
+    const { id } = q.submit({ ...request, background: true }, run().listen);
+    await until(() => q.get(id)?.state === "running");
+    const other = q.submit({ ...request, background: true }, run().listen);
+    await until(() => q.get(other.id)?.state === "running");
+    q.leave(other.id);
+    saving.took(saving.taking());
+    await Bun.sleep(5);
+    q.leave(id);
+    goOn();
+    await until(() => [id, other.id].every((its) => q.get(its)?.remote !== undefined));
+    await Bun.sleep(20);
+    expect([q.get(id)?.state, q.get(other.id)?.state, target.canceled]).toEqual(["running", "running", []]);
+    target.end(id, { state: "passed", exitCode: 0 });
+    await until(() => q.get(id)?.state === "passed");
+    await q.close();
+  });
+
+  it("only waited, for whoever goes on with its run there, when its cloud refuses it after that", async () => {
+    for (const how of ["as it is asked", "as it waits for a machine"]) {
+      const target = new LastingTarget();
+      let goOn = () => {};
+      if (how === "as it is asked") {
+        target.startError = new StartRefused("no more boxes");
+        target.hold = new Promise((resolve) => {
+          goOn = resolve;
+        });
+      } else target.waits = true;
+      const { q } = queue(target, undefined, undefined, 5, router);
+      const { id } = q.submit({ ...request, background: true }, run().listen);
+      await until(() => q.get(id)?.state === "running" && (target.startError ?? q.get(id)?.remote) !== undefined);
+      q.leave(id);
+      goOn();
+      if (target.waits) target.refuse(id, new StartRefused("no more minutes"));
+      await until(how, () => q.get(id)?.state === "canceled");
+      expect([q.get(id)?.cut, q.get(id)?.why, target.canceled]).toEqual([true, undefined, []]);
+      await q.close();
+    }
   });
 
   it("has its whole moment again after its run came back and left once more", async () => {

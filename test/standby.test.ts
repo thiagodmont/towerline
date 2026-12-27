@@ -1,18 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
+import * as client from "../src/client.ts";
 import { AgentClient } from "../src/client.ts";
 import type { CodeHost, CommitStatus } from "../src/codehost.ts";
+import { Coming } from "../src/coming.ts";
 import { localAs } from "../src/jobs.ts";
 import type { Looked } from "../src/look.ts";
 import { LocalTarget, systemsOf } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { statusOf } from "../src/report.ts";
-import { MIN_FREE_BYTES } from "../src/run.ts";
+import { MIN_FREE_BYTES, RUN_EXIT } from "../src/run.ts";
 import { type Machine, machinesAway, parseStandsFor, readStandsFor, type StandsFor } from "../src/standby.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { estimates } from "../src/views.ts";
@@ -158,6 +160,8 @@ describe("a run on a standby", () => {
   let cloud: LastingTarget;
   let posted: CommitStatus[];
   const stops = new Set<(signal: StopSignal) => void>();
+  /** Where a run in the background says how its first job is: none is, without it. */
+  let detached = "";
   const error = console.error;
 
   beforeEach(() => {
@@ -172,6 +176,8 @@ describe("a run on a standby", () => {
     const log = paths(home).detachedLog;
     const runs = existsSync(log) ? [...readFileSync(log, "utf8").matchAll(/^\S+ \[(\d+)\]/gm)] : [];
     for (const pid of new Set(runs.map((m) => Number(m[1])))) {
+      // One in the background of the test itself.
+      if (pid === process.pid) continue;
       try {
         process.kill(pid, "SIGKILL");
       } catch {
@@ -215,9 +221,13 @@ describe("a run on a standby", () => {
   async function towerline(...args: string[]) {
     const sys: System = {
       ...realSystem(),
-      env: { ...process.env, TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0" },
+      env: {
+        ...process.env,
+        ...{ TOWERLINE_HOME: home, TOWERLINE_JOB: "", TOWERLINE_NOTIFY: "0", TOWERLINE_DETACHED: detached },
+      },
       cwd: repo,
       self: [process.execPath, main],
+      enter: () => {},
       freeBytes: () => MIN_FREE_BYTES * 10,
       onSignal: (stop) => {
         stops.add(stop);
@@ -342,6 +352,74 @@ jobs:
       `ci/two (${of(THERE.system)}-14)`,
       `ci/two (${of(THERE.system)}-latest)`,
     ]);
+  });
+
+  it("queues nothing of a run that the standby doesn't take, and says so", async () => {
+    committed(CI);
+    const { queue } = start();
+    const sha = Bun.spawnSync(["git", "-C", repo, "rev-parse", "HEAD"], { env: withoutGitEnv(process.env) });
+    const { timeout } = AbortSignal;
+    const limit = spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout.call(AbortSignal, ms / 20));
+    detached = join(home, "ready.json");
+    const failsAs = async () => {
+      const { code } = await towerline("run", "--job", "ci/box", "--commit", sha.stdout.toString().trim());
+      return { code, ...JSON.parse(readFileSync(detached, "utf8")), jobs: queue.list() };
+    };
+    const error = "the standby didn't take this run in time: nothing of it was queued";
+    const nothing = { code: RUN_EXIT.failed, error, jobs: [] };
+    try {
+      const refuses = spyOn(Coming.prototype, "add").mockImplementation(() => {
+        throw new Error("no space left on the disk");
+      });
+      expect(await failsAs()).toEqual(nothing);
+      expect(refuses.mock.calls.length).toBeGreaterThan(1);
+      refuses.mockRestore();
+      // Nor when it doesn't say what `local` is there. It isn't told of the run then: that one would be over, for good.
+      const takes = spyOn(Coming.prototype, "add");
+      const asks = spyOn(client, "ensureAgent").mockRejectedValue(new Error("it doesn't answer"));
+      expect(await failsAs()).toEqual(nothing);
+      expect(takes).not.toHaveBeenCalled();
+      asks.mockRestore();
+      takes.mockRestore();
+    } finally {
+      detached = "";
+      limit.mockRestore();
+    }
+  });
+
+  it("isn't over when its program is ended: its cloud's job goes on, and the standby goes on with it", async () => {
+    committed({
+      ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  one: ${job("ubuntu-latest")}
+  two: ${job("ubuntu-latest", "needs: one, ")}
+`,
+      ".towerline/towerline.yml": "defaults: { targets: [instabox] }\n",
+    });
+    start();
+    const said: string[] = [];
+    console.error = (line: string) => said.push(line);
+    expect(await towerline("run", "--detach", "--job", "ci/one", "--job", "ci/two")).toMatchObject({ code: 0 });
+    const one = await until("the first on the cloud", () => cloud.started[0]);
+    const pid = Number(readFileSync(paths(home).detachedLog, "utf8").match(/^\S+ \[(\d+)\]/)?.[1]);
+    process.kill(pid, "SIGKILL");
+    await until("it to be said", () => said.some((line) => line.includes("it is gone on with in 30 s")));
+    // The half a minute until then is over at once.
+    const { now } = Date;
+    const clock = spyOn(Date, "now").mockImplementation(() => now.call(Date) + 60_000);
+    try {
+      expect(cloud.canceled).toEqual([]);
+      cloud.end(one.id, { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } });
+      const two = await until("the second there", () => cloud.started[1]);
+      expect([two.name, two.run, cloud.started.length]).toEqual(["ci/two", one.run, 2]);
+    } finally {
+      clock.mockRestore();
+    }
+    // As the standby itself stops, its runs are the next one's.
+    await agent?.stop();
+    await Bun.sleep(20);
+    expect(said.filter((line) => line.includes("it is gone on with in 30 s"))).toHaveLength(1);
   });
 
   it("holds up no job for another that waits for the router, when someone runs a set there", async () => {

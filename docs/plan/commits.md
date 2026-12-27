@@ -18,7 +18,8 @@ by `max-parallel` were never in it, and a run with none said nothing. So a run s
 
 - **Every run of the project's jobs holds its connection** (`POST /v1/coming`) from before it queues its first job to its
   end, with jobs to come or not. It waits for the agent to have it before that first job, 5 seconds at most, and a stop
-  signal ends that wait. It says its jobs by name (`planned`), those it hasn't settled (`left`), and the ids of those whose
+  signal ends that wait. A run in the background asks again until then. On a standby it queues nothing that the agent
+  doesn't know the run of (docs/plan/standby.md › What is kept, and where). It says its jobs by name (`planned`), those it hasn't settled (`left`), and the ids of those whose
   failure it allows (`allowed`, `continue-on-error`). A job is settled once every entry of it ended, or once it was skipped
   by its own `if:`. One skipped because a job it needs didn't pass isn't: it should have run. Nor is one that ran changes
   made to the working tree, or another commit, since the run began. The entries of a matrix are in `left` by their own
@@ -108,6 +109,8 @@ begun and before the branch's head was kept as dealt with, so a head whose run h
 **An agent that lives sees it too**: a background run that was killed. Its job that ran here is `lost` at once, though its
 command may run still. Its connection's end is taken for its own only after 30 seconds, in which a cloud's job of it goes on: a computer that
 shuts down stops its programs in any order, and the run may go first. After that nobody comes back for it, so it is over.
+On a standby nobody stops a run by hand, and its small container may: there a cloud's job of it goes on to its end, and the run
+is gone on with 30 seconds later, each time (TOW-117).
 
 **What is said meanwhile**: `towerline ls` has its jobs among those to come ("as its run was cut short: it goes on in a moment"),
 `towerline wait` keeps waiting, and a job that only waited is `pending` on the code host, not an error.

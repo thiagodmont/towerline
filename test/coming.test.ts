@@ -113,7 +113,7 @@ describe("the jobs a run is still to queue", () => {
     expect(tries).toBe(3);
   });
 
-  it("are left as they are once their run ended for now, where someone hears of it: anywhere else it was cut short", async () => {
+  it("are left as they are once their run ended and isn't over, where someone hears of it: anywhere else it is", async () => {
     const said: unknown[] = [];
     const kept: RunsKept = {
       runBegan: ({ rests }) => said.push(["began", rests]),
@@ -123,7 +123,7 @@ describe("the jobs a run is still to queue", () => {
     const run = { id: "r1", project: "web", commit: "abc", planned: ["a"], left: ["a"], jobs: [] };
     const how = { args: ["--set", "all"], root: "/web" };
     const rests = parseRunNow({ jobs: [], left: ["a"], rests: true }) as RunNow;
-    const coming = new Coming(kept, 1, (id) => said.push(["rests", id]));
+    const coming = new Coming(kept, 1, (id, rests) => said.push([rests ? "rests" : "cut", id]));
     const { remove } = coming.add({ ...run, how });
     // It may go on after all.
     for (const now of [rests, { jobs: [], left: ["a"] }, rests]) coming.set("r1", now);
@@ -135,6 +135,13 @@ describe("the jobs a run is still to queue", () => {
       ["now", false],
       ["now", true],
       ["rests", "r1"],
+    ]);
+    // Its process was ended by something else.
+    coming.add({ ...run, how }).remove();
+    await Bun.sleep(10);
+    expect(said.splice(0)).toEqual([
+      ["began", false],
+      ["cut", "r1"],
     ]);
     // It said that it is over.
     const over = coming.add({ ...run, how });
@@ -282,6 +289,53 @@ describe("a run telling the agent of them", () => {
     expect(asked).toBe(after);
     await telling.end({ left: [] });
     await odd.stop(true);
+  });
+
+  it("waits until an agent knows it, for as long as it is given", async () => {
+    let status = 500;
+    let asked = 0;
+    const odd = Bun.serve({
+      unix: paths(home).socket,
+      // 0: it never answers.
+      fetch: () => {
+        asked++;
+        return status === 0 ? new Promise<Response>(() => {}) : Response.json({ error: "no" }, { status });
+      },
+    });
+    const its = () => new Telling(paths(home).socket, async () => ({ project: "web" }), { againMs: 1, endMs: 10 });
+    const telling = its();
+    const enough = new AbortController();
+    const known = telling.known({ jobs: [] }, enough.signal);
+    await until(() => asked > 3);
+    enough.abort();
+    expect(await known).toBe(false);
+    const before = asked;
+    expect(await its().known({ jobs: [] }, enough.signal)).toBe(false);
+    telling.close();
+    expect(asked - before).toBeLessThan(3);
+    // One that never answers is waited for no longer either.
+    status = 0;
+    const slow = its();
+    const begun = performance.now();
+    expect(await slow.known({ jobs: [] }, AbortSignal.timeout(50))).toBe(false);
+    expect(performance.now() - begun).toBeLessThan(3000);
+    slow.close();
+    // One that refuses it never has it: it isn't waited for.
+    status = 400;
+    expect(await its().known({ jobs: [] }, new AbortController().signal)).toBe(false);
+    const late = its();
+    const taken = late.known({ jobs: [job("b")] }, new AbortController().signal);
+    await odd.stop(true);
+    late.close();
+    expect(await taken).toBe(false);
+
+    const next = its();
+    const has = next.known({ jobs: [job("c")] }, new AbortController().signal);
+    await Bun.sleep(20);
+    agent = startAgent({ dir: home });
+    expect(await has).toBe(true);
+    await keeps([["c"]]);
+    next.close();
   });
 
   it("is told when another process goes on with its run, and asks no more", async () => {

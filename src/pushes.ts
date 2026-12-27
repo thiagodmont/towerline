@@ -72,14 +72,30 @@ export function parsePush(body: Record<string, unknown>): Push | string {
 export const cloneOf = (folder: string, repo: string): string =>
   join(folder, createHash("sha256").update(repo).digest("hex").slice(0, 16));
 
+/**
+ * The clones being made, by their folder: one at a time each, as git fails when two make the same one at once. As a standby
+ * starts, both its watcher and a run that it goes on with need it.
+ */
+const making = new Map<string, Promise<void>>();
+
 /** Makes the clone of a repository, with nothing in it yet, when it isn't there: git finds its remote as `origin`. */
 export async function makeClone(clone: string, repo: string, git: Git): Promise<void> {
+  const mine = (making.get(clone) ?? Promise.resolve()).catch(() => {}).then(() => make(clone, repo, git));
+  making.set(clone, mine);
+  try {
+    await mine;
+  } finally {
+    if (making.get(clone) === mine) making.delete(clone);
+  }
+}
+
+async function make(clone: string, repo: string, git: Git): Promise<void> {
   mkdirSync(clone, { recursive: true, mode: 0o700 });
   if (!existsSync(join(clone, ".git", "config"))) {
     const said = await git(["init", "-q"], clone);
     if (said.code !== 0) throw new Error(`\`git init\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);
   }
-  // Only when it isn't: it is asked for at each look, and two that write the settings at once fail.
+  // Only when it isn't: it is asked for at each look.
   if ((await git(["config", "--get", "remote.origin.url"], clone)).out === repo) return;
   const said = await git(["config", "remote.origin.url", repo], clone);
   if (said.code !== 0) throw new Error(`\`git config\` failed: ${lastLine(said.err) || `exit ${said.code}`}`);

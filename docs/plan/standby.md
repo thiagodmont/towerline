@@ -161,6 +161,9 @@ The container's disk is lost whenever it stops. Of Towerline's folder:
   started since, would run twice (a deploy, say), and a push whose status is its own would look like the router's.
   One gate has them wait (`Saving`, `src/saving.ts`), and an ordinary agent has none: a start, a computer asked for, a
   status, and a box deleted, which would leave a job that passed looking `lost`.
+- **No job is queued before its run is known.** A copy with a job of a push, and not its run, says that the push was run, and
+  not what is left of it: the rest would never start. So a run queues nothing until the standby has it. One that isn't taken
+  in 20 seconds ends there, saying so, and its push is tried again at the next look (TOW-117).
 - **What is lost is one job's start**: one that was asked for, and whose place wasn't saved yet, is `lost`, and its status says so.
 - **A restored queue isn't a copy.** An agent leaves alone the jobs of a queue that was copied (docs/plan/agent.md › The local
   agent), as the one it is from may run. Here there is none: the starter has one container, and makes sure it is gone before

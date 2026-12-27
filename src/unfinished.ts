@@ -73,18 +73,30 @@ export class Unfinished {
   readonly #started = new Set<string>();
   /** Those that couldn't be gone on with: when that was first, and when they are tried next. */
   readonly #failed = new Map<string, { since: number; next: number }>();
+  /** Those whose process went away, and from when on they are gone on with (`add`). */
+  readonly #later = new Map<string, number>();
 
   constructor(options: UnfinishedOptions) {
     this.#o = options;
     this.#runs = new Map(options.store.openRuns().map((run) => [run.id, run]));
   }
 
-  /** Runs that came from another agent (`takeBack`), whose processes are there; and those that ended for now (`rests`). */
-  add(ids: readonly string[]): void {
+  /**
+   * Runs that came from another agent (`takeBack`), whose processes are there; those that ended for now (`rests`); and,
+   * `later`, those whose process went away while this agent goes on: in a while, as what ended it may be there still.
+   */
+  add(ids: readonly string[], later = false): void {
     for (const id of ids) {
       // The process this agent started for it ended too, or isn't its own any more: it is looked at again.
       this.#started.delete(id);
-      for (const run of this.#o.store.openRuns(id)) this.#runs.set(id, run);
+      for (const run of this.#o.store.openRuns(id)) {
+        this.#runs.set(id, run);
+        if (!later) continue;
+        this.#later.set(id, (this.#o.now ?? Date.now)() + AGAIN_MS);
+        // It could be started: were it not to be the next time, that is another failure.
+        this.#failed.delete(id);
+        this.#o.say(`${at(run)}: its run ended before it was over: it is gone on with in ${AGAIN_MS / 1000} s`);
+      }
     }
   }
 
@@ -157,7 +169,7 @@ export class Unfinished {
     const { id } = run;
     const now = (this.#o.now ?? Date.now)();
     const failed = this.#failed.get(id);
-    if (this.#started.has(id) || (failed !== undefined && now < failed.next)) return;
+    if (this.#started.has(id) || now < Math.max(failed?.next ?? 0, this.#later.get(id) ?? 0)) return;
     // Its process is there: it goes on by itself.
     if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
     if (isThere(folder, id)) return;
@@ -213,6 +225,7 @@ export class Unfinished {
 
   #forget(id: string): void {
     this.#runs.delete(id);
+    this.#later.delete(id);
   }
 }
 

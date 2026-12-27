@@ -220,13 +220,16 @@ export class Coming {
   readonly #cutMs: number;
   /** Those cut short a moment ago, whose end isn't kept yet. */
   readonly #cut = new Map<string, ReturnType<typeof setTimeout>>();
-  readonly #onRest: ((id: string) => void) | undefined;
+  readonly #onCut: ((id: string, rests: boolean) => void) | undefined;
 
-  /** `onRest` hears of each run that ended for now, as it `rests`: on a standby, which is to leave it so. */
-  constructor(kept?: RunsKept, cutMs = CUT_MS, onRest?: (id: string) => void) {
+  /**
+   * `onCut` hears of each run that ended and isn't over, whose end isn't kept then: on a standby, where nobody stops one by
+   * hand. `rests`: it ended for now, by itself.
+   */
+  constructor(kept?: RunsKept, cutMs = CUT_MS, onCut?: (id: string, rests: boolean) => void) {
     this.#kept = kept;
     this.#cutMs = cutMs;
-    this.#onRest = onRest;
+    this.#onCut = onCut;
   }
 
   /** The agent stops: a run cut short just before was by the same shutdown, and is the next agent's to finish. */
@@ -266,7 +269,7 @@ export class Coming {
         this.#kept?.runEnded(id);
       };
       if (how === undefined || its.run.over === true) end();
-      else if (its.run.rests === true && this.#onRest !== undefined) this.#onRest(id);
+      else if (this.#onCut !== undefined) this.#onCut(id, its.run.rests === true);
       else this.#later(id, end);
     };
     return { id, remove };
@@ -419,6 +422,23 @@ export class Telling {
       this.#saying = this.#catchUp();
     }
     return this.#saying;
+  }
+
+  /**
+   * As `say`, again and again until an agent has it, or `enough`: one that goes away before it does has the run's jobs, and
+   * nothing that says what is left of it. Whether one has it.
+   */
+  async known(now: RunNow, enough: AbortSignal): Promise<boolean> {
+    const over = new Promise<void>((resolve) => {
+      if (enough.aborted) resolve();
+      else enough.addEventListener("abort", () => resolve(), { once: true });
+    });
+    while (!enough.aborted && !this.#over) {
+      await Promise.race([this.say(now), over]);
+      if (this.heard) return true;
+      await Promise.race([Bun.sleep(this.#againMs), over]);
+    }
+    return this.heard;
   }
 
   /**
