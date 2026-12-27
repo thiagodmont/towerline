@@ -70,16 +70,16 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 
 The container's disk is lost whenever it stops. Of Towerline's folder:
 
-| What                                                  | On the starter                                                            |
-| ----------------------------------------------------- | ------------------------------------------------------------------------- |
-| `state.db`: the jobs, the runs and what they gave     | kept (a copy made with `vacuum into`, as the agent runs)                    |
-| `watched.json`: the heads dealt with                  | kept. Without it, a push that came as the container restarted is never run |
-| `celesto/`: the computers asked for                   | kept: nothing else says whose they are                                    |
-| `logs/`                                               | kept once a job ended, the last 1 MB of each                              |
-| `config.json`                                         | made at each start, from what the router said                             |
-| `pushed/`, `mirrors/`, `checkouts/`, the sign-ins     | made again                                                                |
-| `files/`: what jobs kept (`towerline files`)          | not kept in the first version: `files` says so                            |
-| `machines.json`, the certificate                      | none: a standby lets no machine connect                                   |
+| What                                              | On the starter                                                             |
+| ------------------------------------------------- | -------------------------------------------------------------------------- |
+| `state.db`: the jobs, the runs and what they gave | kept (a copy made with `vacuum into`, as the agent runs)                   |
+| `watched.json`: the heads dealt with              | kept. Without it, a push that came as the container restarted is never run |
+| `celesto/`: the computers asked for               | kept: nothing else says whose they are                                     |
+| `logs/`                                           | kept once a job ended, the last 1 MB of each                               |
+| `config.json`                                     | made at each start, from what the router said                              |
+| `pushed/`, `mirrors/`, `checkouts/`, the sign-ins | made again                                                                 |
+| `files/`: what jobs kept (`towerline files`)      | not kept in the first version: `files` says so                             |
+| `machines.json`, the certificate                  | none: a standby lets no machine connect                                    |
 
 - **It is saved as it changes.** The starter runs `towerline standby look`, which answers at the first change or after 20
   seconds, and takes the copy then. So a container that disappears loses a second or two.
