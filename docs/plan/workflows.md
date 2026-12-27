@@ -17,7 +17,9 @@ no job language of its own. Towerline is the only one that starts them, and rout
 - **Read with GitHub's own parser and evaluator** (`@actions/workflow-parser`, `@actions/expressions`, the first
   runtime dependencies): a workflow GitHub would refuse is refused, and `${{ }}` means what it means there.
   `success()`, `failure()`, `cancelled()`, `always()` and `hashFiles` are Towerline's to give (`hashFiles` to steps
-  only, as GitHub: a job's `if:` or matrix that uses it fails, saying so).
+  only, as GitHub: a job's `if:` or matrix that uses it fails, saying so). Two things of theirs are put right here, as they
+  are for an editor, which runs nothing: a string's doubled quotes after the first pair, and a text of several lines with an
+  expression, which they give as it is in the file, with its indentation.
 - **`towerline run --job <workflow>/<job>`**: the job, after those it `needs` (and theirs), each queued as soon as
   those it needs ended (› Routing › Sets, whose jobs run the same way). Each matrix
   entry is a job of the queue, named `<workflow>/<job>` and its values (`ci/test (macos-latest, 20)`), which waits for

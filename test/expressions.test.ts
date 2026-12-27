@@ -48,6 +48,12 @@ describe("an expression", () => {
     expect(evaluate("matrix", s)).toEqual({ os: "macos" });
   });
 
+  it("reads each doubled quote of a string as one", () => {
+    expect(evaluate("'it''s ''all'' of them'", scope())).toBe("it's 'all' of them");
+    expect(evaluate("format('''{0}''', '''''')", scope())).toBe("''''");
+    expect(evaluate("'a''' == 'a''' && '' == ''", scope())).toBe(true);
+  });
+
   it("knows how the job is: success, failure, cancelled, always", () => {
     expect(evaluate("success()", scope({}, "success"))).toBe(true);
     expect(evaluate("failure()", scope({}, "failure"))).toBe(true);

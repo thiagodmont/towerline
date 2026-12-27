@@ -3,6 +3,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { data, Evaluator, Lexer, Parser } from "@actions/expressions";
 import type { FunctionDefinition } from "@actions/expressions/funcs/info";
+import { TokenType } from "@actions/expressions/lexer";
 import { isBasicExpression, isBoolean, isMapping, isNumber, isSequence, isString } from "@actions/workflow-parser";
 import type { TemplateToken } from "@actions/workflow-parser/templates/tokens/template-token";
 
@@ -74,12 +75,23 @@ function functions(scope: Scope): Map<string, FunctionDefinition> {
   ]);
 }
 
+/**
+ * An expression's tokens. The library reads only the first `''` of a string as a `'`, and a text around `${{ }}` is one
+ * string to it: a script lost the quotes after its first. Each string is read again from how it was written.
+ */
+function tokensOf(expression: string) {
+  const { tokens } = new Lexer(expression).lex();
+  return tokens.map((token) =>
+    token.type === TokenType.STRING ? { ...token, value: token.lexeme.slice(1, -1).replaceAll("''", "'") } : token,
+  );
+}
+
 /** Evaluates one expression (without `${{ }}`). */
 export function evaluate(expression: string, scope: Scope): Value {
   const fns = functions(scope);
   let result: data.ExpressionData;
   try {
-    const parsed = new Parser(new Lexer(expression).lex().tokens, [...CONTEXTS], [...fns.values()]).parse();
+    const parsed = new Parser(tokensOf(expression), [...CONTEXTS], [...fns.values()]).parse();
     const contexts = JSON.parse(JSON.stringify(scope.contexts), data.reviver) as data.Dictionary;
     result = new Evaluator(parsed, contexts, fns).evaluate();
   } catch (error) {

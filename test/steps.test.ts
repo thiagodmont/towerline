@@ -101,6 +101,35 @@ jobs:
     expect(ended.err).toContain("## Done");
   });
 
+  it("run a script as GitHub does when it has expressions: its quotes, its braces, and none of the file's indentation", async () => {
+    const yaml = `on: push
+env:
+  WORD: it's
+jobs:
+  j:
+    runs-on: x
+    steps:
+      - run: |
+          cat > script <<'END'
+          '\${{ env.WORD }}' 'a' {} {0} "''"
+            deeper
+          END
+      - run: >-
+          printf '%s,'
+          '\${{ github.sha }}' 'b'
+          > folded
+      - run: "printf '%s'
+          '\${{ github.sha }}' > quoted"
+      - run: test '\${{ github.sha }}' = 'abc' && echo 'one line' > plain
+`;
+    expect(await runJob(yaml, "j")).toMatchObject({ result: "success" });
+    const has = (name: string) => readFileSync(join(dir, name), "utf8");
+    expect(["script", "folded", "quoted", "plain"].map(has)).toEqual([
+      "'it's' 'a' {} {0} \"''\"\n  deeper\n",
+      ...["abc,b,", "abc", "one line\n"],
+    ]);
+  });
+
   it("say that the files they would upload stay there, when whoever runs the job takes none", async () => {
     const yaml = `on: push
 jobs:
