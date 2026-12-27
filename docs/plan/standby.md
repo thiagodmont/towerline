@@ -32,7 +32,8 @@ There is no standby yet: › The standby, in order says what comes when, and wha
 What decides when to start, stop, save and hand over is one module (`src/starter.ts`), with no word of Cloudflare, and the
 router's half of it another (`src/holding.ts`). What is a host's own is only how to start, stop, run and keep (`Host`). `bun
 test` runs both against a world with its own clock, where at random the computer sleeps and wakes, containers go, answers are
-lost and the starter is put away: no push runs twice, none is lost, and the two never hold them at once.
+lost and the starter is put away in the middle of a step. There no push runs twice, the last one of each branch runs or is
+said to be `lost` (its container went as it was being started), and the two hold them at once only while no starter answers.
 
 ### One holder at a time
 
@@ -46,8 +47,9 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 - **What the starter answers is good for less than that**: 105 seconds from when the router asked, by the clock that goes on
   as a computer sleeps. So the router stops taking pushes before the starter calls it away, and one that slept finds that its
   time ran out before it does anything.
-- **Back, it waits a minute** before it takes new pushes again: a sleeping laptop wakes for a moment now and then. From the
-  first word of it, the standby takes none. Silent again within the minute, the standby goes on.
+- **Back, it waits a minute** before it takes new pushes again: a sleeping laptop wakes for a moment now and then. The
+  standby is told to take none with its next look, as the one under way may last 20 seconds more. Silent again within the
+  minute, the standby goes on.
 - **After that minute new pushes are the router's**, once the standby said that it takes no more. With that answer come the
   heads the standby dealt with, which the router takes on before it looks at any branch. Each time a standby begins to take
   pushes is a **round**, with a number: the router says which one it has the heads of, so that a word of it from before it
@@ -60,7 +62,8 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 - **The starter keeps it until the router says that it has it.** From when the router asked for it, it is that one's: it may
   have it, though it never says so. Before that, a router that leaves again finds the next standby going on from it.
 - **A container that is gone is started again** from the last copy, unless the router is back: then that one goes on from it.
-  A look that fails is tried twice more first, and what can't be started is tried ever less often, every 5 minutes at most.
+  A look that fails is tried twice more first, and what can't be started is tried ever less often, every 5 minutes at most,
+  and at once when the router is back.
 - **The router never depends on the starter.** With no answer for a minute, it goes on alone. And after 10 minutes it takes
   pushes though the standby can neither be asked nor stopped.
 - **Before either starts a push it didn't see come**, it asks the code host whether the commit has a `towerline/…` status

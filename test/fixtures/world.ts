@@ -170,7 +170,7 @@ class Container {
   }
 }
 
-/** The host: a container at most, and texts. Each `Starter` it had is told apart, as one put away says nothing more. */
+/** The host: a container at most, and texts. */
 class WorldHost implements Host {
   readonly texts = new Map<string, string>();
   container: Container | undefined;
@@ -178,6 +178,7 @@ class WorldHost implements Host {
   started = 0;
   readonly #world: World;
   #wakes = 0;
+  #starts = 0;
   /** The version each container was started with. */
   readonly versions: string[] = [];
 
@@ -200,12 +201,19 @@ class WorldHost implements Host {
     return this.texts.get(name);
   }
 
+  /** It takes a moment, in which another may be heard; and the starter may be put away before it, or right after. */
   async write(name: string, text: string): Promise<void> {
+    if (this.#world.mayGo()) return;
+    await this.#world.time.sleep(5);
     this.texts.set(name, text);
+    this.#world.mayGo();
   }
 
-  async remove(name: string): Promise<void> {
-    if (!this.texts.delete(name)) throw new Error(`no text is called ${name}`);
+  async removeBut(names: readonly string[]): Promise<void> {
+    if (this.#world.mayGo()) return;
+    const missing = names.filter((name) => !this.texts.has(name));
+    if (missing.length > 0) throw new Error(`no text is called ${missing}`);
+    for (const name of this.texts.keys()) if (!names.includes(name)) this.texts.delete(name);
   }
 
   async stop(): Promise<void> {
@@ -215,13 +223,16 @@ class WorldHost implements Host {
   }
 
   crash(): void {
+    this.#starts++;
     if (this.container !== undefined) this.container.gone = true;
     this.container = undefined;
   }
 
   async start(version: string): Promise<void> {
     if (this.container !== undefined) throw new Error("two containers");
+    const mine = ++this.#starts;
     await this.#world.time.sleep(1000);
+    if (mine !== this.#starts) throw new Error("it was stopped");
     this.#world.fails("start");
     this.versions.push(version);
     this.container = new Container(this.#world, `boot${this.started++}`);
@@ -289,7 +300,7 @@ class Router {
   }
 
   async beats(mine = this.#wake): Promise<void> {
-    const { time, starter } = this.#world;
+    const { time, asks } = this.#world;
     while (mine === this.#wake) {
       const asked = time.now;
       this.holding.asks(asked);
@@ -307,8 +318,8 @@ class Router {
         if (mine !== this.#wake) return;
         if (!this.connected) throw new Error("no answer");
         this.#world.fails("beat");
+        const answer = await asks((starter) => starter.hear(beat));
         this.heard = asked;
-        const answer = await starter().hear(beat);
         await time.sleep(100);
         if (mine !== this.#wake) return;
         this.#world.fails("beat answered");
@@ -331,10 +342,10 @@ class Router {
 
   /** What a standby gave back: each job as it is there, once. */
   async #takes({ id, logs }: { id: string; logs: string[] }): Promise<void> {
-    const { starter } = this.#world;
-    const copy = JSON.parse((await starter().parcel(id)) as string) as KeptCopy;
+    const { asks } = this.#world;
+    const copy = JSON.parse((await asks((starter) => starter.parcel(id))) as string) as KeptCopy;
     this.#world.fails("parcel");
-    for (const job of logs) this.logs[job] = (await starter().log(id, job)) as string;
+    for (const job of logs) this.logs[job] = (await asks((starter) => starter.log(id, job))) as string;
     for (const [commit, state] of Object.entries(JSON.parse(copy.state) as Jobs))
       this.jobs[commit] ??= state === "starting" ? "lost" : state;
     this.took = id;
@@ -373,12 +384,14 @@ export class World {
   /** When both could have taken a push, though the router was answered. */
   readonly both: number[] = [];
   #starter: Starter;
+  /** Fails once the starter there is now is put away. */
+  #away = Promise.withResolvers<never>();
   #ticking = false;
   #commits = 0;
 
   constructor(seed = 1) {
     this.random = chance(seed);
-    this.#starter = new Starter(this.host);
+    this.#starter = this.#another();
     this.router = new Router(this);
   }
 
@@ -398,16 +411,60 @@ export class World {
 
   starter = (): Starter => this.#starter;
 
+  /** What is asked of the starter fails when that one is put away meanwhile. */
+  asks = <T>(ask: (starter: Starter) => Promise<T>): Promise<T> =>
+    Promise.race([ask(this.#starter), this.#away.promise]);
+
+  /** A starter on the host, whose every step there is its last once it is put away. */
+  #another(): Starter {
+    const away = Promise.withResolvers<never>();
+    away.promise.catch(() => {});
+    this.#away = away;
+    const host = new Proxy(this.host, {
+      get: (of, name) => {
+        const what = Reflect.get(of, name);
+        if (typeof what !== "function") return what;
+        return (...args: unknown[]) => {
+          if (name === "now") return of.now();
+          // What the host does is done, and no one hears of it.
+          const unheard = new Promise(() => {});
+          if (away !== this.#away) return unheard;
+          return Promise.resolve(what.apply(of, args)).then(
+            (value) => (away === this.#away ? value : unheard),
+            (error) => (away === this.#away ? Promise.reject(error) : unheard),
+          );
+        };
+      },
+    });
+    return new Starter(host);
+  }
+
   /** Puts the starter away: another goes on from what is kept. What it was doing goes no further. */
   putAway(): void {
-    this.#starter = new Starter(this.host);
+    const { reject } = this.#away;
+    this.#starter = this.#another();
+    this.aways++;
+    reject(new Error("the starter was put away"));
+  }
+
+  /** How often it was. */
+  aways = 0;
+
+  /** Puts it away in the middle of something, now and then: whether it did. */
+  mayGo(): boolean {
+    const { away = 0 } = this.failing;
+    const goes = away > 0 && this.random() < away;
+    if (goes) this.putAway();
+    return goes;
   }
 
   async tick(): Promise<void> {
     if (this.#ticking) return void this.host.wake(this.time.now + 100);
     this.#ticking = true;
     try {
-      await this.#starter.tick();
+      await this.asks((starter) => starter.tick());
+    } catch {
+      await this.host.wake(this.time.now);
     } finally {
       this.#ticking = false;
     }

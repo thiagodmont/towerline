@@ -37,13 +37,17 @@ const MOST_AGAIN_MS = 5 * 60_000;
 export interface Host {
   /** The time, as the host has it: what the others say of theirs is never used. */
   now(): number;
-  /** Has `tick` called at a time (at once, when it is past), instead of at the one asked before. Never two at once. */
+  /**
+   * Has `tick` called at a time (at once, when it is past), instead of at the one asked before. Never two at once: after
+   * the one that goes on, then. One that is cut short, as the starter is put away, is called again.
+   */
   wake(at: number): Promise<void>;
   /** Texts by name, that outlive everything here: each is written whole, or not at all. */
   read(name: string): Promise<string | undefined>;
   write(name: string, text: string): Promise<void>;
-  remove(name: string): Promise<void>;
-  /** Stops the container, when there is one: it is gone for sure once this ends. */
+  /** Removes every text but these. */
+  removeBut(names: readonly string[]): Promise<void>;
+  /** Stops the container, when there is one, or one being started: it is gone for sure once this ends. */
   stop(): Promise<void>;
   /** Starts an empty container with this version of Towerline. */
   start(version: string): Promise<void>;
@@ -102,6 +106,8 @@ interface Standing extends Work {
   /** How many times in a row it failed, and why the last. */
   failed: number;
   why?: string;
+  /** How many of those were looks at the container that it has. */
+  missed: number;
 }
 
 /** What the starter keeps of its own: all else is in texts that this names. */
@@ -119,7 +125,7 @@ interface Kept {
   standing?: Standing;
   /** What standbys gave back, the oldest first, until the router has it. `given`: it may have it already. */
   parcels: (Work & { given: boolean })[];
-  /** Whether a container may be there that is needed no more. */
+  /** Whether something may be there that is needed no more: a container, or texts that nothing here names. */
   leftover: boolean;
   /** How many names were given. */
   names: number;
@@ -188,21 +194,19 @@ export class Starter {
       const back = now - kept.since;
       const yours =
         standing === undefined || (!standing.takes && (back >= BACK_MS || !kept.stand)) || back >= ANYWAY_MS;
-      const over: string[] = [];
       // Not one from before it was silent, that comes late: the round is another by then.
       if (yours && beat.holds === kept.round) {
         kept.had = kept.round;
-        if (kept.heads !== undefined) over.push(kept.heads);
+        kept.leftover ||= kept.heads !== undefined;
         delete kept.heads;
       }
-      const taken = kept.parcels.find(({ id }) => id === beat.took);
-      if (taken !== undefined) {
-        kept.parcels = kept.parcels.filter((one) => one !== taken);
-        over.push(...textsOf(taken));
-      }
-      await this.#keep(kept, over);
-      // Heard in time, there is nothing to do; and with a standby, or one to be taken away, that is what comes next.
+      const left = kept.parcels.filter(({ id }) => id !== beat.took);
+      kept.leftover ||= left.length < kept.parcels.length;
+      kept.parcels = left;
+      await this.#keep(kept);
+      // Heard in time, there is nothing to do; and what waits to be tried again keeps no router waiting.
       if (standing === undefined && !kept.leftover) await this.#host.wake(now + SILENT_MS);
+      else if (standing === undefined || standing.failed > 0) await this.#host.wake(now);
       const [parcel] = kept.parcels;
       return {
         ...{ schema: 1 as const, yours, round: kept.round },
@@ -267,11 +271,12 @@ export class Starter {
       const { id, copy, logs } = again ?? { id: `w${kept.names++}`, copy: undefined, logs: [] };
       kept.standing = {
         ...{ id, logs, ...(copy === undefined ? {} : { copy }) },
-        ...{ since: now, up: false, takes: true, failed: 0 },
+        ...{ since: now, up: false, takes: true, failed: 0, missed: 0 },
       };
       kept.round++;
-    } else if (away && kept.stand && !standing.takes) {
-      // It is told so in a moment, and may take one from then on.
+    } else if (away && kept.stand && (!standing.takes || kept.had === kept.round)) {
+      // It is told so in a moment, and may take one from then on. Or it may have all along, with the router holding them
+      // too (`ANYWAY_MS`): what it takes from now on is newer than what that one has.
       standing.takes = true;
       kept.round++;
     } else return kept;
@@ -279,11 +284,14 @@ export class Starter {
     return kept;
   }
 
-  /** A container that isn't needed any more. */
+  /** A container that isn't needed any more, and what was kept of what is over. */
   async #takeAway(): Promise<void> {
     await this.#host.stop();
-    await this.#change((kept) => {
+    await this.#one(async () => {
+      const kept = (await this.#kept()) as Kept;
+      await this.#host.removeBut(named(kept));
       kept.leftover = false;
+      await this.#keep(kept);
     });
   }
 
@@ -315,6 +323,7 @@ export class Starter {
     await host.serve();
     await this.#change((_, standing) => {
       standing.up = true;
+      standing.missed = 0;
       delete standing.has;
     });
   }
@@ -331,7 +340,7 @@ export class Starter {
     };
     const looked = lookedOf(await host.run(["standby", "look"], JSON.stringify(ask), LOOK_MS));
     const { copy, logs, handed } = looked;
-    // The texts first, then what names them: whatever stops this, what is named is there.
+    // The texts first, then what names them: whatever stops this, what is named is there. What isn't goes with the next.
     const number = await this.#change((state) => state.names++);
     const names = { copy: `copy-${number}`, heads: `heads-${number}` };
     if (copy !== undefined) {
@@ -341,23 +350,22 @@ export class Starter {
     }
     const { id } = kept.standing as Standing;
     for (const [job, log] of Object.entries(logs)) await host.write(logName(id, job), log);
-    await this.#change((state, standing, over) => {
+    const now = await this.#change((state, standing) => {
       if (copy !== undefined) {
-        if (standing.copy !== undefined) over.push(standing.copy);
         standing.copy = names.copy;
         // Newer than the router's only when it took pushes since that one held them last.
-        if (looked.took === state.round && state.had !== state.round) {
-          if (state.heads !== undefined) over.push(state.heads);
-          state.heads = names.heads;
-        } else over.push(names.heads);
+        if (looked.took === state.round && state.had !== state.round) state.heads = names.heads;
       }
       standing.logs = [...new Set([...standing.logs, ...Object.keys(logs)])];
       standing.has = { boot: looked.boot, at: looked.at };
       standing.takes = looked.takes;
-      standing.failed = 0;
+      Object.assign(standing, { failed: 0, missed: 0 });
       delete standing.why;
       if (handed === true) this.#giveBack(state, standing);
+      return state;
     });
+    // Only a step does it, as only a step writes what isn't named yet.
+    if (copy !== undefined) await host.removeBut(named(now));
   }
 
   /** What a standby did is the router's from now on, once it asks for it. */
@@ -375,7 +383,7 @@ export class Starter {
       if (standing === undefined) return BEAT_MS;
       standing.failed++;
       standing.why = error.message;
-      if (standing.failed >= MOST_FAILED) standing.up = false;
+      if (standing.up && ++standing.missed >= MOST_FAILED) standing.up = false;
       return Math.min(AGAIN_MS * 2 ** (standing.failed - 1), MOST_AGAIN_MS);
     });
     await host.wake(host.now() + wait);
@@ -390,19 +398,16 @@ export class Starter {
     return text === undefined ? undefined : (JSON.parse(text) as Kept);
   }
 
-  /** Keeps the state, then removes the texts that it names no more. */
-  async #keep(kept: Kept, over: readonly string[] = []): Promise<void> {
-    await this.#host.write(STATE, JSON.stringify(kept));
-    for (const name of over) await this.#host.remove(name);
+  #keep(kept: Kept): Promise<void> {
+    return this.#host.write(STATE, JSON.stringify(kept));
   }
 
   /** Changes the state as it is now, not as it was when the step began. */
-  #change<T>(change: (kept: Kept, standing: Standing, over: string[]) => T): Promise<T> {
+  #change<T>(change: (kept: Kept, standing: Standing) => T): Promise<T> {
     return this.#one(async () => {
       const kept = (await this.#kept()) as Kept;
-      const over: string[] = [];
-      const said = change(kept, kept.standing as Standing, over);
-      await this.#keep(kept, over);
+      const said = change(kept, kept.standing as Standing);
+      await this.#keep(kept);
       return said;
     });
   }
@@ -414,7 +419,12 @@ export class Starter {
   }
 }
 
-const textsOf = ({ id, copy, logs }: Work): string[] => [
-  ...(copy === undefined ? [] : [copy]),
-  ...logs.map((job) => logName(id, job)),
+/** The texts that are needed. */
+const named = ({ heads, standing, parcels }: Kept): string[] => [
+  ...[STATE, ROUTER],
+  ...(heads === undefined ? [] : [heads]),
+  ...[...parcels, ...(standing === undefined ? [] : [standing])].flatMap(({ id, copy, logs }) => [
+    ...(copy === undefined ? [] : [copy]),
+    ...logs.map((job) => logName(id, job)),
+  ]),
 ];

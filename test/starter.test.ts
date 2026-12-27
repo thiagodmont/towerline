@@ -51,8 +51,10 @@ describe("whose a push is", () => {
     its.router.wakes();
     await its.time.pass(1000);
     expect(its.router.last).toMatchObject({ yours: false, standby: { since: expect.any(Number) } });
+    // The look that was under way still said to take what comes.
+    await its.time.pass(WAIT_MS + 4000);
     const here = its.push();
-    await its.time.pass(BACK_MS - 10_000);
+    await its.time.pass(BACK_MS - WAIT_MS - 15_000);
     expect(its.taken).toEqual([["standby", there]]);
     await its.time.pass(2 * MINUTE);
     expect(its.taken).toEqual([
@@ -135,6 +137,39 @@ describe("whose a push is", () => {
     expect([its.host.container, its.router.last]).toEqual([undefined, { schema: 1, yours: true, round: 1 }]);
   });
 
+  it("is a standby's again after that, as those of a round that the router doesn't have", async () => {
+    const its = await world();
+    its.router.sleeps();
+    await its.time.pass(10 * MINUTE);
+    Object.assign(its.failing, { run: 1, stop: 1 });
+    its.router.wakes();
+    await its.time.pass(ANYWAY_MS + 2 * MINUTE);
+    expect([its.router.last?.yours, its.router.holding.round]).toEqual([true, 1]);
+    its.router.sleeps();
+    await its.time.pass(3 * MINUTE);
+    Object.assign(its.failing, { run: 0, stop: 0 });
+    const there = its.push();
+    await its.time.pass(10 * MINUTE);
+    expect(its.outside.started.get(there)).toEqual(["standby"]);
+    its.outside.start(there, "standby", 60 * MINUTE);
+    its.router.wakes();
+    await its.time.pass(5 * MINUTE);
+    // It runs there still, and the router has its head.
+    expect([its.router.heads.main, its.router.jobs, its.router.holding.round]).toEqual([there, {}, 2]);
+    expect(its.taken.filter(([by]) => by === "router")).toEqual([]);
+  });
+
+  it("is the router's at once when its standby never started, however long that waits to be tried again", async () => {
+    const its = await world();
+    its.failing.start = 1;
+    its.router.sleeps();
+    await its.time.pass(60 * MINUTE);
+    const commit = its.push();
+    its.router.wakes();
+    await its.time.pass(MINUTE);
+    expect([its.taken, its.host.container]).toEqual([[["router", commit]], undefined]);
+  });
+
   it("is no standby's when there is to be none", async () => {
     const its = await world();
     its.router.stand = false;
@@ -169,6 +204,30 @@ describe("what the router says that it holds", () => {
     expect(await hear({})).not.toHaveProperty("heads");
   });
 
+  it("leaves nothing of what a standby gave, in whatever order it has that", async () => {
+    for (const order of [
+      ["holds", "took"],
+      ["took", "holds"],
+    ]) {
+      const its = await world();
+      its.router.sleeps();
+      its.push();
+      await its.time.pass(30 * MINUTE);
+      const beat = { schema: 1, version: "1.0.0", standsFor: { repositories: [] }, stand: true } as unknown as Beat;
+      const hear = async (more: Partial<Beat>) => {
+        const answer = its.starter().hear({ ...beat, ...more });
+        await its.time.pass(BEAT_MS);
+        return answer;
+      };
+      for (let i = 0; i < 4; i++) await hear({});
+      const { parcel } = await hear({});
+      expect([its.host.container, parcel?.logs.length, its.host.texts.size]).toEqual([undefined, 1, 5]);
+      const has = { holds: { holds: 1 }, took: { took: parcel?.id } } as Record<string, Partial<Beat>>;
+      for (const what of order) await hear(has[what] as Partial<Beat>);
+      expect([...its.host.texts.keys()].sort()).toEqual(["router", "state"]);
+    }
+  });
+
   it("is nothing while a standby may take pushes that isn't heard any more", async () => {
     const its = await world();
     its.router.sleeps();
@@ -190,6 +249,19 @@ describe("what the router says that it holds", () => {
   });
 });
 
+describe("a standby that stands for long", () => {
+  it("has its last copy kept, and those logs, and no other", async () => {
+    const its = await world();
+    its.router.sleeps();
+    for (let i = 0; i < 10; i++) {
+      its.push();
+      await its.time.pass(20 * MINUTE);
+    }
+    const names = [...its.host.texts.keys()].map((name) => name.replace(/-.*/, "")).sort();
+    expect(names).toEqual(["copy", "heads", ...Array(10).fill("log"), "router", "state"]);
+  });
+});
+
 describe("a standby whose container is gone", () => {
   it("goes on from the last copy, and starts nothing twice", async () => {
     const its = await world();
@@ -204,6 +276,29 @@ describe("a standby whose container is gone", () => {
     await its.time.pass(30 * MINUTE);
     expect(its.host.container?.jobs).toEqual({ [commit]: "passed" });
     expect(its.outside.started.get(commit)).toHaveLength(length);
+  });
+
+  it("goes on from the copy before when the starter is put away as it keeps the next", async () => {
+    for (const what of ["copy", "heads", "log"]) {
+      const its = await world();
+      its.router.sleeps();
+      const before = its.push();
+      await its.time.pass(3 * MINUTE);
+      its.outside.start(before, "standby", 5 * MINUTE);
+      const { host } = its;
+      const write = host.write.bind(host);
+      let cut = false;
+      host.write = async (name, text) => {
+        if (cut || !name.startsWith(`${what}-`)) return write(name, text);
+        cut = true;
+        its.putAway();
+        host.crash();
+      };
+      const commit = its.push();
+      await its.time.pass(30 * MINUTE);
+      const { jobs } = host.container ?? {};
+      expect([what, cut, host.started, jobs?.[before], jobs?.[commit]]).toEqual([what, true, 2, "passed", "passed"]);
+    }
   });
 
   it("isn't started again for a router that is there: that one goes on from the copy", async () => {
@@ -235,6 +330,31 @@ describe("a standby whose container is gone", () => {
     const commit = its.push();
     await its.time.pass(6 * MINUTE);
     expect(its.outside.started.get(commit)).toEqual(["standby"]);
+  });
+
+  it("is given up after three looks that fail, however often it couldn't be started before", async () => {
+    const its = await world();
+    its.failing.start = 1;
+    its.router.sleeps();
+    await its.time.pass(30 * MINUTE);
+    its.failing.start = 0;
+    let fail = 0;
+    const run = its.host.run.bind(its.host);
+    its.host.run = async (args, input, ms) => {
+      if (args[1] === "look" && fail-- > 0) throw new Error("its agent isn't there yet");
+      return run(args, input, ms);
+    };
+    const after = async (looks: number) => {
+      fail = looks;
+      await its.time.pass(20 * MINUTE);
+      return [its.host.started, its.host.container?.takes];
+    };
+    // It is slow to begin: its first two looks fail, and it is the same one that answers the third.
+    expect(await after(2)).toEqual([1, true]);
+    // Not those from before one that didn't, and not those at another.
+    expect(await after(1)).toEqual([1, true]);
+    expect(await after(3)).toEqual([2, true]);
+    expect(await after(5)).toEqual([3, true]);
   });
 });
 
@@ -298,11 +418,12 @@ describe("whatever happens", () => {
   it("each push runs once, no two hold them, and all ends with the router", async () => {
     let lost = 0;
     let there = 0;
+    let aways = 0;
     for (let seed = 1; seed <= 60; seed++) {
       const its = await world(seed);
       const { random, time, router, host } = its;
       Object.assign(its.failing, { start: 0.1, stop: 0.1, run: 0.05, answer: 0.05, beat: 0.1 });
-      Object.assign(its.failing, { "beat answered": 0.1, parcel: 0.2 });
+      Object.assign(its.failing, { "beat answered": 0.1, parcel: 0.2, away: 0.01 });
       for (let hour = 0; hour < 60; hour++) {
         const what = random();
         if (what < 0.25) router.sleeps();
@@ -333,11 +454,13 @@ describe("whatever happens", () => {
         undefined,
         { schema: 1, yours: true, round: expect.any(Number) },
       ]);
+      expect([at, [...host.texts.keys()].sort()]).toEqual([at, ["router", "state"]]);
+      aways += its.aways;
       lost += Object.values(router.jobs).filter((state) => state === "lost").length;
       there += its.taken.filter(([by]) => by === "standby").length;
     }
     // Only those whose container was gone as they were being started.
-    expect([there > 100, lost < there / 5]).toEqual([true, true]);
+    expect([there > 100, lost < there / 5, aways > 1000]).toEqual([true, true, true]);
   }, 60_000);
 });
 
