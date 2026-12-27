@@ -219,12 +219,6 @@ const COLUMNS =
   "created_at, " +
   "started_at, ended_at, exit_code, log, cpu_p95, cpu_avg, peak_rss, wait_load, why";
 
-/** The columns that are JSON, in the tables that a copy brings (`rewriteJson`). */
-const JSON_TEXTS = {
-  jobs: "command targets locks locks_on steps remote max_jobs labels again gave ends".split(" "),
-  runs: "planned unsettled allowed results how to_come".split(" "),
-};
-
 function toJob(row: Row): Job {
   return {
     id: row.id,
@@ -893,14 +887,14 @@ export class Store {
    */
   moveTo({ log, how, again = (its) => its, isPage = () => true }: Moved): void {
     this.#db.transaction(() => {
-      const jobs = this.#db
-        .query("select id, name, again, json_extract(remote, '$.url') as page from jobs")
-        .all() as Record<"id" | "name" | "again" | "page", string>[];
+      const jobs = this.#db.query("select id, name, again, remote from jobs").all() as (Record<"id" | "name", string> &
+        Record<"again" | "remote", string | null>)[];
       // Asked of every job: one with no log yet has it by its id once it runs.
-      for (const { id, name, again: its, page } of jobs) {
+      for (const { id, name, again: its, remote } of jobs) {
         this.#db.query("update jobs set log = $log where id = $id and log is not null").run({ id, log: log(id) });
-        if (page !== null && !isPage(page))
-          this.#db.query("update jobs set remote = json_remove(remote, '$.url') where id = $id").run({ id });
+        const { url, ...at } = JSON.parse(remote ?? "{}") as Remote;
+        if (url != null && !isPage(url))
+          this.#db.query("update jobs set remote = $at where id = $id").run({ id, at: JSON.stringify(at) });
         const said = again(its === null ? undefined : (JSON.parse(its) as Again), name);
         this.#db
           .query("update jobs set again = $again where id = $id")
@@ -951,39 +945,23 @@ export class Store {
   }
 
   /**
-   * Has each of its texts that are JSON (`JSON_TEXTS`) say what `JSON.parse` reads in it, and nothing else. SQLite reads some of
-   * them too, and takes the first of two keys of one name where that takes the last: what was looked at would be another.
+   * Cuts why its jobs ended as they did, which may be all that a provider's program said, to so many characters. Read here,
+   * as all is that is looked at of a copy: for SQLite a text's length is up to its first NUL, and of two keys of one name it
+   * takes the first, where `JSON.parse` takes the last.
    */
-  rewriteJson(): void {
-    this.#db.transaction(() => {
-      for (const [table, columns] of Object.entries(JSON_TEXTS)) {
-        const all = this.#db.query(`select seq, ${columns.join(", ")} from ${table}`).all() as Record<
-          string,
-          string | null
-        >[];
-        const write = this.#db.query(
-          `update ${table} set ${columns.map((c) => `${c} = $${c}`).join(", ")} where seq = $seq`,
-        );
-        for (const { seq, ...texts } of all)
-          write.run({
-            seq: seq as string,
-            ...Object.fromEntries(
-              Object.entries(texts).map(([column, text]) => [column, text && JSON.stringify(JSON.parse(text))]),
-            ),
-          });
-      }
-    })();
-  }
-
-  /** Cuts why its jobs ended as they did, which may be all that a provider's program said, to so many characters. */
   cutWhys(most: number): void {
     this.#db.transaction(() => {
-      this.#db.query("update jobs set why = substr(why, 1, $most) where length(why) > $most").run({ most });
-      this.#db
-        .query(
-          `update jobs set ends = json_set(ends, '$.why', substr(ends ->> 'why', 1, $most)) where length(ends ->> 'why') > $most`,
-        )
-        .run({ most });
+      const all = this.#db.query("select id, why from jobs where why is not null").all() as {
+        id: string;
+        why: string;
+      }[];
+      const write = this.#db.query("update jobs set why = $why where id = $id");
+      for (const { id, why } of all) if (why.length > most) write.run({ id, why: why.slice(0, most) });
+      const ended = this.#db.query("select id from jobs where ends is not null").all() as { id: string }[];
+      for (const { id } of ended) {
+        const { why = null, ...ends } = this.ends(id) as EndThere;
+        if (why !== null && why.length > most) this.setEnds(id, { ...ends, why: why.slice(0, most) });
+      }
     })();
   }
 

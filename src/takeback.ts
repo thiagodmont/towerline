@@ -248,8 +248,6 @@ export function takeBack(
       const others = reads(() => {
         given.takeIn(theirs);
         check(given);
-        // What was looked at is what everyone reads from here on.
-        given.rewriteJson();
         given.cutWhys(LINE_MOST);
         const left = given.keepOnly(repositories);
         given.notAfter(now);

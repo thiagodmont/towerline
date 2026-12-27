@@ -606,7 +606,7 @@ describe("taking in another queue's state", () => {
       ["jobs set why = x'00'", "a job which says what no job does"],
       ["jobs set dirty = 1", "a job that ran changes of a working tree"],
       ["jobs set name = printf('%.*c', 5000, 'x')", "a job with a line too long"],
-      [`jobs set command = json_array(printf('%.*c', 300000, 'x'))`, "a job that says too much"],
+      [`jobs set command = json_array(printf('%.*c', iif(seq = 1, 300000, 9000), 'x'))`, "a job that says too much"],
       ["jobs set pr_url = 'javascript:alert(1)'", "a job which says what no job does"],
       ["jobs set pr_url = 'https://its.example/$(sh)/1'", "a job which says what no job does"],
       ["jobs set started_at = null", "a job that is running, and doesn't say since when"],
@@ -647,11 +647,16 @@ describe("taking in another queue's state", () => {
       const from = new Store(folder(url.replace(/\W/g, "")).state);
       const { id } = from.add({ ...request, targets: ["instabox"] });
       from.start(id, "instabox");
-      const whys = `{"state":"passed","exitCode":0,"why":"no","why":"${"y".repeat(5000)}"}`;
-      const copy = changed(from, `update jobs set remote = '{"id":"b1","waits":true,"url":${url}}', ends = '${whys}'`);
+      // For SQLite a text ends at its first NUL, too.
+      const whys = `{"state":"passed","exitCode":0,"why":"no","why":"\\u0000${"y".repeat(5000)}"}`;
+      const copy = changed(
+        from,
+        `update jobs set remote = '{"id":"b1","waits":true,"url":${url}}', ends = '${whys}', why = char(0) || printf('%.*c', 5000, 'y')`,
+      );
       takeBack(to, here, { copy, logs: {} }, { ...options, follows: () => true });
       expect(to.get(id)?.remote).toEqual({ id: "b1", waits: true });
-      expect(to.ends(id)?.why).toBe("y".repeat(4096));
+      const cut = `\0${"y".repeat(4095)}`;
+      expect([to.ends(id)?.why, to.get(id)?.why]).toEqual([cut, cut]);
       from.close();
     }
     from.close();
@@ -760,7 +765,7 @@ describe("taking in another queue's state", () => {
         from.end(id, "failed", 1);
         return id;
       });
-      const copy = changed(from, "update jobs set why = printf('%.*c', 300000, 'x')");
+      const copy = changed(from, "update jobs set why = printf('%.*c', iif(seq = 1, 300000, 9000), 'x')");
       from.close();
       return { copy, logs: Object.fromEntries(ids.map((id) => [id, logs.each ?? ""])) };
     };

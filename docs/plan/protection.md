@@ -26,8 +26,8 @@ their code.
 - **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept
   (`src/takeback.ts`). The copy is a file of SQLite's, whose tables can have a program in them: they must be Towerline's own, word
   for word (`tablesOf`), before a row is read. The rows go into a state made here, and each job and run is checked there as one
-  that any machine sends is, and none of a time to come. What was checked is what everyone reads from then on: each text that is
-  JSON is written anew, as SQLite and JavaScript take each another of two keys of one name (`rewriteJson`). It is of a repository that this router told its standby of
+  that any machine sends is, and none of a time to come. Each text is looked at as JavaScript reads it, as whoever uses it does:
+  SQLite takes another of two keys of one name, and a text's length up to its first NUL. It is of a repository that this router told its standby of
   (`told.json`), or left out: no status is posted for another. There are bounds, by what is here already: 1,000 jobs of a commit,
   50,000 in all, 500 of them running still, 512 MB (`MOST_HERE`). Copies come one after the other, so bounds on each alone would
   hold nothing.
