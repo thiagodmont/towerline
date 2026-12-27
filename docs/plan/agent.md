@@ -147,7 +147,7 @@ Every path starts with `/v1`; a change that breaks a client gets a new version.
 | `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
 | `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
 | `POST /v1/jobs/{id}/take`    | `{"token": "…"}`: its run takes back a job of an agent before this one, as a stream like `POST` |
-|                              | `/v1/jobs`': only one that a target ran (409 for any other)                                     |
+|                              | `/v1/jobs`': only one that a target ran (409 for any other); `keepLog` as it was queued with    |
 | `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
 | `GET /v1/jobs/{id}/log`      | its log's end, or from byte `?from=N`; headers `x-log-from`, `x-log-next`, `x-log-done`         |
 | `GET /v1/pushed`             | what was pushed from here to its router, or why that can't be asked; `null` if it may not push  |

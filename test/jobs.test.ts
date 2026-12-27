@@ -1971,9 +1971,11 @@ describe("a workflow job on a target that runs it itself", () => {
     const code = cli(args, { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
     return {
       done: code.then((c) => ({ code: c, ...out })),
-      async said(text: string) {
-        await until(() => out.err.includes(text));
-        expect(out.err).toContain(text);
+      /** Waits until it said this, that many times. */
+      async said(text: string, times = 1) {
+        const count = () => out.err.split(text).length - 1;
+        await until(() => count() >= times);
+        expect(count()).toBeGreaterThanOrEqual(times);
       },
     };
   }
@@ -2288,8 +2290,13 @@ describe("a workflow job on a target that runs it itself", () => {
     const its = live(sys, "run", "--job", "ci/broken");
     const there = await started(target);
     await its.said("waiting for a machine on `cloud`");
-    await agent.stop();
-    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    // However many agents go away meanwhile.
+    for (const times of [1, 2, 3]) {
+      await agent.stop();
+      agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+      await its.said("asking again", times);
+      await its.said("waiting for a machine on `cloud`", times + 1);
+    }
     target.machine(there.id);
     await its.said("it runs on `cloud`");
     target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });

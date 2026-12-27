@@ -511,6 +511,53 @@ describe("a job on a cloud whose agent goes away", () => {
     expect((await q.abandon()).map((j) => j.state)).toEqual(["lost"]);
   });
 
+  it("is told to its run as canceled too when it still waited for a machine", async () => {
+    const target = new LastingTarget();
+    target.waits = true;
+    const { q, id, token } = await restarted({}, target);
+    target.cancelError = new Error("HTTP 502");
+    await expect(q.cancel(id)).rejects.toThrow("HTTP 502");
+    const r = run();
+    q.take(id, token, r.listen);
+    expect(r.kinds()).toEqual(["started", "cancel"]);
+    target.end(id, { state: "canceled", exitCode: null });
+    await until(() => r.kinds().includes("ended"));
+    expect(r.last()).toMatchObject({ job: { state: "canceled" } });
+    await q.close();
+  });
+
+  it("keeps its log here when its provider turns it down and it runs on this machine", async () => {
+    for (const keepLog of [true, false]) {
+      const target = new LastingTarget();
+      target.waits = true;
+      const { q, id, token } = await restarted({ targets: ["cloud", "local"], keepLog }, target);
+      const r = run();
+      q.take(id, token, r.listen, keepLog);
+      target.refuse(id, new StartRefused("no more minutes"));
+      await until(() => r.kinds().includes("started"));
+      const job = q.get(id);
+      expect([job?.target, job?.log !== null]).toEqual(["local", keepLog]);
+      q.end(id, 0, token);
+      await q.close();
+    }
+  });
+
+  it("leaves nothing of a job there whose start ended as the agent stopped", async () => {
+    const target = new LastingTarget();
+    const { q } = queue(target);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    target.hold = promise;
+    q.recover();
+    const job = q.submit(request, () => {});
+    await until(() => q.get(job.id)?.state === "running");
+    await q.close();
+    expect((await q.abandon()).map((j) => j.state)).toEqual(["lost"]);
+    expect(target.let).toEqual([]);
+    resolve();
+    await until(() => target.let.length > 0);
+    expect([target.let, target.canceled]).toEqual([[job.id], [job.id]]);
+  });
+
   it("keeps nothing of what a job gave past 1 MB", async () => {
     const { q, target, id, token } = await restarted();
     target.end(id, { ...ok, result: { result: "success", outputs: { a: "x".repeat(1_000_001) } } }, "");

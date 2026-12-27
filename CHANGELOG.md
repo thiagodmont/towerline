@@ -14,6 +14,8 @@ Each release's notes are its section here; the release workflow publishes them.
   [How to use them](https://towerline.dev/docs/reference/towerline-yml#what-a-machine-must-have). An older Towerline refuses a
   `towerline.yml` that has them: upgrade all that read it first.
 - `towerline ls` and `status` say when a job waits for a machine that is away (`away` in `--json`).
+- **Two agents that start at the same moment** no longer both leave: one of them serves. The runs that had asked for one failed,
+  saying that the agent didn't start in time.
 - **Towerline is on npm too**, from 0.30.0 on: `npm install -g towerline`, on macOS and Linux (with glibc, so not Alpine), on
   arm64 and x64. Each package says which commit and workflow made it.
 

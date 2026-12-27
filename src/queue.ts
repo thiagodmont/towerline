@@ -488,9 +488,9 @@ export class Queue {
   /**
    * A run takes back the job it had with an agent before this one, by its token: it hears of it as if it had been here all
    * along, its end too when that came meanwhile. Only a job a target ran itself: any other ended with that agent, or never
-   * began, and says so (`MoveRefused`).
+   * began, and says so (`MoveRefused`). With `keepLog` as it was queued: turned down there, it may run here yet.
    */
-  take(id: string, token: string, listen: Listener): Job {
+  take(id: string, token: string, listen: Listener, keepLog = false): Job {
     if (this.#closed) throw new Refused("the queue is closed: the agent is stopping");
     const job = this.#store.get(id);
     if (job === undefined) throw new MoveRefused(`no job \`${id}\``);
@@ -512,8 +512,10 @@ export class Queue {
     this.#followedOn.delete(id);
     this.#listeners.set(id, listen);
     this.#tokens.set(id, token);
+    if (keepLog) this.#keepLog.add(id);
     const { url, waits } = job.remote ?? {};
-    if (waits === true) {
+    // One canceled meanwhile waits no more, whatever is kept of where it is: its run follows it to its end.
+    if (waits === true && this.#unproven.has(id)) {
       listen({ event: "waiting", ahead: [], asked: { target: target.name, ...(url === undefined ? {} : { url }) } });
     } else listen({ event: "started", job, remote: true });
     const replacedBy = this.#replacing.get(id);
@@ -1171,6 +1173,8 @@ export class Queue {
         );
       } catch (error) {
         if (this.#store.get(job.id)?.state === "running") this.#onError(error);
+        // Ended already, as one that was starting while the agent stopped: its target keeps nothing more for it.
+        else target.kept?.(job);
         return;
       }
       this.#canceling.delete(job.id);

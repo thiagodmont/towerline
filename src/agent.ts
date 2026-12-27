@@ -1313,12 +1313,12 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   const take = TAKE.exec(path);
   if (take !== null) {
     if (method !== "POST") return notAllowed("POST");
-    const { token } = Object(await body(req)) as { token?: unknown };
+    const { token, keepLog } = Object(await body(req)) as { token?: unknown; keepLog?: unknown };
     if (typeof token !== "string") return json(400, { error: "`token` is what the job's run was given" });
     const id = decodeURIComponent(take[1] as string);
     if (ctx.queue.get(id) === undefined) return json(404, { error: "no such job" });
     try {
-      return hold(ctx, (send) => ctx.queue.take(id, token, send)).res;
+      return hold(ctx, (send) => ctx.queue.take(id, token, send, keepLog === true)).res;
     } catch (error) {
       if (error instanceof NotYours) return json(403, { error: error.message });
       if (error instanceof MoveRefused) return json(409, { error: error.message });

@@ -118,8 +118,14 @@ export class FakeTarget implements Target {
 export class LastingTarget extends FakeTarget {
   /** The jobs an agent followed on, in order. */
   readonly followed: string[] = [];
+  /** The jobs it was told it needs keep nothing more of, in order. */
+  readonly let: string[] = [];
 
   follow(job: Job): void {
     this.followed.push(job.id);
+  }
+
+  kept(job: Pick<Job, "id">): void {
+    this.let.push(job.id);
   }
 }

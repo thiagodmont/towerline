@@ -830,9 +830,10 @@ export async function runHere(
     background?.queued(job);
     options.onQueued?.(job);
   };
-  // The agent may go away while the run waits (restarted, or stopped): ask the next one once.
+  // The agent may go away while the run waits (restarted, or stopped): ask the next one once. A job that a cloud has goes
+  // on there however many go away: it is asked for as long as there is a next one, as one that runs is (`followThere`).
   let held = await hold(dir, request, io, sys, queued, options.siblings);
-  if (held.kind === "lost") {
+  for (let first = true; held.kind === "lost" && (first || held.asked === true); first = false) {
     io.err(`towerline run: the agent went away (${held.why}): asking again\n`);
     held = await hold(dir, request, io, sys, queued, options.siblings, held.had);
   }
@@ -947,8 +948,8 @@ type Held =
   /** Its target couldn't start it: it ended (failed) before it started, and why. */
   | { kind: "unstarted"; why: string }
   | { kind: "refused"; why: string }
-  /** The agent went away. `had`: the job it had queued, for the next one. */
-  | { kind: "lost"; why: string; had?: Had }
+  /** The agent went away. `had`: the job it had queued, for the next one; `asked`: a cloud had it, with no machine yet. */
+  | { kind: "lost"; why: string; had?: Had; asked?: true }
   /** The agent queued it without the locks it names: one from before locks, which would run it without them. */
   | {
       kind: "unlocked";
@@ -1039,8 +1040,8 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Asks the next agent for a job that the one before it had for this run (`Queue.take`). */
-const takeBack = (dir: string, { id, token }: Had, io: Io, sys: System, signal: AbortSignal) =>
-  ask(dir, `/v1/jobs/${id}/take`, { token }, io, sys, signal, true);
+const takeBack = (dir: string, { id, ...its }: Had & { keepLog?: boolean }, io: Io, sys: System, signal: AbortSignal) =>
+  ask(dir, `/v1/jobs/${id}/take`, its, io, sys, signal, true);
 
 /** Queues the job and waits for its slot, saying who it waits behind. A stop signal while it waits leaves the queue. */
 async function hold(
@@ -1060,8 +1061,18 @@ async function hold(
     abort.abort();
   });
   let had = before;
+  /** The target it waits for a machine of, whichever takes it in the end. */
+  let asked: string | undefined;
+  // Turned down there, it may run here yet, and keeps its log then.
+  const keep = request.keepLog === true ? { keepLog: true } : {};
+  const lost = (why: string): Held => ({
+    kind: "lost",
+    why,
+    ...(had === undefined ? {} : { had }),
+    ...(asked === undefined ? {} : { asked: true }),
+  });
   try {
-    let res = had === undefined ? undefined : await takeBack(dir, had, io, sys, abort.signal);
+    let res = had === undefined ? undefined : await takeBack(dir, { ...had, ...keep }, io, sys, abort.signal);
     // It never started, or that agent is from before it could be asked: queued again.
     if (left === undefined && typeof res !== "string" && res?.ok !== true) {
       had = undefined;
@@ -1079,8 +1090,6 @@ async function hold(
     let told = "";
     // One that takes no slot waits for others like it only.
     const turn = request.weight === 0 ? "its turn" : "a slot";
-    /** The target it waits for a machine of, whichever takes it in the end. */
-    let asked: string | undefined;
     for (let next = await stream.next(); !next.done; next = await stream.next()) {
       const event = next.value;
       if (event.event === "queued") {
@@ -1167,10 +1176,10 @@ async function hold(
         return { kind: "unstarted", why: event.why ?? `it ended ${event.job.state} before it started` };
       }
     }
-    return { kind: "lost", why: "its stream ended", ...(had === undefined ? {} : { had }) };
+    return lost("its stream ended");
   } catch (error) {
     if (left !== undefined) return { kind: "left", signal: left };
-    return { kind: "lost", why: (error as Error).message, ...(had === undefined ? {} : { had }) };
+    return lost((error as Error).message);
   } finally {
     off();
   }
