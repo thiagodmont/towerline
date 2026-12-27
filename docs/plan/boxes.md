@@ -26,8 +26,8 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   refused, and a run in the foreground needs its commit pushed already; one in the background waits up to 10 minutes
   for it.
 - **Each box is tagged with its job** (`towerline-job`), and only a box tagged with that job is ever deleted (one
-  without it is left as it is). The agent deletes a job's box when the job ends, when the agent stops while it runs,
-  and when it starts again after a crash; a start that fails deletes what it made. Two backstops for an agent that
+  without it is left as it is). The agent deletes a job's box when the job ends; a start that fails deletes what it made.
+  An agent that starts again follows the boxes of the jobs from before (docs/plan/targets.md › Cloud targets). Two backstops for an agent that
   doesn't come back: the box's **watchdog** stops the steps and powers the box off when no agent has asked after the
   job for 10 minutes (each ask is written down there), so only its disk waits; and the box is deleted 130 minutes
   after it was made whatever happens (its delete time can't be moved once set, so it covers the longest run). A box
@@ -49,8 +49,8 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
     machine may have slept until long after the job ended, and have no network yet.
   - **Its time**: a box that still says "running" 155 minutes after the queue gave the job its place is deleted, and the
     job fails, whatever its log says: 120 minutes for its run, and 35 for its push (waited for up to 10), its box, its
-    commit's way there and Towerline's install. It counts from the job's start in the database. An agent that starts
-    again doesn't wait for it: it deletes the boxes of the jobs from before.
+    commit's way there and Towerline's install. It counts from the job's start in the database, whichever agent
+    started it.
   - **A cancel**: a box that still says "running" 5 minutes after it (what GitHub gives a job to stop) is deleted, and
     the job is canceled.
   - A box that its provider says runs, and that says nothing or something else of its job, is given up at the same times.
@@ -89,8 +89,8 @@ above. A provider gives its CLI's client (`Boxes`), its folder on the box and it
   put`), not `boat push`, which uses SSH with a key it makes on the machine.
 - **Each box is labeled with its job** (`towerline-job`), and only a box with that label is ever deleted.
 - **A box lives only as long as it is kept**: it is made with a 10-minute lifetime (`--ttl`), which the agent gives it
-  again every minute while it asks after the job (`extend`, `Boxes.keep`). An agent that stops or crashes leaves its
-  box at most 10 minutes; then Boat erases it. So there is no delete time to cover the longest run: a run is at most
+  again every minute while it asks after the job (`extend`, `Boxes.keep`). One that no agent asks after lives
+  10 minutes at most; then Boat erases it. So there is no delete time to cover the longest run: a run is at most
   120 minutes, as everywhere, by the script's watchdog, and a box whose job took that away is kept no more than any
   other (› What a box says is never taken on trust, above).
 - **As many boxes at once as its plan runs** (`currentLimits.activeSandboxes` in `boat limits`: two on the trial).
@@ -116,7 +116,7 @@ Celesto has less than the two others: no word of ours with a computer, no greate
   them, so an agent that can't forget them doesn't start. One whose answer never came is kept, whatever Celesto refuses
   when it is asked again: it knows a key before it counts what the account has (429), but looks at the request first (422),
   and what it does without credit wasn't seen. What can't be deleted is said once, not every 5 minutes. As the agent stops
-  it deletes them too, for 10 s at most, those of the jobs that were starting among them.
+  it deletes them too, for 10 s at most, those of the jobs that were starting among them: the ones that run stay.
 - **What another key says of one proves nothing**: the file says which key it was asked for with (a hash, cut short), as
   whoever signs in again may have another account. With another one than that, a computer that isn't found isn't gone, and
   one whose id never came isn't asked for again: that would make one there. It is said, and kept.

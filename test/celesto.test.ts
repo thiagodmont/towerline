@@ -576,8 +576,25 @@ describe("the Celesto target", () => {
     expect(script).not.toContain("poweroff");
     await target.tidy();
     expect([...its.computers.values()].map((c) => c.status)).toEqual(["running"]);
-    // The agent stops: no one is left to follow it.
+    // The agent stops: the next one follows it on.
     await target.tidy(true);
+    expect([...its.computers.values()].map((c) => c.status)).toEqual(["running"]);
+    const next: CelestoTarget = new CelestoTarget({
+      boxes,
+      commits: { bundle: async () => true },
+      version: "1",
+      dir: CELESTO_DIR,
+    });
+    next.follow({ ...job, remote: { id: "cmp_1" } });
+    await next.tidy();
+    expect([...its.computers.values()].map((c) => c.status)).toEqual(["running"]);
+    // One that no agent follows is one that was left.
+    await new CelestoTarget({
+      boxes,
+      commits: { bundle: async () => true },
+      version: "1",
+      dir: CELESTO_DIR,
+    }).tidy();
     expect([...its.computers.values()].map((c) => c.status)).not.toContain("running");
   });
 

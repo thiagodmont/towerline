@@ -15,7 +15,7 @@ import { DETACHED_ENV, MIN_FREE_BYTES, parseRun, RUN_EXIT, runHere } from "../sr
 import { commitFiles } from "../src/settings.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { plan, readWorkflows, WORKFLOWS_DIR, type WorkflowJob } from "../src/workflows.ts";
-import { FakeTarget } from "./fixtures/target.ts";
+import { FakeTarget, LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
 
 const main = join(import.meta.dir, "..", "src", "main.ts");
@@ -2237,6 +2237,91 @@ describe("a workflow job on a target that runs it itself", () => {
     // Its stream ended without an end: the agent went away.
     expect((await ran).code).toBe(RUN_EXIT.failed);
     agent = undefined;
+  });
+
+  it("goes on when the agent goes away: the set waits for the next agent, and goes on with what it gave", async () => {
+    const target = new LastingTarget();
+    const start = () => startAgent({ dir: home, targets: [target], followMs: 5 });
+    agent = start();
+    workflow(CI);
+    settings("jobs:\n  ci/changes: { targets: [cloud] }\n  ci/test: { targets: [cloud] }\n");
+    // The test starts the next agent, not the run.
+    const { sys } = machine({ self: ["true"] });
+    const its = live(sys, "run", "--job", "ci/test");
+    const changes = await started(target);
+    await until(() => agent?.queue.get(changes.id)?.remote);
+    await agent.stop();
+    agent = start();
+    await its.said("the agent went away: its job on `cloud` goes on, asking the next one for it");
+    const success = (outputs: object) => ({
+      state: "passed" as const,
+      exitCode: 0,
+      result: { result: "success", outputs },
+    });
+    target.end(changes.id, success({ code: "yes" }), "hi\n");
+    // The jobs that need it get what it gave: this one ends while no agent is there.
+    const first = await started(target, 2);
+    await until(() => agent?.queue.get(first.id)?.remote);
+    await agent.stop();
+    target.end(first.id, success({}));
+    agent = start();
+    const second = await started(target, 3);
+    target.end(second.id, success({}));
+    const { code, out } = await its.done;
+    expect(code).toBe(0);
+    expect(out).toContain("hi\n");
+    expect(target.canceled).toEqual([]);
+    expect(agent.queue.list().map((j) => [j.name, j.state])).toEqual([
+      ["ci/changes", "passed"],
+      ["ci/test (1)", "passed"],
+      ["ci/test (2)", "passed"],
+    ]);
+  });
+
+  it("isn't queued twice when the agent goes away as it waits for a machine there", async () => {
+    const target = new LastingTarget();
+    target.waits = true;
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine({ self: ["true"] });
+    const its = live(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    await its.said("waiting for a machine on `cloud`");
+    await agent.stop();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    target.machine(there.id);
+    await its.said("it runs on `cloud`");
+    target.end(there.id, { state: "failed", exitCode: 4, result: { result: "failure", outputs: {} } });
+    expect((await its.done).code).toBe(4);
+    expect(target.started).toHaveLength(1);
+  });
+
+  it("is lost to its run when no agent comes, or one from before it could be asked for", async () => {
+    const target = new LastingTarget();
+    agent = startAgent({ dir: home, targets: [target], followMs: 5 });
+    workflow(CI);
+    settings(ON_CLOUD);
+    const { sys } = machine({ self: ["true"] });
+    const its = live(sys, "run", "--job", "ci/broken");
+    const there = await started(target);
+    await until(() => agent?.queue.get(there.id)?.remote);
+    await agent.stop();
+    agent = undefined;
+    const old = Bun.serve({
+      unix: paths(home).socket,
+      fetch: (req) =>
+        new URL(req.url).pathname === "/v1/agent"
+          ? Response.json({ api: 1, version: "0.31.0", pid: 1, startedAt: 1 })
+          : Response.json({ error: "no such endpoint" }, { status: 404 }),
+    });
+    try {
+      const { code, err } = await its.done;
+      expect(code).toBe(RUN_EXIT.failed);
+      expect(err).toContain("towerline run: the agent went away: its job on `cloud` is lost\n");
+    } finally {
+      old.stop(true);
+    }
   });
 
   it("isn't for a command: those run here", async () => {

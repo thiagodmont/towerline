@@ -29,7 +29,7 @@ import { paths } from "../src/paths.ts";
 import { identity } from "../src/program.ts";
 import { Store } from "../src/store.ts";
 import { VERSION } from "../src/version.ts";
-import { FakeTarget } from "./fixtures/target.ts";
+import { FakeTarget, LastingTarget } from "./fixtures/target.ts";
 import { until } from "./until.ts";
 
 const job = { project: "web", name: "e2e", command: ["pnpm", "e2e"] };
@@ -476,6 +476,27 @@ describe("the agent", () => {
     expect((await client.info())?.running).toBe(1);
   });
 
+  it("serves the folder when another that started at the same moment leaves it", async () => {
+    const other = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const { Database } = require("bun:sqlite");
+        const db = new Database(process.argv[1], { create: true });
+        db.run("begin exclusive");
+        console.log("taken");
+        setTimeout(() => db.run("rollback"), 300);`,
+        paths(dir).lock,
+      ],
+      { stdin: "ignore", stdout: "pipe", stderr: "inherit" },
+    );
+    await other.stdout.getReader().read();
+    expect(() => startAgent({ dir, lockMs: 0 })).toThrow(AlreadyRunning);
+    agent = startAgent({ dir, lockMs: 10_000 });
+    expect((await client.info())?.pid).toBe(process.pid);
+    expect(await other.exited).toBe(0);
+  });
+
   it("removes the logs past their limit as it starts, those of jobs that failed last, and none a run may write", async () => {
     const p = paths(dir);
     mkdirSync(p.logs, { mode: 0o700 });
@@ -560,6 +581,57 @@ describe("the agent", () => {
     agent = startAgent({ dir });
     expect(agent.abandoned.map((j) => j.state)).toEqual(["lost", "canceled"]);
     expect(await client.info()).toMatchObject({ running: 0, queued: 0 });
+  });
+
+  it("follows on the jobs that a cloud runs, which their runs take back by their token", async () => {
+    const target = new LastingTarget();
+    const steps = { spec: {}, runsOn: ["ubuntu-latest"] };
+    const started = () => startAgent({ dir, targets: [target], followMs: 5, runsMs: 200 });
+    agent = started();
+    const its = { ...job, targets: ["cloud"], steps };
+    const [background, terminal] = [await submit({ ...its, background: true }), await submit(its)];
+    const { job: a, token } = (await background.next()) as Extract<Event, { event: "queued" }>;
+    const { job: b } = (await terminal.next()) as Extract<Event, { event: "queued" }>;
+    await until(() => [a.id, b.id].every((id) => agent?.queue.get(id)?.remote !== undefined));
+    await agent.stop();
+    expect(target.canceled).toEqual([]);
+    const said: string[] = [];
+    const error = console.error;
+    console.error = (...args: unknown[]) => void said.push(args.join(" "));
+    try {
+      agent = started();
+    } finally {
+      console.error = error;
+    }
+    expect(agent.abandoned).toEqual([]);
+    expect(said).toEqual([`towerline agent: follows on 2 jobs that run on a cloud: ${a.id}, ${b.id}`]);
+    const take = (id: string, body: unknown, method = "POST") => client.request(method, `/v1/jobs/${id}/take`, body);
+    expect((await client.request("GET", `/v1/jobs/${a.id}/take`)).status).toBe(405);
+    expect((await take(a.id, {})).status).toBe(400);
+    expect((await take("nope", { token })).status).toBe(404);
+    expect((await take(a.id, { token: "another" })).status).toBe(403);
+    const res = await take(a.id, { token });
+    expect(res.status).toBe(200);
+    const again = new Run(res, new AbortController());
+    expect(await again.next()).toMatchObject({ event: "started", remote: true, job: { id: a.id } });
+    // The other was a terminal's, and no one came for it.
+    await until(() => agent?.queue.get(b.id)?.state === "canceled");
+    expect(target.canceled).toEqual([b.id]);
+    const result = { result: "success", outputs: {} };
+    target.end(a.id, { state: "passed", exitCode: 0, result }, "hi\n");
+    expect(await again.next()).toMatchObject({ event: "ended", job: { state: "passed" }, result });
+    expect(await again.next()).toBeUndefined();
+    // Asked for once it ended, it is said whole, and its stream ends.
+    const late = new Run(await take(a.id, { token }), new AbortController());
+    expect([(await late.next())?.event, (await late.next())?.event, await late.next()]).toEqual([
+      "started",
+      "ended",
+      undefined,
+    ]);
+    const local = await submit();
+    const { job: c, token: its2 } = (await local.next()) as Extract<Event, { event: "queued" }>;
+    expect((await take(c.id, { token: its2 })).status).toBe(409);
+    local.hangUp();
   });
 
   describe("on a folder with jobs that hadn't ended", () => {

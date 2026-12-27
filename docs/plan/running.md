@@ -88,7 +88,8 @@ The details of `towerline run`:
   slot. The agent keeps the command, to show it (`towerline ls`, `status`), in Towerline's folder, which is the user's
   alone.
 - **When the agent goes away** while a run waits, the run asks again once (starting an agent), then fails with 125.
-  When it goes away while the command runs, the command goes on, and the run exits with its code. An agent that is
+  When it goes away while the command runs, the command goes on, and the run exits with its code. While a cloud runs the
+  job, the run takes it back from the next agent (docs/plan/targets.md › Cloud targets). An agent that is
   leaving refuses a new run, which waits for the next agent and says so.
 - **Known limits.** A `towerline run` killed with SIGKILL frees its slot (its connection closes) but can't stop its
   command, which goes on without a slot. The processes a command started are found with `ps`, just before they are

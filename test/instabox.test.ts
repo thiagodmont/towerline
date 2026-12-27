@@ -1276,6 +1276,26 @@ describe("the Instabox target", () => {
     expect(await instabox.status(job({ id: "j2", remote: { id: "m_2" } }))).toEqual({ state: "lost", exitCode: null });
   });
 
+  it("follows on a job that an agent before it started: its end and its log are there", async () => {
+    const first = target();
+    const started = job({ remote: { id: "m_1" } });
+    await first.instabox.start(started);
+    const commits = { bundle: async () => true };
+    const next = new InstaboxTarget({ boxes: first.api, commits, version: "1", now: () => 0 });
+    next.follow(started);
+    expect(await next.status(started)).toEqual({ state: "running" });
+    const box = first.boxes.get("m_1") as { state: string; log?: string };
+    box.state = "done";
+    box.log = 'hi\ntowerline-result: {"v":1,"exitCode":0,"result":"success","outputs":{"n":"2"}}\n';
+    expect(await next.status(started)).toEqual({
+      state: "passed",
+      exitCode: 0,
+      result: { result: "success", outputs: { n: "2" } },
+    });
+    expect(await next.logs(started)).toBe(box.log);
+    expect(first.boxes.size).toBe(0);
+  });
+
   it("names a box after its job", () => {
     expect(boxName("jmxrwh4jb29745c9c")).toBe("tl-jmxrwh4jb29745c9c");
     expect(boxName("A_b")).toBe("tl-a-b");

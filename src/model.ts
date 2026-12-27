@@ -314,6 +314,11 @@ export interface Target {
    * (`StartRefused`), and waits for something of the job's before it asks its provider, says both (`turn`).
    */
   start(job: Job, turn?: StartTurn): Promise<Started>;
+  /**
+   * An agent before this one started this job there, and it is followed on from here (`status`): told before anything is
+   * asked of it, and before `tidy`. A target without it can't: the job is `lost`, as the agent that knew it is gone.
+   */
+  follow?(job: Job): void;
   /** How a job it started is doing. A job it doesn't know is `lost`. */
   status(job: Job): Promise<Status>;
   /** A job's log so far, when it keeps one. */

@@ -25,7 +25,7 @@ queued ──> running ──> passed | failed | canceled | lost
    └──────────────────────────────> canceled
 ```
 
-A job waits as `queued`, runs as `running`, and ends in one of four states. `lost` is a running job whose run went away without saying how it ended (a crash, a restart): its slots are free again. A job a cloud target couldn't start goes `running`, then `failed` at once, saying why.
+A job waits as `queued`, runs as `running`, and ends in one of four states. `lost` is a running job whose run went away without saying how it ended (a crash, a restart): its slots are free again. A job on a cloud goes on when the agent restarts, and isn't lost by that (since 0.32.0). A job a cloud target couldn't start goes `running`, then `failed` at once, saying why.
 
 ## The local agent
 

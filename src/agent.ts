@@ -87,6 +87,8 @@ export interface AgentOptions {
   checkMs?: number;
   /** How long after it starts a run from before may take to say itself again: until then it may go on, in milliseconds. */
   runsMs?: number;
+  /** How long it tries to take the folder's lock (`LOCK_MS`). */
+  lockMs?: number;
   /** How it finds the pull request of a job's branch, when its run didn't say one (its code host, by default). */
   pullRequests?: PullRequests;
   /** The code host of a repository, for the jobs that report their status (`hostOf`, by default). */
@@ -233,14 +235,20 @@ export async function programVersion(program: string, timeoutMs = 5000): Promise
 }
 
 /**
+ * How long an agent tries to take the lock. Two that start at the same moment (each run whose agent went away starts one)
+ * each find the other taking it, and with one try both would leave: tried again, one has it.
+ */
+const LOCK_MS = 250;
+
+/**
  * Takes the agent's lock: an exclusive SQLite lock on its own file, held while the agent runs and freed by the
  * system when its process ends, however it ends. Nothing when another agent holds it; any other failure (a lock file
  * that isn't one) is thrown, so it isn't mistaken for an agent that runs.
  */
-function takeLock(path: string): Database | undefined {
+function takeLock(path: string, ms: number): Database | undefined {
   const db = new Database(path, { create: true });
   try {
-    db.run("pragma busy_timeout = 0");
+    db.run(`pragma busy_timeout = ${ms}`);
     db.run("pragma locking_mode = exclusive");
     db.run("begin exclusive");
     return db;
@@ -265,6 +273,7 @@ export function startAgent({
   folderMs = 30_000,
   checkMs = 250,
   runsMs = 15_000,
+  lockMs = LOCK_MS,
   pullRequests = new PullRequests(),
   hostOf,
   dashboardPort = 0,
@@ -290,7 +299,7 @@ export function startAgent({
   const tooLong = socketTooLong(p.socket);
   if (tooLong !== undefined) throw new Error(tooLong);
   ownFolder(p);
-  const lock = takeLock(p.lock);
+  const lock = takeLock(p.lock, lockMs);
   // Another agent serves the folder: that is all a second one needs to know, whatever the configuration says now.
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
   const held = inodeOf(p.lock);
@@ -485,6 +494,12 @@ export function startAgent({
         `${asked} of its computers may still run on Celesto, which is turned off here: it deletes them once that is on again (\`towerline config add targets celesto\`, then \`towerline agent restart\`), or \`celesto computer list\` shows them`,
       );
     }
+    const goesOn = queue.list("running");
+    if (goesOn.length > 0) {
+      say(
+        `follows on ${goesOn.length === 1 ? "a job that runs" : `${goesOn.length} jobs that run`} on a cloud: ${goesOn.map((job) => job.id).join(", ")}`,
+      );
+    }
     keepWhere(store, inode, p.mark, say);
     reporter.sweep();
     // The jobs that ended too long ago, now and once a day: a service's agent runs for weeks.
@@ -497,9 +512,9 @@ export function startAgent({
     };
     prune();
     let pruning: ReturnType<typeof setInterval> | undefined;
-    // No job runs now, but the run of one found running may: its command may write its log still.
+    // No job runs here now, but the run of one found running may: its command may write its log still.
     if (logs !== undefined) {
-      const inUse = new Set(abandoned.flatMap((job) => (job.log === null ? [] : [job.log])));
+      const inUse = new Set([...abandoned, ...goesOn].flatMap((job) => (job.log === null ? [] : [job.log])));
       try {
         pruneLogs(logs, inUse, () => queue.failures());
       } catch (error) {
@@ -508,6 +523,9 @@ export function startAgent({
     }
     queue.pruneFiles(abandoned.map((job) => job.id));
     const startedAt = Date.now();
+    // The runs from before have had the time to say themselves again: who waited for these in a terminal is gone.
+    const unheld = setTimeout(() => queue.unheld(), runsMs);
+    unheld.unref?.();
     /** What there is of a commit here (`Context.commit`). */
     const commitHere = (commit: string, results: boolean): CommitHere => {
       const its = store as Store;
@@ -868,6 +886,7 @@ export function startAgent({
         stopping = true;
         clearInterval(check);
         clearInterval(folderLooks);
+        clearTimeout(unheld);
         clearInterval(pruning);
         clearInterval(branchLooks);
         clearInterval(sweeps);
@@ -1060,6 +1079,7 @@ const LABEL = /^\/v1\/machines\/([^/]+)\/label$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
+const TAKE = /^\/v1\/jobs\/([^/]+)\/take$/;
 const COMING = /^\/v1\/coming\/([^/]+)$/;
 const COMMIT = /^\/v1\/commits\/([0-9a-f]{40}|[0-9a-f]{64})$/;
 const LOG = /^\/v1\/jobs\/([^/]+)\/log$/;
@@ -1290,6 +1310,22 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       throw error;
     }
   }
+  const take = TAKE.exec(path);
+  if (take !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const { token } = Object(await body(req)) as { token?: unknown };
+    if (typeof token !== "string") return json(400, { error: "`token` is what the job's run was given" });
+    const id = decodeURIComponent(take[1] as string);
+    if (ctx.queue.get(id) === undefined) return json(404, { error: "no such job" });
+    try {
+      return hold(ctx, (send) => ctx.queue.take(id, token, send)).res;
+    } catch (error) {
+      if (error instanceof NotYours) return json(403, { error: error.message });
+      if (error instanceof MoveRefused) return json(409, { error: error.message });
+      if (error instanceof Refused) return json(503, { error: error.message });
+      throw error;
+    }
+  }
   const pushed = PUSHED.exec(path);
   if (pushed !== null) {
     const [, ref, what] = pushed;
@@ -1359,11 +1395,25 @@ async function submit(req: Request, ctx: Context): Promise<Response> {
   const request = parseRequest(await body(req));
   if (typeof request === "string") return json(400, { error: request });
   if (ctx.refusing()) return json(503, { error: "the agent is stopping: try again" });
+  try {
+    const { job, res } = hold(ctx, (send) => ctx.queue.submit(request, send));
+    ctx.findPullRequest(job);
+    return res;
+  } catch (error) {
+    if (error instanceof Refused) return json(400, { error: error.message });
+    throw error;
+  }
+}
+
+/** Streams a job's events to its run, which holds the job by the connection. `begin` is given where they go. */
+function hold(ctx: Context, begin: (send: (event: Event) => void) => Job): { job: Job; res: Response } {
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   let id: string | undefined;
   let beat: ReturnType<typeof setInterval> | undefined;
+  let over = false;
   const finish = () => {
+    over = true;
     clearInterval(beat);
     ctx.streams.delete(close);
   };
@@ -1394,18 +1444,14 @@ async function submit(req: Request, ctx: Context): Promise<Response> {
       if (id !== undefined) ctx.queue.leave(id);
     },
   });
-  let job: Job;
-  try {
-    job = ctx.queue.submit(request, send);
-  } catch (error) {
-    if (error instanceof Refused) return json(400, { error: error.message });
-    throw error;
-  }
+  const job = begin(send);
   id = job.id;
-  ctx.findPullRequest(job);
-  beat = setInterval(() => send({ event: "heartbeat" }), ctx.heartbeatMs);
-  ctx.streams.add(close);
-  return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
+  // One that ended before its run took it back has said all there is.
+  if (!over) {
+    beat = setInterval(() => send({ event: "heartbeat" }), ctx.heartbeatMs);
+    ctx.streams.add(close);
+  }
+  return { job, res: new Response(stream, { headers: { "content-type": "application/x-ndjson" } }) };
 }
 
 /**

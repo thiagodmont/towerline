@@ -537,7 +537,8 @@ export class BoxTarget implements Target {
 
   async tidy(all = false): Promise<void> {
     this.#stopped ||= all;
-    await this.#boxes.tidy?.((job) => !all && (this.#followed.has(job) || this.#starting.has(job)));
+    // Those that run stay, as the agent stops: the next one follows them on.
+    await this.#boxes.tidy?.((job) => this.#followed.has(job) || (!all && this.#starting.has(job)));
   }
 
   /** How many of its jobs run at once now. */
@@ -608,6 +609,10 @@ export class BoxTarget implements Target {
       this.#starting.delete(job.id);
       rmSync(staged, { recursive: true, force: true });
     }
+  }
+
+  follow(job: Job): void {
+    this.#followed.add(job.id);
   }
 
   async status(job: Job): Promise<Status> {

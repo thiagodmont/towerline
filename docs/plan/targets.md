@@ -42,10 +42,21 @@ How the agent runs a job on such a target (any one, behind the `Target` interfac
   outputs on to the jobs that need it. A target that can't answer is said once, and asked again.
 - **Canceling it stops it there** (`towerline cancel`, `--replace`), and it ends `canceled` once the target says it
   stopped. **A run that leaves** (Ctrl-C) does the same: the job holds its room and locks until the target says so.
-- **An agent that stops** while such jobs run stops them there and ends them `lost`: no run is left to hear how they
-  end. Stopped (SIGTERM), it does so as it goes, asking again for up to 10 seconds; after a crash, when it starts
-  again. One it couldn't stop is said, and ends at its target's own limit (a run's timeout, a box's delete time). A
-  target that holds something for a job (a box) lets go of it then (`abandon`), since no one asks after the job again.
+- **An agent that stops, or crashes, leaves such jobs running** (TOW-102), and the next one follows them on: where a job runs
+  is in the queue (`remote`), and asking after it is all that following is. Until 0.31.0 it stopped them there and ended
+  them `lost`, though they went on well.
+  - **Its run takes it back**: a run whose agent went away waits for the next one, and asks it for the job by the token it was
+    given (`POST /v1/jobs/{id}/take`). It hears the job's end even when that came meanwhile, with what the job gave, which
+    the queue keeps (1 MB at most). So a set goes on with the jobs that need it. A job that waited for a machine there is
+    asked for too, and never queued twice.
+  - **With no run there**, a background job goes on to its end, and its status is posted. One that a terminal waited for is
+    stopped after 15 seconds, as when its run leaves.
+  - **`lost`, as before**: a job whose place isn't known (it was starting: it may run there), one asked to stop that hadn't
+    (only that agent knew), and one on another machine of the user's, which stops it when its router doesn't know it any
+    more. What a target holds for these (a box) it lets go of (`abandon`), asked again for up to 10 seconds as the agent
+    stops. One it couldn't stop is said, and ends at its target's own limit.
+  - **A target says that it can** (`follow`), and is told of each before it is asked anything: a provider of boxes deletes
+    what it doesn't follow. A box waits 10 minutes for an agent, and stops its job then.
 - **Each matrix entry goes where its system is run**: a target says the systems it runs (`systems` in `GET
   /v1/agent`'s targets: `linux`, `macos`; none said, any), and an entry goes to those of its job's targets that run
   the system its `runs-on` names (labels that name none: any). This machine takes the entries it always did (those for
