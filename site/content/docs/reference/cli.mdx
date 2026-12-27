@@ -427,19 +427,30 @@ To stop running that machine's jobs: `towerline config unset router`.
 
 ## router
 
-Says whose the pushes of this machine's [watched branches](/docs/guides/watched-branches) are now: this machine's, or its standby's, a second agent that takes them over while this machine is asleep or off. Since 0.32.0.
+A standby is a second agent that takes the pushes of this machine's [watched branches](/docs/guides/watched-branches) while this machine is asleep or off, and runs their jobs on your cloud targets. It gives back what it did once this machine returns. For now it can live in one place: your own Cloudflare account. Since 0.32.0.
 
 ```sh
 towerline router [status] [--json]
 towerline router pause
 towerline router resume
+towerline router add cloudflare [--account <id>] [--yes]
+towerline router remove cloudflare [--force]
 ```
 
-`status` also says how the standby is (ready, being prepared, there for how long, or why it doesn't work), when its starter answered last, and which projects' pushes it doesn't hear, with the reason.
+`status` says whose the pushes are now, how the standby is (ready, being prepared, there for how long, or why it doesn't work), when its starter answered last, and which projects' pushes it doesn't hear, with the reason.
 
 `pause` has the standby take over no more, until `resume`. One that has the pushes just then finishes the jobs it runs first. What you chose is kept even when the starter doesn't answer: the command exits 1 then, and the starter is told as soon as it does.
 
-All three start the agent when none runs. With no standby set up, `status` says so, and the other two exit 1.
+`add cloudflare` sets the standby up through [`wrangler`](https://developers.cloudflare.com/workers/wrangler/), Cloudflare's command line (4.177.0 or later, signed in with `wrangler login`). It says what it makes and what that costs, and asks before it makes anything; `--yes` answers for you. With several accounts, `--account` says which. It needs:
+
+- A GitHub token for the standby alone, in `CI_GITHUB_KEY`, or typed when it asks: a [fine-grained one](https://github.com/settings/personal-access-tokens/new) for the repositories you watch, with Contents (read) and Commit statuses (read and write), and Actions (read and write) when the `github` target is on. The standby runs only what is pushed to a repository that this token may push to. `add` tries it with each repository, and says what is missing. When you watch another repository later, give the token that one too, on GitHub.
+- An API key for each cloud target that is on, in [the variable this machine reads it from](/docs/targets/keys), or typed. Without one, a push with a job that runs only there waits for this machine. One of them needs its key, unless `github` is on, which has the token.
+
+The keys are kept as secrets of the Worker in your account. Run `add cloudflare` again after an upgrade, or to change a key: what you don't give stays as it is, but for the key of a cloud target that is off now, which is deleted: give it again once that target is on.
+
+`remove cloudflare` waits until the standby has ended its jobs and given back what it did, then deletes all that `add` made: the Worker, its containers and their snapshots. `--force` doesn't wait, and what wasn't given back is lost. If something can't be deleted it says so, and running it again goes on from there.
+
+All of them start the agent when none runs. With no standby set up, `status` says so, and `pause`, `resume` and `remove` exit 1.
 
 ## agent
 

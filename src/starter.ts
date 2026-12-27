@@ -40,6 +40,11 @@ const MOST_PREPARE_AGAIN_MS = 60 * 60_000;
 
 /** Where a standby's container runs, and where what must outlive it is kept. */
 export interface Host {
+  /**
+   * Which sending of the starter this is: another for each time that it is set up, or set up again. What was prepared by
+   * the one before may have been for other clouds, or have failed for what is right now.
+   */
+  readonly sent: string;
   /** The time, as the host has it: what the others say of theirs is never used. */
   now(): number;
   /**
@@ -96,8 +101,8 @@ export interface Answer {
   parcel?: { id: string; logs: string[] };
   /** The standby there is: since when, and why it doesn't work, when it doesn't. */
   standby?: { since: number; why?: string };
-  /** The version that a standby was prepared for last, and why none could start then, when none could. */
-  prepared?: { version: string; why?: string };
+  /** The version that a standby was prepared for last, by which sending, and why none could start then, when none could. */
+  prepared?: { version: string; sent: string; why?: string };
 }
 
 /** What a standby did, as it was kept last. */
@@ -143,8 +148,8 @@ interface Kept {
   leftover: boolean;
   /** How many names were given. */
   names: number;
-  /** For which version a container was prepared last, when, how often in a row that failed, and why the last time. */
-  prepared?: { version: string; at: number; failed: number; why?: string };
+  /** For which version a container was prepared last, by which sending, when, how often in a row that failed, and why the last time. */
+  prepared?: { version: string; sent: string; at: number; failed: number; why?: string };
 }
 
 /** A copy as it is kept: its heads are apart, as the router needs them first. */
@@ -222,7 +227,7 @@ export class Starter {
       await this.#keep(kept);
       // Heard in time, there is nothing to do; and what waits to be tried again keeps no router waiting.
       if (standing === undefined && !kept.leftover)
-        await this.#host.wake(isPrepared(kept, now) ? now + SILENT_MS : now);
+        await this.#host.wake(isPrepared(kept, this.#host.sent, now) ? now + SILENT_MS : now);
       else if (standing === undefined || standing.failed > 0) await this.#host.wake(now);
       const [parcel] = kept.parcels;
       const { prepared } = kept;
@@ -234,9 +239,14 @@ export class Starter {
         ...(standing === undefined
           ? {}
           : { standby: { since: standing.since, ...(standing.why === undefined ? {} : { why: standing.why }) } }),
-        ...(prepared === undefined
+        ...(prepared?.sent !== this.#host.sent
           ? {}
-          : { prepared: { version: prepared.version, ...(prepared.why === undefined ? {} : { why: prepared.why }) } }),
+          : {
+              prepared: {
+                ...{ version: prepared.version, sent: prepared.sent },
+                ...(prepared.why === undefined ? {} : { why: prepared.why }),
+              },
+            }),
       };
     });
   }
@@ -284,7 +294,7 @@ export class Starter {
     const { standing } = kept;
     if (standing === undefined) {
       if (kept.leftover) return kept;
-      if (!away && !isPrepared(kept, now)) return kept;
+      if (!away && !isPrepared(kept, this.#host.sent, now)) return kept;
       if (!away) await this.#host.wake(kept.heard + SILENT_MS);
       if (!away || !kept.stand) return undefined;
       // What the last one gave back, and the router never asked for, is gone on with.
@@ -327,9 +337,11 @@ export class Starter {
       why = (error as Error).message;
     }
     await this.#change((kept) => {
-      const before = kept.prepared?.version === version ? kept.prepared.failed : 0;
+      const { sent } = this.#host;
+      const isSame = kept.prepared?.version === version && kept.prepared.sent === sent;
+      const before = isSame ? (kept.prepared?.failed as number) : 0;
       kept.prepared = {
-        ...{ version, at: this.#host.now(), failed: why === undefined ? 0 : before + 1 },
+        ...{ version, sent, at: this.#host.now(), failed: why === undefined ? 0 : before + 1 },
         ...(why === undefined ? {} : { why }),
       };
     });
@@ -459,10 +471,13 @@ export class Starter {
   }
 }
 
-/** Whether there is nothing to prepare now: no standby is wanted, or the last look at it was for this version, not long ago. */
-function isPrepared({ stand, version, prepared }: Kept, now: number): boolean {
+/**
+ * Whether there is nothing to prepare now: no standby is wanted, or the last look at it was for this version, by this sending of
+ * the starter, not long ago.
+ */
+function isPrepared({ stand, version, prepared }: Kept, sent: string, now: number): boolean {
   if (!stand) return true;
-  if (prepared?.version !== version) return false;
+  if (prepared?.version !== version || prepared.sent !== sent) return false;
   const { at, failed } = prepared;
   const wait = failed === 0 ? PREPARE_MS : Math.min(PREPARE_AGAIN_MS * 2 ** (failed - 1), MOST_PREPARE_AGAIN_MS);
   return now - at < wait;

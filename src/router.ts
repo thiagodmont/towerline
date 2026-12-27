@@ -1,58 +1,83 @@
-import { type RouterView, readStarter, type StandbyView } from "./beats.ts";
-import { writeSecret } from "./certificate.ts";
+import type { RouterView, StandbyView } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
-import { AgentClient, ensureAgent } from "./client.ts";
+import { addCloudflare, type Made, readMade, removeCloudflare, type SetUpOptions } from "./cloudflare/setup.ts";
 import { ago } from "./history.ts";
-import { folder, type Paths, paths } from "./paths.ts";
+import { folder, paths } from "./paths.ts";
 import { printable } from "./printable.ts";
-import { starter } from "./service.ts";
+import { pauses, routerView } from "./routerview.ts";
 import type { System } from "./system.ts";
+import { VERSION } from "./version.ts";
 
 /*
  * `towerline router` (docs/plan/cloudflare.md › Setting it up): how the pushes of the watched branches are routed, by this
  * machine or, while it is away, by its standby.
  */
 
-const USAGE = "usage: towerline router [status] [--json] | router pause | router resume";
+const USAGE = [
+  "usage: towerline router [status] [--json] | router pause | router resume",
+  "router add cloudflare [--account <id>] [--yes] | router remove cloudflare [--force]",
+].join(" | ");
 
-/** How long the agent has to ask its starter: a beat's answer, and what goes with it. */
-const ASK_MS = 30_000;
+/** What was asked, or nothing when it isn't one of these. */
+type Asked =
+  | { what: "status"; json: boolean }
+  | { what: "pause" | "resume" }
+  | { what: "add"; account?: string; yes: boolean }
+  | { what: "remove"; force: boolean };
+
+function parse(args: readonly string[]): Asked | undefined {
+  const [what = "status", ...rest] = args[0] === "--json" ? ["status", ...args] : args;
+  const flags = what === "add" || what === "remove" ? rest.slice(1) : rest;
+  // Cloudflare is the one place there is.
+  if (flags.length < rest.length ? rest[0] !== "cloudflare" : what === "add" || what === "remove") return undefined;
+  const isOnly = (flag: string) => flags.every((one) => one === flag) && flags.length <= 1;
+  if (what === "status" && isOnly("--json")) return { what, json: flags.length === 1 };
+  if ((what === "pause" || what === "resume") && flags.length === 0) return { what };
+  if (what === "remove" && isOnly("--force")) return { what, force: flags.length === 1 };
+  if (what !== "add") return undefined;
+  const at = flags.indexOf("--account");
+  const [, account] = at < 0 ? [] : flags.splice(at, 2);
+  if ((at >= 0 && !/^[0-9a-f]{32}$/.test(account ?? "")) || !isOnly("--yes")) return undefined;
+  return { what, yes: flags.length === 1, ...(account === undefined ? {} : { account }) };
+}
 
 export async function router(
   args: readonly string[],
   io: Io,
   sys: System,
   now: () => number = Date.now,
+  options: SetUpOptions = {},
 ): Promise<number> {
-  const words = args.filter((word) => word !== "--json");
-  const [what = "status"] = words;
-  const json = args.length > words.length;
-  if (words.length > 1 || !["status", "pause", "resume"].includes(what) || (json && what !== "status")) {
+  const asked = parse(args);
+  if (asked === undefined) {
     io.err(`towerline router: ${USAGE}\n`);
     return EXIT.usage;
   }
   const dir = folder(sys.env, sys.platform, sys.home);
   try {
-    if (what === "status") {
+    if (asked.what === "add") return (await addCloudflare(io, sys, { ...asked, ...options })) ? EXIT.ok : EXIT.error;
+    if (asked.what === "remove") await removeCloudflare(io, sys, { ...asked, ...options });
+    else if (asked.what === "status") {
       let view = await routerView(dir, sys);
       // It may have been set up a moment ago, or the agent has just started: it hasn't heard of it yet.
       const { standby } = view;
       if (standby === null || (standby.heard === null && standby.wrong === null))
         view = await routerView(dir, sys, true);
-      io.out(json ? `${JSON.stringify(view)}\n` : routerText(view, now()));
-      return EXIT.ok;
+      const made = readMade(paths(dir).cloudflare);
+      io.out(asked.json ? `${JSON.stringify(view)}\n` : routerText(view, now(), made));
+    } else {
+      const paused = asked.what === "pause";
+      pauses(paths(dir), paused);
+      const { standby } = await routerView(dir, sys, true);
+      if (standby !== null && standby.wrong !== null)
+        throw new Error(`its starter doesn't know yet, and is told once it answers: ${printable(standby.wrong)}`);
+      const coming = standby?.owes === true ? ", and what it did comes back once none of its jobs runs" : "";
+      io.err(
+        paused
+          ? `✓ The standby takes over no more, until \`towerline router resume\`${coming}\n`
+          : "✓ The standby takes over again while this machine is away\n",
+      );
     }
-    const paused = what === "pause";
-    pauses(paths(dir), paused);
-    const { standby } = await routerView(dir, sys, true);
-    if (standby !== null && standby.wrong !== null)
-      throw new Error(`its starter doesn't know yet, and is told once it answers: ${printable(standby.wrong)}`);
-    const coming = standby?.owes === true ? ", and what it did comes back once none of its jobs runs" : "";
-    io.err(
-      paused
-        ? `✓ The standby takes over no more, until \`towerline router resume\`${coming}\n`
-        : "✓ The standby takes over again while this machine is away\n",
-    );
     return EXIT.ok;
   } catch (error) {
     io.err(`towerline router: ${(error as Error).message}\n`);
@@ -60,26 +85,12 @@ export async function router(
   }
 }
 
-/** What the agent says of its standby; once it asked its starter now, with `ask`. */
-export async function routerView(dir: string, sys: System, ask = false): Promise<RouterView> {
-  await ensureAgent(dir, { self: sys.self, start: starter(sys) });
-  const client = new AgentClient(paths(dir).socket);
-  const res = await client.request(ask ? "POST" : "GET", "/v1/router", undefined, AbortSignal.timeout(ASK_MS));
-  if (res.status === 404) throw new Error("the agent is from before this: `towerline agent restart`");
-  if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error ?? `the agent answered ${res.status}`);
-  return (await res.json()) as RouterView;
-}
-
-/** Keeps whether its standby is to take over: said to the starter with the next beat. */
-export function pauses(p: Paths, paused: boolean): void {
-  const at = readStarter(p.starter);
-  if (at === undefined) throw new Error("no standby is set up from this machine");
-  writeSecret(p.starter, `${JSON.stringify({ ...at, paused })}\n`);
-}
-
 /** Whose the pushes are now, how the standby is, and which projects it doesn't hear. */
-export function routerText({ takes, standby, hears, missing }: RouterView, now: number): string {
-  if (standby === null) return "pushes: this machine's\nstandby: none is set up\n";
+export function routerText({ takes, standby, hears, missing }: RouterView, now: number, made?: Made): string {
+  if (standby === null) {
+    const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
+    return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
+  }
   const { address, heard, wrong, stands } = standby;
   const lines = [
     `pushes: ${
@@ -100,6 +111,10 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
       : [`hears: the pushes of ${hears.map(({ project }) => printable(project)).join(", ")}`]),
     ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${why}`),
   ];
+  if (made !== undefined && made.version !== VERSION)
+    lines.push(
+      `its starter is Towerline ${printable(made.version)}'s: \`towerline router add cloudflare\` sends this one's`,
+    );
   return `${lines.join("\n")}\n`;
 }
 

@@ -274,18 +274,19 @@ describe("a router's beats", () => {
     expect(await view({ yours: false })).toEqual({ ...heard, owes: true });
     expect(await view({ yours: false, standby: { since: 5 } })).toEqual({ ...heard, stands, owes: true });
     const why = "no room";
-    const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", why } });
-    expect(broken).toEqual({ ...heard, stands: { since: 5, why }, owes: true, prepared: { version: "1.2.3", why } });
+    const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", sent: "s1", why } });
+    const ready = { version: "1.2.3", sent: "s1" };
+    expect(broken).toEqual({ ...heard, stands: { since: 5, why }, owes: true, prepared: { ...ready, why } });
     // It has gone, and what it did isn't taken in yet; then it is.
     told.parcels = { w1: "{}" };
     const parcel = { id: "w1", logs: [] };
-    expect(await view({ parcel, prepared: { version: "1.2.3" } })).toEqual({
-      ...{ ...heard, owes: given.length === 0, prepared: { version: "1.2.3", why: null } },
+    expect(await view({ parcel, prepared: ready })).toEqual({
+      ...{ ...heard, owes: given.length === 0, prepared: { ...ready, why: null } },
     });
     await until("it to be taken in", () => its.view()?.owes === false);
     // What it said last isn't forgotten as it goes silent.
     const wrong = expect.stringContaining("it answers 500");
-    expect(await view(new Error("broken"))).toEqual({ ...heard, wrong, prepared: { version: "1.2.3", why: null } });
+    expect(await view(new Error("broken"))).toEqual({ ...heard, wrong, prepared: { ...ready, why: null } });
     at({ paused: true });
     expect(await view({})).toEqual({ ...heard, paused: true });
     // Of another starter it knows nothing yet.
@@ -339,7 +340,8 @@ describe("a router's beats", () => {
       [{ heads: { [REPO]: { main: "x" } } }, "isn't a starter"],
       [{ parcel: { id: "w0", logs: [1] } }, "isn't a starter"],
       [{ standby: {} }, "isn't a starter"],
-      [{ prepared: {} }, "isn't a starter"],
+      [{ prepared: { sent: "s1" } }, "isn't a starter"],
+      [{ prepared: { version: "1.2.3" } }, "isn't a starter"],
     ] as unknown as [Partial<Answer>, string][]) {
       told.answers = [answer];
       const its = starts();
