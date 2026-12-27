@@ -29,8 +29,11 @@ export interface WatcherOptions {
   dir: string;
   /** How to start Towerline again (`selfCommand`): a watched branch's new commit is a `towerline run --detach`. */
   self: readonly string[];
-  /** Whether a job of the repository ran for this commit here (`Store.hasCommit`): a push from here queued its own. */
-  ranCommit: (commit: string, repo: string) => boolean;
+  /**
+   * Whether a job of the repository ran for this commit here (`Store.hasCommit`): a push from here queued its own. `later`
+   * while a run of it has no job yet: it has one at a later look, or is over.
+   */
+  ranCommit: (commit: string, repo: string) => boolean | "later";
   /** The environment git and the run get. */
   env?: Readonly<Record<string, string | undefined>>;
   /** Where it says what it did: the agent's log. */
@@ -89,7 +92,7 @@ export interface Watched {
 export class Watcher {
   readonly #dir: string;
   readonly #self: readonly string[];
-  readonly #ranCommit: (commit: string, repo: string) => boolean;
+  readonly #ranCommit: WatcherOptions["ranCommit"];
   readonly #env: Readonly<Record<string, string | undefined>>;
   readonly #say: (line: string) => void;
   readonly #git: Git;
@@ -103,6 +106,7 @@ export class Watcher {
   /** What is done with the heads seen, one at a time. */
   #going: Promise<void> = Promise.resolve();
   #listing: Promise<Listed> | undefined;
+  #listed: Listed | undefined;
   /** The watched repositories as they were read last, by their folder. */
   readonly #known = new Map<string, Watched>();
   /** The settings errors said already, by repository: each is said once, not on every look. */
@@ -140,10 +144,20 @@ export class Watcher {
 
   /** The watched repositories, read once for all who ask meanwhile: a folder that is being read opens for no other. */
   list(): Promise<Listed> {
-    this.#listing ??= this.#watched().finally(() => {
-      this.#listing = undefined;
-    });
+    this.#listing ??= this.#watched()
+      .then((listed) => {
+        this.#listed = listed;
+        return listed;
+      })
+      .finally(() => {
+        this.#listing = undefined;
+      });
     return this.#listing;
+  }
+
+  /** The same as they were read last, which each look does: for who asks more often than that. */
+  async lately(): Promise<Listed> {
+    return this.#listed ?? this.list();
   }
 
   /** Whether a pass goes on: it may be starting a run. */
@@ -294,7 +308,9 @@ export class Watcher {
           continue;
         }
       }
-      if (repo !== undefined && this.#ranCommit(head, repo)) {
+      const itsJobs = repo !== undefined && this.#ranCommit(head, repo);
+      if (itsJobs === "later") continue;
+      if (itsJobs) {
         keep();
         continue;
       }

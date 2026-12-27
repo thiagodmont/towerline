@@ -1,12 +1,13 @@
-import type { RouterView, StandbyView } from "./beats.ts";
+import { pauses, type RouterView, type StandbyView } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { addCloudflare, type Made, readMade, removeCloudflare, type SetUpOptions } from "./cloudflare/setup.ts";
 import { ago } from "./history.ts";
 import { folder, paths } from "./paths.ts";
 import { printable } from "./printable.ts";
-import { pauses, routerView } from "./routerview.ts";
+import { routerView } from "./routerview.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
+import { tokenText } from "./views.ts";
 
 /*
  * `towerline router` (docs/plan/cloudflare.md › Setting it up): how the pushes of the watched branches are routed, by this
@@ -67,7 +68,7 @@ export async function router(
       io.out(asked.json ? `${JSON.stringify(view)}\n` : routerText(view, now(), made));
     } else {
       const paused = asked.what === "pause";
-      pauses(paths(dir), paused);
+      pauses(paths(dir).starter, paused);
       const { standby } = await routerView(dir, sys, true);
       if (standby !== null && standby.wrong !== null)
         throw new Error(`its starter doesn't know yet, and is told once it answers: ${printable(standby.wrong)}`);
@@ -110,22 +111,13 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
       ? []
       : [`hears: the pushes of ${hears.map(({ project }) => printable(project)).join(", ")}`]),
     ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${printable(why)}`),
-    ...(tokenEnds === null ? [] : [tokenText(tokenEnds - now)]),
+    ...(tokenEnds === null ? [] : [`its GitHub token ${tokenText(tokenEnds - now)}`]),
   ];
   if (made !== undefined && made.version !== VERSION)
     lines.push(
       `its starter is Towerline ${printable(made.version)}'s: \`towerline router add cloudflare\` sends this one's`,
     );
   return `${lines.join("\n")}\n`;
-}
-
-/** How long before its GitHub token ends it is said what to do. */
-const SOON_MS = 14 * 24 * 3600_000;
-
-function tokenText(left: number): string {
-  const when = left <= 0 ? "has ended" : `ends in ${ago(left)}`;
-  const next = left < SOON_MS ? ": make another, and `towerline router add cloudflare` takes it" : "";
-  return `its GitHub token ${when}${next}`;
 }
 
 function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now: number, isDeaf: boolean): string {

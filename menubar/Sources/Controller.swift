@@ -186,20 +186,40 @@ final class Controller: NSObject, NSMenuDelegate {
         menu.addItem(withTitle: "Quit Towerline's menu bar icon", action: #selector(quit), keyEquivalent: "q").target =
           self
       case .job(let job):
-        let line = NSMenuItem(title: job.title, action: nil, keyEquivalent: "")
-        let title = NSMutableAttributedString(string: job.title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
-        title.append(
-          NSAttributedString(
-            string: "\n\(job.detail)",
-            attributes: [
-              .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
-              .foregroundColor: NSColor.secondaryLabelColor,
-            ]))
-        line.attributedTitle = title
-        line.submenu = actions(for: job)
-        menu.addItem(line)
+        menu.addItem(twoLines(job.title, job.detail, actions(for: job)))
+      case .standby(let row):
+        menu.addItem(twoLines(row.title, row.detail, actions(for: row)))
+      case .more(let count):
+        menu.addItem(withTitle: "\(count) more on the dashboard", action: #selector(openDashboard), keyEquivalent: "")
+          .target = self
       }
     }
+  }
+
+  /// A row of two lines, the second small, with its own menu.
+  func twoLines(_ first: String, _ second: String, _ submenu: NSMenu) -> NSMenuItem {
+    let line = NSMenuItem(title: first, action: nil, keyEquivalent: "")
+    let title = NSMutableAttributedString(string: first, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+    title.append(
+      NSAttributedString(
+        string: "\n\(second)",
+        attributes: [
+          .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize),
+          .foregroundColor: NSColor.secondaryLabelColor,
+        ]))
+    line.attributedTitle = title
+    line.submenu = submenu
+    return line
+  }
+
+  func actions(for standby: StandbyRow) -> NSMenu {
+    let submenu = NSMenu()
+    let pause = NSMenuItem(title: standby.pauses, action: #selector(pauseStandby(_:)), keyEquivalent: "")
+    pause.target = self
+    pause.representedObject = standby
+    submenu.addItem(pause)
+    submenu.addItem(withTitle: standbyShown, action: #selector(showStandby), keyEquivalent: "").target = self
+    return submenu
   }
 
   func actions(for job: JobRow) -> NSMenu {
@@ -280,6 +300,21 @@ final class Controller: NSObject, NSMenuDelegate {
     }
   }
 
+  /// Has the standby take over no more, or again: `towerline router pause`, or `resume`.
+  @objc func pauseStandby(_ sender: NSMenuItem) {
+    guard let standby = sender.representedObject as? StandbyRow else { return }
+    let what = standby.paused ? "resume" : "pause"
+    let command = towerline + ["router", what]
+    DispatchQueue.global(qos: .userInitiated).async {
+      let answer = run(command)
+      DispatchQueue.main.async { self.ask() }
+      if answer.code == 0 { return }
+      self.tell(
+        "The standby \(standby.paused ? "may still be paused" : "may still take over")",
+        answer.err.isEmpty ? "towerline router \(what) ended with \(answer.code)" : answer.err)
+    }
+  }
+
   @objc func copyCommand(_ sender: NSMenuItem) {
     guard let command = sender.representedObject as? String else { return }
     NSPasteboard.general.clearContents()
@@ -303,9 +338,14 @@ final class Controller: NSObject, NSMenuDelegate {
 
   /// The dashboard in the browser: `towerline dashboard` asks the agent for it and opens it. When it can't (it failed,
   /// or it said something: it couldn't start the browser), it says why, with the address to open by hand.
-  @objc func openDashboard() {
+  @objc func openDashboard() { opensDashboard() }
+
+  /// The standby has its place on the page of the machines.
+  @objc func showStandby() { opensDashboard("machines") }
+
+  func opensDashboard(_ page: String...) {
     // Never starting an agent: the menu starts none, and what it shows may be older than the agent's leaving.
-    let command = towerline + ["dashboard", "--no-start"]
+    let command = towerline + ["dashboard"] + page + ["--no-start"]
     DispatchQueue.global(qos: .userInitiated).async {
       let answer = run(command)
       if answer.code == 0 && answer.err.isEmpty { return }

@@ -1,8 +1,10 @@
 import type { AgentInfo } from "../../src/api.ts";
+import type { RouterView } from "../../src/beats.ts";
 import type { RunToCome } from "../../src/coming.ts";
 import type { Job } from "../../src/model.ts";
 import type { PushedThere } from "../../src/network.ts";
 import type { PushedJob } from "../../src/pushed.ts";
+import { type BackJobs, lsStandby } from "../../src/views.ts";
 
 /** A fixed agent and its jobs: docs/samples holds what `towerline ls --json` and `status --json` say of them. */
 export const info: AgentInfo = {
@@ -303,3 +305,53 @@ signalJobs.push(
     exitCode: 0,
   }),
 );
+
+/** A router whose standby is ready, and what that one did while the machine was away: docs/samples/ls-standby.json. */
+export const routed: RouterView = {
+  ...{ schema: 1, takes: true },
+  standby: {
+    ...{ address: "https://towerline-mac-4f9c.acme.workers.dev", paused: false, heard: lsAt - 12_000, wrong: null },
+    ...{ stands: null, owes: false, tokenEnds: lsAt + 200 * 24 * 3600_000 },
+    prepared: { version: "0.32.0", sent: "4be01c77d2f9", why: null },
+  },
+  hears: [
+    { project: "web", repo: "https://github.com/acme/web.git" },
+    { project: "api", repo: "https://github.com/acme/api.git" },
+  ],
+  missing: [{ project: "docs", why: "its `towerline.yml` watches no branch (`watch:`)" }],
+};
+export const standbyInfo: AgentInfo = {
+  ...info,
+  ...{ running: 0, queued: 0 },
+  standby: lsStandby(routed.standby as NonNullable<RouterView["standby"]>, true, 0),
+};
+const HOUR = 3600_000;
+export const back: BackJobs = {
+  since: lsAt - 5 * HOUR - 13 * 60_000,
+  at: lsAt - 60_000,
+  jobs: (
+    [
+      ["ci/check", "api", "github", 4 * HOUR, 64_000, "passed"],
+      ["ci/lint", "web", "instabox", 4 * HOUR, 20_000, "passed"],
+      ["ci/build", "web", "instabox", 3.5 * HOUR, 75_000, "passed"],
+      ["ci/types", "web", "instabox", 3.4 * HOUR, 41_000, "passed"],
+      ["ci/test", "web", "instabox", 3.2 * HOUR, 130_000, "passed"],
+      ["ci/e2e", "web", "instabox", 3.1 * HOUR, 179_000, "failed"],
+      ["ci/deploy", "web", null, 3.1 * HOUR, null, "canceled"],
+    ] as const
+  ).map(([name, project, target, ago, ran, state], i) =>
+    job({
+      ...{ id: `jmxm8b${i}00000000000`, project, name, state, target, background: true },
+      ...{ command: ["towerline", "steps", "spec.json"], targets: [target ?? "instabox"] },
+      ...{
+        commit: "4e3f386b6521138b8ff3e3fc20ebdf1810c007f7",
+        branch: "main",
+        repo: `https://github.com/acme/${project}.git`,
+      },
+      ...{ createdAt: lsAt - ago - (ran ?? 0) - 5_000, startedAt: ran === null ? null : lsAt - ago - ran },
+      ...{ endedAt: lsAt - ago, exitCode: ran === null ? null : state === "passed" ? 0 : 1 },
+      ...{ log: `/Users/me/Library/Application Support/towerline/logs/jmxm8b${i}00000000000.log` },
+      again: { job: name, back: true },
+    }),
+  ),
+};

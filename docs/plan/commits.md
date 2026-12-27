@@ -95,7 +95,8 @@ job has its run (`jobs.run`), and one that only waited when its run or its agent
 the commit's jobs as they were asked for, with what the ended ones gave (`GET /v1/runs/{id}`): their outputs and results
 for the jobs that need them. One that failed, was canceled, or is `lost` counts as that for them, so they are skipped as
 they would have been. No second copy starts: the agent refuses a run's id from another process than the one it started
-(409), and that one holds the lock.
+(409), and that one holds the lock. Nor does a watched branch start one: its agent may have been gone after the run had
+begun and before the branch's head was kept as dealt with, so a head whose run has no job yet is left for the next look.
 
 **It isn't finished**, and the agent's log says why, when:
 

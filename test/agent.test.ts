@@ -334,6 +334,14 @@ describe("the agent", () => {
     });
     expect(body.usual[running.id]).toBe([...times].sort((a, b) => a - b)[1] as number);
     expect(body.recent.map((j) => j.id)).toEqual(runs.slice(1).reverse());
+    // Those that came back from a standby are said apart: as many of the others are, whichever ended last.
+    const apart = async (jobs: string[]) => {
+      writeFileSync(paths(dir).back, JSON.stringify({ since: 1, at: Date.now(), jobs }));
+      const res = await client.request("GET", "/v1/jobs?back=1&recent=1");
+      return ((await res.json()) as typeof body).recent.map((j) => j.id);
+    };
+    expect(await apart(runs.slice(1))).toEqual(runs.slice(0, 1));
+    expect(await apart(runs.slice(0, 1))).toEqual(runs.slice(2));
     // Asked for neither, it says neither, as an agent from before them.
     const plain = (await (await client.request("GET", "/v1/jobs?state=running")).json()) as object;
     expect(Object.keys(plain)).toEqual(["jobs"]);

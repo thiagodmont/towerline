@@ -8,6 +8,7 @@ import {
   escape,
   html,
   type JobTimes,
+  machinesPage,
   noPushedPage,
   noRunPage,
   type PushedView,
@@ -28,8 +29,9 @@ import {
 import type { PushedList } from "../src/pushed.ts";
 import { asJob } from "../src/pushed.ts";
 import { type Signal, type SignalsView, signalsView } from "../src/signals.ts";
-import { lsView, statusView } from "../src/views.ts";
+import { lsStandby, lsView, statusView } from "../src/views.ts";
 import {
+  back,
   cloudInfo,
   history,
   historyAt,
@@ -38,6 +40,7 @@ import {
   lsAt,
   passed,
   pushed,
+  routed,
   signalJobs,
   signalsAt,
 } from "./fixtures/jobs.ts";
@@ -77,6 +80,40 @@ describe("the runs page", () => {
       historyAt,
       clock,
     ).text;
+
+  it("says that the standby has the pushes only while it does, and what it did once that is here", () => {
+    const { standby } = routed;
+    const of = (more: Partial<NonNullable<typeof standby>>, takes: boolean) =>
+      shown({
+        ls: { ...ls, standby: lsStandby({ ...(standby as NonNullable<typeof standby>), ...more }, takes, 0) },
+      });
+    const stands = { since: historyAt - 5 * H - 12 * 60_000, why: null };
+    const has = "<h2>The standby has your pushes</h2>";
+    expect(of({ stands }, false)).toContain(
+      `${has}<p>On Cloudflare for 5 h 12 min. This machine takes them back in a minute, with all that it did.</p>`,
+    );
+    expect(of({ stands, address: null }, false)).toContain("<p>For 5 h 12 min. This");
+    for (const page of [of({ stands }, true), of({}, false), of({ wrong: "no network", stands }, false), shown({})])
+      expect(page).not.toContain(has);
+    const page = shown({ back });
+    const list = page.slice(page.indexOf('<section class="standby away">'));
+    expect(list).toStartWith(
+      '<section class="standby away"><h2>While this machine was away <span>5 h 12 min, 7 jobs</span></h2><ul><li><span class="st failed">failed, exit 1</span><span><a class="job" href="#/runs/jmxm8b500000000000">web › ci/e2e</a> <span class="sub">on Instabox, <a href="#/?project=web&amp;branch=main&amp;since=7d"><code>main</code></a> <code class="quiet">4e3f386</code></span></span><span class="time">4 h ago, ran 2 min 59 s</span></li>',
+    );
+    // What never ran was on no target, and took no time.
+    expect(list).toContain('ci/deploy</a> <span class="sub"><a href');
+    expect(list).toContain('<span class="time">4 h ago</span>');
+    expect(list).toContain('aria-expanded="false" aria-controls="away-more">4 more, all passed</button>');
+    expect(list.match(/<li>/g)?.length).toBeGreaterThanOrEqual(7);
+    // Those that didn't pass past the first few are said; few enough are all there.
+    const bad = back.jobs.map((job) => ({ ...job, state: "failed" as const }));
+    expect(shown({ back: { ...back, jobs: bad } })).toContain(">4 more, 4 of them didn&#39;t pass</button>");
+    expect(shown({ back: { ...back, jobs: bad.slice(0, 3) } })).not.toContain("away-more");
+    expect(shown({ back: { ...back, jobs: [] } })).not.toContain("was away");
+    // When one that was lost stopped isn't known: only when that was noticed.
+    const lost = shown({ back: { ...back, jobs: [{ ...(back.jobs[0] as Job), state: "lost" as const }] } });
+    expect(lost.slice(lost.indexOf("was away"))).toMatch(/<span class="time">\d+ h ago<\/span>/);
+  });
 
   it("shows what runs and waits on the line, with each target's branch", () => {
     const page = shown({});
@@ -837,5 +874,59 @@ describe("the settings page", () => {
     expect(page).toContain("<code>TOWERLINE_TARGETS</code>, which says its targets over these");
     expect(row(page, "boat")).toContain("Not turned on</p>");
     expect(row(page, "instabox")).toContain("Ready, with the key in <code>K</code></p>");
+  });
+});
+
+describe("the standby's part of the machines' page", () => {
+  type Its = NonNullable<typeof routed.standby>;
+  const part = (more: Partial<Its> = {}, router: Partial<typeof routed> = {}, pauses = true) => {
+    const its = { ...routed, standby: { ...(routed.standby as Its), ...more }, ...router };
+    const page = machinesPage({ schema: 1, machines: [] }, lsAt, { router: its, pauses }).text;
+    const from = page.indexOf('<section class="standby">');
+    return from < 0 ? "" : page.slice(from);
+  };
+  const says = (more: Partial<Its>, router: Partial<typeof routed> = {}) =>
+    /<p class="is">(.*?)<\/p>/.exec(part(more, router))?.[1];
+
+  it("says how it is, whose pushes it hears and whose not, and when its starter answered", () => {
+    expect(part()).toBe(
+      '<section class="standby"><div data-part="standby"><div class="head"><h2>Standby <span>on Cloudflare</span></h2><button type="button" class="b" data-machines="standby" data-paused="true">Pause</button></div><p class="is"><b>Ready.</b> It takes your pushes once this machine is away for 2 minutes.</p><dl><dt>Hears the pushes of</dt><dd>web, api</dd><dt>Not those of</dt><dd>docs: its <code>towerline.yml</code> watches no branch (<code>watch:</code>)</dd><dt>Its starter answered</dt><dd>12 s ago, at towerline-mac-4f9c.acme.workers.dev</dd></dl></div><p class="said" role="status"></p></section>',
+    );
+    expect(part({ paused: true })).toContain('data-paused="false">Resume</button>');
+    // Only shown, by a dashboard that changes nothing; and nothing with none set up.
+    expect(part({}, {}, false)).not.toContain("<button");
+    expect(part({}, { standby: null })).toBe("");
+    // What isn't known isn't said, and a token's end once it is time for another.
+    const bare = part({ heard: null, address: null, tokenEnds: null }, { hears: [], missing: [] });
+    expect(bare).toContain("<h2>Standby</h2>");
+    expect(bare).toContain("<dl></dl>");
+    expect(part({ address: null })).toContain("<dd>12 s ago</dd>");
+    expect(part({ tokenEnds: lsAt + 6 * 24 * H })).toContain(
+      "<dt>Its GitHub token</dt><dd>ends in 6 d: make another, and <code>towerline router add cloudflare</code> takes it</dd>",
+    );
+  });
+
+  it("says what is wrong, whose the pushes are, and that it is paused, whatever else it is", () => {
+    const stands = { since: lsAt - 5 * H, why: null };
+    const paused = " It is paused, and takes over no more.";
+    expect(says({ paused: true })).toBe("<b>Paused.</b> Pushes wait for this machine while it is away.");
+    expect(says({ prepared: null })).toBe("<b>Not ready yet.</b> Its starter prepares it.");
+    expect(says({}, { hears: [] })).toBe('<b class="bad">It hears no push,</b> so it takes over nothing.');
+    const why = "npm has no <0.32.0> yet";
+    expect(says({ prepared: { version: "0.32.0", sent: "x", why } })).toBe(
+      `<b class="bad">It can't start.</b> npm has no &lt;0.32.0&gt; yet.`,
+    );
+    expect(says({ wrong: "no network", paused: true })).toBe(
+      `<b class="bad">Its starter doesn't answer:</b> no network. It is paused here, and its starter is told once it answers.`,
+    );
+    expect(says({ stands }, { takes: false })).toBe(
+      "<b>It has your pushes</b>, for 5 h 0 min. This machine takes them back in a minute, with all that it did.",
+    );
+    expect(says({ stands, paused: true })).toBe(
+      `<b>It ends what it began.</b> It is there for 5 h 0 min. New pushes are this machine's.${paused}`,
+    );
+    expect(says({ stands: { ...stands, why: "no room" } })).toBe(
+      `<b class="bad">It is there for 5 h 0 min, and doesn't work:</b> no room.`,
+    );
   });
 });

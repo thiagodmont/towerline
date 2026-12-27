@@ -6,6 +6,8 @@ export class Told {
   readonly beats: Beat[] = [];
   answers: (Partial<Answer> | Error)[] = [{}];
   parcels: Record<string, string> = {};
+  /** What a parcel waits for before it is given. */
+  holds: PromiseWithResolvers<void> | undefined;
   /** What is asked for, but the beats. */
   readonly asked: string[] = [];
   readonly server: ReturnType<typeof Bun.serve>;
@@ -18,7 +20,10 @@ export class Told {
         if (answer instanceof Error) throw answer;
         return { schema: 1, yours: true, round: 0, ...answer } as Answer;
       },
-      parcel: async (id: string) => this.parcels[id],
+      parcel: async (id: string) => {
+        await this.holds?.promise;
+        return this.parcels[id];
+      },
       log: async (id: string, job: string) => {
         const log = this.parcels[`${id}/${job}`];
         if (log === "broken") throw new Error("no log");

@@ -1,5 +1,6 @@
 import { byClick } from "./again.ts";
 import type { AgentInfo, Ahead, FullAt } from "./api.ts";
+import type { StandbyView } from "./beats.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
 import { type Unopened, unopenedText } from "./folders.ts";
@@ -112,6 +113,8 @@ export interface LsExtra {
   unanswered?: boolean;
   /** What was pushed from this machine to its router, as that one says it. */
   pushed?: PushedThere;
+  /** What its standby did while this machine was away. */
+  back?: BackJobs;
 }
 
 /** A lock wait as the agent says it (`GET /v1/jobs?waits=1`): the lock, the id of the job that has it, and on which target. */
@@ -200,8 +203,111 @@ export interface LsView {
   unanswered?: true;
   /** The folders the agent can't open, whose projects' watched branches wait: when there are some. */
   folders?: Unopened[];
+  /** This router's standby: when one is set up. */
+  standby?: LsStandby;
+  /** What that one did while this machine was away: for an hour, when there is any. */
+  back?: LsBack;
   /** The jobs pushed from this machine, which its router runs: only on one that may push to it. */
   pushed?: LsPushed;
+}
+
+/** How this router's standby is (`towerline router`), in as much as a line of a menu says. */
+export interface LsStandby {
+  /** Where it is, by its name; nothing when that isn't known. */
+  on: string | null;
+  /** Whether new pushes are this machine's now. */
+  takes: boolean;
+  /** Whether it takes over no more, as asked (`towerline router pause`): whatever else there is to say of it. */
+  paused: boolean;
+  /** `there`: it stands in for this machine. `silent`: its starter doesn't answer. */
+  is: "ready" | "preparing" | "broken" | "paused" | "there" | "silent";
+  /** Since when it is there; nothing while it isn't. */
+  since: number | null;
+  /** Why it is broken or silent, or doesn't work though it is there. */
+  why: string | null;
+  /** For how many repositories its GitHub token isn't enough, and when that ends, if it is known. */
+  short: number;
+  tokenEnds: number | null;
+}
+
+/** What a standby did while this machine was away, with every job of it. */
+export type BackJobs = Pick<LsBack, "since" | "at"> & { jobs: readonly Job[] };
+
+/** How many of those are listed. */
+const BACK_LISTED = 5;
+
+/** What a standby did while this machine was away, for an hour from when it was here. */
+export interface LsBack {
+  /** Since when it stood in for this machine, and when its work was here. */
+  since: number;
+  at: number;
+  /** How many jobs of it ended, and the first few of them: those that didn't pass, then the last that ended. */
+  ended: number;
+  jobs: RecentJob[];
+}
+
+/** Which cloud a starter is on, by its address: nothing when that isn't known. */
+export const placeOf = (address: string | null): string | null =>
+  address !== null && new URL(address).hostname.endsWith(".workers.dev") ? "Cloudflare" : null;
+
+/** What there is to say of a standby in a line. */
+export function lsStandby(standby: StandbyView, takes: boolean, short: number): LsStandby {
+  const { address, paused, wrong, stands, prepared, tokenEnds } = standby;
+  const [is, why]: [LsStandby["is"], string | null] =
+    wrong !== null
+      ? ["silent", wrong]
+      : stands !== null
+        ? ["there", stands.why]
+        : paused
+          ? ["paused", null]
+          : prepared === null
+            ? ["preparing", null]
+            : prepared.why !== null
+              ? ["broken", prepared.why]
+              : ["ready", null];
+  const on = placeOf(address);
+  return { on, takes, paused, is, since: stands?.since ?? null, why, short, tokenEnds };
+}
+
+/** How long before a standby's GitHub token ends it is said what to do. */
+export const TOKEN_SOON_MS = 14 * 24 * 3600_000;
+
+/** When its GitHub token ends, `left` ms from now, and what to do then. */
+export function tokenText(left: number): string {
+  const next = left < TOKEN_SOON_MS ? ": make another, and `towerline router add cloudflare` takes it" : "";
+  return `${left <= 0 ? "has ended" : `ends in ${ago(left)}`}${next}`;
+}
+
+/** A job that ended, as a menu shows it. */
+function recentJob(job: Job & { endedAt: number }): RecentJob {
+  return {
+    id: job.id,
+    project: job.project,
+    name: job.name,
+    state: job.state,
+    exitCode: job.exitCode,
+    replacedBy: job.replacedBy ?? null,
+    endedAt: job.endedAt,
+    ranMs: job.startedAt === null || job.state === "lost" ? null : job.endedAt - job.startedAt,
+    log: job.log,
+    again: againOn(job),
+  };
+}
+
+const hasEnded = (job: Job): job is Job & { endedAt: number } => job.endedAt !== null;
+
+/** The jobs that came back and ended, in the order that they are shown in: what didn't pass is what to look at. */
+export const backInOrder = (jobs: readonly Job[]): (Job & { endedAt: number })[] =>
+  jobs
+    .filter(hasEnded)
+    .toSorted((a, b) => Number(a.state === "passed") - Number(b.state === "passed") || b.endedAt - a.endedAt);
+
+/** What came back, as `ls` lists it: nothing when none of it ended. */
+function backOf(back: BackJobs | undefined): { back?: LsBack } {
+  const jobs = backInOrder(back?.jobs ?? []);
+  if (back === undefined || jobs.length === 0) return {};
+  const { since, at } = back;
+  return { back: { since, at, ended: jobs.length, jobs: jobs.slice(0, BACK_LISTED).map(recentJob) } };
 }
 
 /** What was pushed from this machine to its router: apart from its own jobs, whose slots and line it isn't in. */
@@ -283,27 +389,12 @@ export function lsView(
     running: all.reduce((n, t) => n + t.running.length, 0),
     queued: all.reduce((n, t) => n + t.queued.length, 0),
     targets: all,
-    recent: (extra.recent ?? []).flatMap((job) =>
-      job.endedAt === null
-        ? []
-        : [
-            {
-              id: job.id,
-              project: job.project,
-              name: job.name,
-              state: job.state,
-              exitCode: job.exitCode,
-              replacedBy: job.replacedBy ?? null,
-              endedAt: job.endedAt,
-              ranMs: job.startedAt === null || job.state === "lost" ? null : job.endedAt - job.startedAt,
-              log: job.log,
-              again: againOn(job),
-            },
-          ],
-    ),
+    recent: (extra.recent ?? []).filter(hasEnded).map(recentJob),
     ...(extra.towerline === undefined ? {} : { towerline: { version: extra.towerline } }),
     ...(extra.unanswered === true ? { unanswered: true } : {}),
     ...(info?.folders === undefined ? {} : { folders: info.folders }),
+    ...(info?.standby === undefined ? {} : { standby: info.standby }),
+    ...backOf(extra.back),
     ...(extra.pushed === undefined
       ? {}
       : { pushed: { why: null, waiting: [], jobs: [], toCome: [], ...extra.pushed } }),

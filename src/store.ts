@@ -542,6 +542,16 @@ export class Store {
     return row !== null;
   }
 
+  /** Whether a run of this commit in this repository isn't over, and is finished were its process gone (`openRuns`). */
+  isBegun(commit: string, repo: string): boolean {
+    const row = this.#db
+      .query(
+        `select 1 from runs where commit_sha = $commit and repo = $repo and ended_at is null and how is not null limit 1`,
+      )
+      .get({ commit, repo });
+    return row !== null;
+  }
+
   /** One job, or nothing. */
   get(id: string): Job | undefined {
     const row = this.#db.query(`select ${COLUMNS} from jobs where id = $id`).get({ id }) as Row | null;

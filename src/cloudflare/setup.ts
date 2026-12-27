@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
-import { type RouterView, readStarter } from "../beats.ts";
+import { pauses, type RouterView, readStarter } from "../beats.ts";
 import { writeSecret } from "../certificate.ts";
 import type { Io } from "../cli.ts";
 import { AgentClient } from "../client.ts";
@@ -10,7 +10,7 @@ import { keyVarsOf, providerKey } from "../keys.ts";
 import { ownName } from "../machines.ts";
 import { folder, type Paths, paths } from "../paths.ts";
 import { printable } from "../printable.ts";
-import { pauses, routerView } from "../routerview.ts";
+import { routerView } from "../routerview.ts";
 import { CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
 import { isObject } from "../standby.ts";
 import { hashOf } from "../starterapi.ts";
@@ -271,10 +271,10 @@ export async function removeCloudflare(io: Io, sys: System, options: RemoveOptio
     accountOf(await wrangler.accounts(), made.account);
     wrangler.account = made.account;
     if (readStarter(p.starter) !== undefined) {
-      pauses(p, true);
+      pauses(p.starter, true);
       if (options.force !== true) await untilIdle(say, sys, dir, signal, options);
       // From here on this machine has none.
-      for (const file of [p.starter, p.told]) rmSync(file, { force: true });
+      for (const file of [p.starter, p.told, p.back]) rmSync(file, { force: true });
     }
     say(`Deleting \`${made.worker}\`, its containers and what they start from…`);
     const listed = await wrangler.application(made.worker);

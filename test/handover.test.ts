@@ -7,7 +7,9 @@ import { AgentClient } from "../src/client.ts";
 import { Coming } from "../src/coming.ts";
 import type { Ended } from "../src/model.ts";
 import { hashOf } from "../src/starterapi.ts";
+import { Store } from "../src/store.ts";
 import { readTold } from "../src/takeback.ts";
+import { fetchCommit } from "../src/watch.ts";
 import { FolderHost } from "./fixtures/folderhost.ts";
 import { type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
@@ -384,6 +386,37 @@ watch: { "*": all }
     const started = place.cloud.started.map(({ commit, name }) => `${commit} ${name}`);
     expect(started).toEqual([...new Set(started)]);
   }, 120_000);
+});
+
+describe("an agent that starts", () => {
+  it("finishes a push's run that had no job yet, and runs the push no second time", async () => {
+    const seen = place.push();
+    const commit = place.push();
+    // The one before it had fetched it, and was gone right after the run had begun: the head isn't kept as dealt with.
+    const root = join(place.root, "web");
+    await fetchCommit(root, commit, gitWith({ ...process.env, GIT_CONFIG_GLOBAL: place.gitconfig }));
+    const { state } = place.laptop();
+    const store = new Store(state);
+    const planned = ["ci/build", "ci/test", "ci/mine"];
+    const args = ["--report", "--on-remote", "--replace", "--project", "web", "--set", "all"];
+    store.runBegan({
+      ...{ id: "r1", project: "web", commit, branch: "main", repo: REPO, replaces: true },
+      ...{ planned, left: planned, allowed: [], results: {} },
+      how: { args: [...args, "--commit", commit, "--branch", "main", "--repo", REPO], root },
+    });
+    store.close();
+    const its = place.router({ main: seen }, { lookMs: 500 });
+    const build = await place.started("ci/build");
+    await until("the head to be kept", () => readFileSync(its.p.watched, "utf8").includes(commit));
+    place.cloud.end(build.id, passed({ word: "yes" }));
+    place.cloud.end((await place.started("ci/test")).id, passed());
+    await until("all of it", () => Object.values(place.last(commit)).filter((s) => s === "success").length === 3);
+    expect(its.jobs().map(({ name, run }) => [name, run])).toEqual([
+      ["ci/build", "r1"],
+      ["ci/test", "r1"],
+      ["ci/mine", "r1"],
+    ]);
+  });
 });
 
 describe("an agent that stops", () => {

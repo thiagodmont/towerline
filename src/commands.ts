@@ -5,7 +5,7 @@ import type { FullAt } from "./api.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent, unansweringText } from "./client.ts";
-import { LOG_CHUNK } from "./dashboard.ts";
+import { LOG_CHUNK, PAGES } from "./dashboard.ts";
 import { filesOf, keptOf, listFiles } from "./files.ts";
 import {
   HISTORY_STATES,
@@ -123,7 +123,7 @@ async function ls({ args, io, client }: Call): Promise<number> {
           answer<{ jobs: Job[] } & LsExtra>(
             client,
             "GET",
-            "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1&waits=1",
+            "/v1/jobs?state=queued,running&usual=1&recent=5&coming=1&waits=1&back=1",
           ),
           pushedThere(client),
         ]);
@@ -581,14 +581,17 @@ export function parseReport(name: ReportName, args: readonly string[]): ReportOp
 }
 
 /**
- * `towerline dashboard [--no-open] [--no-start]`: the dashboard's address, from the agent (which starts it when first
+ * `towerline dashboard [<page>] [--no-open] [--no-start]`: the dashboard's address, from the agent (which starts it when first
  * asked, and is started itself when none runs, but with `--no-start`: the menu bar's, which starts no agent), opened
  * in the browser. Its key is in the address, after `#`.
  */
 export async function dashboard(args: readonly string[], io: Io, sys: System): Promise<number> {
-  const unknown = args.find((arg) => arg !== "--no-open" && arg !== "--no-start");
+  const [page, ...rest] = args.filter((arg) => arg !== "--no-open" && arg !== "--no-start");
+  const unknown = page === undefined || PAGES.includes(page) ? rest[0] : page;
   if (unknown !== undefined) {
-    io.err(`towerline dashboard: unknown option \`${unknown}\`; usage: towerline dashboard [--no-open] [--no-start]\n`);
+    const what = unknown.startsWith("-") ? "option" : "page";
+    const usage = `towerline dashboard [${PAGES.join("|")}] [--no-open] [--no-start]`;
+    io.err(`towerline dashboard: unknown ${what} \`${unknown}\`; usage: ${usage}\n`);
     return EXIT.usage;
   }
   const dir = folder(sys.env, sys.platform, sys.home);
@@ -603,7 +606,7 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
         return EXIT.error;
       }
     }
-    const res = await client.request("POST", "/v1/dashboard", undefined, AbortSignal.timeout(10_000));
+    const res = await client.request("POST", "/v1/dashboard", { page }, AbortSignal.timeout(10_000));
     if (res.status === 404) {
       const version = (await client.info())?.version ?? "an older one";
       io.err(

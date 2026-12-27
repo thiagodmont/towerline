@@ -12,9 +12,11 @@ import { joinRouter } from "../../src/join.ts";
 import type { MachinesView } from "../../src/machines.ts";
 import { paths } from "../../src/paths.ts";
 import type { PushedJob } from "../../src/pushed.ts";
+import { hashOf } from "../../src/starterapi.ts";
 import { realSystem, type System } from "../../src/system.ts";
 import { lsView } from "../../src/views.ts";
 import { info, lsAt, pushed } from "../fixtures/jobs.ts";
+import { Told } from "../fixtures/told.ts";
 import { freePort } from "../port.ts";
 import { until } from "../until.ts";
 import { type Hand, Page, startBrowser } from "./page.ts";
@@ -54,14 +56,15 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
   return (await res.json()) as T;
 }
 /** An agent of a machine called `name`, with no cloud target: none asks for a credential of this machine's user. */
-function machine(name: string, dashboardPort = 0): Agent {
+function machine(name: string, dashboardPort = 0, more: Partial<Parameters<typeof startAgent>[0]> = {}): Agent {
   const network = { name, addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20 };
   const targets = { targets: [], targetsFrom: "TOWERLINE_TARGETS" };
-  const agent = startAgent({ dir: home(name), dashboardPort, self, ...targets, network });
+  const agent = startAgent({ dir: home(name), dashboardPort, self, ...targets, network, ...more });
   agents.push(agent);
   return agent;
 }
-const dashboard = () => post<{ url: string; open: string }>("/v1/dashboard");
+const dashboard = (page?: string) =>
+  post<{ url: string; open: string }>("/v1/dashboard", page === undefined ? {} : { page });
 /** A page of the browser at an address: a new one each time, as a tab just opened. */
 async function open(url: string, hand?: Hand): Promise<Page> {
   const page = new Page(hand);
@@ -429,6 +432,113 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await until("a refresh", async () => (await page.text("#updated")) !== at);
       expect(await page.value("input[name='router']")).toBe("not-a-code");
       expect(await page.text("#router-said")).toContain("Not saved: ");
+    });
+
+    it("its standby is paused, and takes over again, from the page that its address names", async () => {
+      const key = "k".repeat(43);
+      const starter = new Told(await hashOf(key));
+      starter.answers = [{ prepared: { version: "9.9.9", sent: "4be01c77d2f9" } }];
+      const file = paths(home("mac")).starter;
+      mkdirSync(home("mac"), { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify({ address: starter.address, key }), { mode: 0o600 });
+      try {
+        // The one that is asked for the pushes, as an agent that runs for good is.
+        machine("mac", 0, { branches: { self: ["false"], env: {} } });
+        const page = await open((await dashboard("machines")).open, hand);
+        await page.sees("Machines", "h1");
+        expect(await page.address()).toBe("/#/machines");
+        const deaf = "It hears no push, so it takes over nothing.";
+        await page.sees(deaf, ".standby");
+        const button = "button[data-machines='standby']";
+        // What is being typed elsewhere on the page stays.
+        await page.use("a[href='#/machines?label=mac']");
+        await page.fill("input[name='labels']", "chrome");
+        await page.use(button);
+        await page.sees("Paused. Pushes wait for this machine", ".standby");
+        expect([await page.text(button), starter.beats.at(-1)?.stand]).toEqual(["Resume", false]);
+        // Where the keyboard was, on the button that is there now.
+        expect(await page.js(`document.activeElement === document.querySelector("${button}")`)).toBe(true);
+        expect(await page.value("input[name='labels']")).toBe("chrome");
+        await page.use("a[href='#/machines']");
+        // Nor is what is typed on the page gone to lost, once a slow answer comes.
+        await page.js(`(() => {
+          const real = fetch;
+          window.held = Promise.withResolvers();
+          window.fetch = async (path, options) => {
+            const res = await real(path, options);
+            if (options.method === "POST") await held.promise;
+            return res;
+          };
+          window.release = () => {
+            window.after = 0;
+            window.fetch = async (path, options) => {
+              const res = await real(path, options);
+              after++;
+              return res;
+            };
+            held.resolve();
+          };
+        })()`);
+        await page.use(button);
+        await page.use("a[href='#/machines?label=mac']");
+        await page.fill("input[name='labels']", "docker");
+        await page.js("release()");
+        // It asks for the page again then, and that is dealt with a moment after.
+        await until("the answer", async () => ((await page.js("after")) as number) > 0);
+        await Bun.sleep(200);
+        expect([await page.text(button), await page.value("input[name='labels']")]).toEqual(["Pause", "docker"]);
+        await page.sees(deaf, ".standby");
+        expect(starter.beats.at(-1)?.stand).toBe(true);
+        // Nor on a page that a refresh put there, as its tab wasn't seen when it was gone to.
+        await page.use("a[href='#/machines']");
+        await until(
+          "no form",
+          async () => (await page.js("document.querySelector(\"input[name='labels']\")")) === null,
+        );
+        const seen = (is: string) =>
+          page.js(`(() => {
+            Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "${is}" });
+            document.dispatchEvent(new Event("visibilitychange"));
+          })()`);
+        await seen("hidden");
+        await page.js("(() => { location.hash = '#/machines?label=mac'; })()");
+        await Bun.sleep(100);
+        await seen("visible");
+        await page.fill("input[name='labels']", "gpu");
+        await page.use(button);
+        await page.sees("Paused. Pushes wait for this machine", ".standby");
+        expect(await page.value("input[name='labels']")).toBe("gpu");
+        await page.use(button);
+        await until("it to take over again", async () => (await page.text(button)) === "Pause");
+        // One that can't be says why, through a refresh.
+        rmSync(file);
+        await page.use(button);
+        const why = "No standby is set up from this machine.";
+        await page.sees(why, ".standby [role='status']");
+        const at = await page.text("#updated");
+        await until("a refresh", async () => (await page.text("#updated")) !== at);
+        expect(await page.text(".standby [role='status']")).toContain(why);
+        // The page gone to meanwhile is there, though what it asked for first was from before the answer.
+        await page.js(`(() => {
+          const real = fetch;
+          const [asked, answered] = [Promise.withResolvers(), Promise.withResolvers()];
+          window.fetch = async (path, options) => {
+            if (path.startsWith("/api/runs")) asked.resolve();
+            const res = await real(path, options);
+            if (path.startsWith("/api/runs")) await answered.promise;
+            else {
+              await asked.promise;
+              setTimeout(answered.resolve, 200);
+            }
+            return res;
+          };
+          document.querySelector("${button}").click();
+          location.hash = "#/";
+        })()`);
+        await until("the runs", async () => !(await page.text("#view")).includes("Machines"));
+      } finally {
+        await starter.server.stop(true);
+      }
     });
 
     it("a machine is added, approved by its number, limited, renamed and removed", async () => {

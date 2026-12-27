@@ -20,6 +20,32 @@ struct LsView: Decodable {
   let folders: [Folder]?
   /// What was pushed from this machine, which its router runs: only on one that may push to it (since 0.30.0).
   let pushed: Pushed?
+  /// This router's standby, and what it did while this machine was away: only once one is set up (since 0.32.0).
+  let standby: Standby?
+  let back: Back?
+
+  struct Standby: Decodable {
+    /// Where it is ("Cloudflare"); nil when that isn't known.
+    let on: String?
+    /// Whether what is pushed is this machine's now.
+    let takes: Bool
+    let paused: Bool
+    /// "ready", "preparing", "broken", "paused", "there" (it stands in for this machine) or "silent" (its starter is).
+    let `is`: String
+    let since: Double?
+    let why: String?
+    /// For how many repositories its GitHub token isn't enough, and when that one ends.
+    let short: Int
+    let tokenEnds: Double?
+  }
+
+  struct Back: Decodable {
+    let since: Double
+    let at: Double
+    /// How many jobs of it ended, and the first few of them.
+    let ended: Int
+    let jobs: [Recent]
+  }
 
   struct Agent: Decodable {
     let pid: Int
@@ -219,6 +245,10 @@ enum Entry {
   /// A line that does nothing.
   case info(String)
   case job(JobRow)
+  /// Whose what is pushed is, and how the standby is: to pause it, or to see it on the dashboard.
+  case standby(StandbyRow)
+  /// So many more jobs, which the dashboard shows.
+  case more(Int)
   case separator
   /// Copies a command, for a terminal: what the menu can't say itself.
   case copy(String)
@@ -240,6 +270,15 @@ struct JobRow {
   /// Where it may run again by a click, by name: "Instabox", "Local or GitHub".
   var again: String? = nil
 }
+
+struct StandbyRow {
+  let title: String
+  let detail: String
+  let paused: Bool
+  /// What a click does: each undoes the other, so neither asks first.
+  var pauses: String { paused ? "Resume the standby" : "Pause the standby" }
+}
+let standbyShown = "Show it on the dashboard"
 
 /// The page of the system's settings where a program is allowed a folder.
 let settingsTitle = "Open Privacy & Security › Files and Folders"
@@ -289,6 +328,7 @@ func entries(of shown: Shown, now: Double, unansweredSince: Double? = nil) -> [E
     let folders = view.folders ?? []
     for folder in folders { list.append(.info(closed(folder))) }
     if folders.contains(where: isMacOSs) { list.append(.settings) }
+    if let standby = view.standby { list.append(.standby(standbyRow(standby, now: now))) }
     // The user's machines are one target, as `towerline ls` has it: this one's slots, then its jobs and the others'.
     let others = view.targets.first { $0.name == "machine" }
     let isHere = view.targets.contains { $0.name == "local" }
@@ -309,6 +349,7 @@ func entries(of shown: Shown, now: Double, unansweredSince: Double? = nil) -> [E
       list += toComeLines(toCome)
     }
     if let pushed = view.pushed { list += pushedLines(pushed, now: now) }
+    if let back = view.back { list += backLines(back, now: now) }
     if let recent = view.recent, !recent.isEmpty {
       list.append(.separator)
       list.append(.info("Lately"))
@@ -320,6 +361,53 @@ func entries(of shown: Shown, now: Double, unansweredSince: Double? = nil) -> [E
   list.append(.separator)
   list.append(.quit)
   return list
+}
+
+/// How many of the jobs that a standby ran are named: the dashboard has them all.
+let namedBack = 3
+
+/// What the standby did while this Mac was away: what didn't pass first, as the CLI has it.
+func backLines(_ back: LsView.Back, now: Double) -> [Entry] {
+  var lines: [Entry] = [.separator, .info("While this Mac was away, for \(about(back.at - back.since))")]
+  let named = back.jobs.prefix(namedBack)
+  lines += named.map { .job(endedRow($0, now: now)) }
+  if back.ended > named.count { lines.append(.more(back.ended - named.count)) }
+  return lines
+}
+
+/// How long before a standby's GitHub token ends that is said, as in `towerline router`.
+let tokenSoon: Double = 14 * 86_400_000
+
+/// Whose what is pushed is now, and how the standby is.
+func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
+  let place = its.on.map { " on \(printable($0, max: 40))" } ?? ""
+  if !its.takes, its.is == "there", its.why == nil {
+    let since = its.since.map { "\(place.isEmpty ? "There" : "On \(place.dropFirst(4))") for \(about(now - $0)). " } ?? ""
+    let detail = "\(since)This Mac takes them back in a minute\(tokenText(its, now: now))"
+    return StandbyRow(title: "Your pushes: the standby", detail: detail, paused: its.paused)
+  }
+  let why = its.why.map { printable($0) }
+  var how: String
+  switch its.is {
+  case "ready", "paused": how = its.is
+  case "preparing": how = "not ready yet"
+  case "broken": how = "can't start" + (why.map { ". \($0)" } ?? "")
+  case "there": how = its.why == nil ? "it ends what it began" : "doesn't work" + (why.map { ": \($0)" } ?? "")
+  case "silent": how = "doesn't answer" + (why.map { ": \($0)" } ?? "")
+  default: how = printable(its.is, max: 20)
+  }
+  how += tokenText(its, now: now)
+  let whose = its.takes ? "this Mac" : "this Mac, in a moment"
+  return StandbyRow(title: "Your pushes: \(whose)", detail: "Standby\(place): \(how)", paused: its.paused)
+}
+
+/// What is wrong with a standby's GitHub token, or will be soon, after how that one is; nothing when it is good.
+func tokenText(_ its: LsView.Standby, now: Double) -> String {
+  if its.short > 0 {
+    return ". Its GitHub token isn't enough for \(its.short) \(its.short == 1 ? "repository" : "repositories")"
+  }
+  guard let ends = its.tokenEnds, ends - now < tokenSoon else { return "" }
+  return ". Its GitHub token \(ends > now ? "ends in \(about(ends - now))" : "has ended")"
 }
 
 /// How many jobs to come are named, of one target: a run may have dozens.
@@ -520,6 +608,12 @@ func describe(_ shown: Shown, now: Double) -> String {
     case .info(let text): out.append("  \(text)")
     case .copy(let command): out.append("  Copy \(command) → the clipboard")
     case .settings: out.append("  \(settingsTitle) → \(foldersSettings)")
+    case .standby(let row):
+      out.append("  \(row.title)")
+      out.append("      \(row.detail)")
+      out.append("      \(row.pauses) → towerline router \(row.paused ? "resume" : "pause")")
+      out.append("      \(standbyShown) → towerline dashboard machines --no-start")
+    case .more(let count): out.append("  \(count) more on the dashboard → towerline dashboard --no-start")
     case .separator: out.append("  ---")
     case .dashboard: out.append("  Open dashboard → towerline dashboard --no-start")
     case .quit: out.append("  Quit Towerline's menu bar icon")

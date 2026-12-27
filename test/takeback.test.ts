@@ -22,6 +22,7 @@ import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import { keepTold, Refused, readTold, takeBack } from "../src/takeback.ts";
 import { MOST_MS, Unfinished } from "../src/unfinished.ts";
+import type { LsExtra } from "../src/views.ts";
 import { Keeper } from "./fixtures/keeper.ts";
 import { CI, type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
@@ -73,8 +74,17 @@ describe("what a standby gave back, on the router", () => {
     await agent.takeBack(given());
     // An answer that was lost: given once more.
     await agent.takeBack(given());
+    // Those that show it have what ended there apart, for a while.
+    const listed = async (what: string) =>
+      (await (await new AgentClient(p.socket).request("GET", `/v1/jobs${what}`)).json()) as LsExtra;
+    expect((await listed("?back=1")).back?.jobs.map(({ name }) => name)).toEqual(["ci/build", "ci/test", "ci/mine"]);
+    expect(await listed("")).not.toHaveProperty("back");
     // Each says how it ended by itself.
     await until("the rest to run", () => Object.values(place.last(commit)).join() === "success,success,success");
+    // What ended here is said beside them, however many there were.
+    const names = ({ recent = [] }: LsExtra) => recent.map(({ name, target }) => [name, target]);
+    expect(names(await listed("?back=1&recent=2"))).toEqual([["ci/mine", "local"]]);
+    expect(names(await listed("?recent=2"))).toHaveLength(2);
     expect(jobs.call({ agent } as Computer).map(({ name, state, target }) => [name, state, target])).toEqual([
       ["ci/build", "passed", "instabox"],
       ["ci/test", "passed", "instabox"],
@@ -88,6 +98,12 @@ describe("what a standby gave back, on the router", () => {
     expect(place.said).toContain("towerline agent: the standby gave back 3 jobs of 1 push");
     // What it was taken in through is gone.
     expect(readdirSync(p.runs)).toEqual([]);
+    // Away again since, with nothing pushed: what the time before had is shown no more.
+    const empty = new Store(join(place.root, "empty.db"));
+    const { heads: _, ...copy } = copyOf(empty, p, []);
+    empty.close();
+    await agent.takeBack({ copy, logs: {} }, Date.now() + 1);
+    expect(await listed("?back=1")).not.toHaveProperty("back");
   });
 
   it("has the statuses that its standby couldn't post", async () => {

@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
+import type { AgentInfo } from "../src/api.ts";
+import { keepBack } from "../src/back.ts";
 import type { RouterView, StandbyView } from "../src/beats.ts";
 import { checkoutsOf, REPOSITORY_FILE } from "../src/checkout.ts";
 import { cli, EXIT } from "../src/cli.ts";
@@ -10,8 +12,10 @@ import { AgentClient } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 import { routerText } from "../src/router.ts";
 import { hashOf } from "../src/starterapi.ts";
+import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import { keepTold } from "../src/takeback.ts";
+import type { LsExtra } from "../src/views.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
 
@@ -73,6 +77,61 @@ describe("towerline router", () => {
     expect((await router("status")).out).toBe(
       `pushes: this machine's\nstandby: ready, with Towerline 9.9.9, but it hears no push\nstarter: ${told.address}, which answered 0 s ago\n`,
     );
+  });
+
+  it("is said by the agent in a line for those that show it, and pauses for the dashboard", async () => {
+    setUp();
+    told.answers = [{ prepared: { version: "9.9.9", sent: "4be01c77d2f9" } }];
+    starts();
+    const client = new AgentClient(paths(dir).socket);
+    const says = async () => ((await (await client.request("GET", "/v1/agent")).json()) as AgentInfo).standby;
+    const ready = { on: null, takes: true, paused: false, is: "ready" as const };
+    const rest = { since: null, why: null, short: 0, tokenEnds: null };
+    await until("the pushes to be its", async () => (await says())?.takes === true);
+    expect(await says()).toEqual({ ...ready, ...rest });
+    const { url } = (await (await client.request("POST", "/v1/dashboard")).json()) as { url: string };
+    const { origin, hash } = new URL(url);
+    const authorization = `Bearer ${hash.slice("#key=".length)}`;
+    const pause = async (paused: boolean) => {
+      const headers = { authorization, origin };
+      const res = await fetch(`${origin}/api/machines/standby`, {
+        method: "POST",
+        body: JSON.stringify({ paused }),
+        headers,
+      });
+      return [res.status, await res.text()];
+    };
+    // Its starter has heard of it by the time it is answered.
+    expect(await pause(true)).toEqual([200, "{}"]);
+    expect(await says()).toEqual({ ...ready, ...rest, paused: true, is: "paused" });
+    expect(told.beats.at(-1)?.stand).toBe(false);
+    const page = await (await fetch(`${origin}/api/machines`, { headers: { authorization } })).text();
+    expect(page).toContain("<b>Paused.</b>");
+    expect(await pause(false)).toEqual([200, "{}"]);
+    expect((await says())?.is).toBe("ready");
+    rmSync(file());
+    expect(await pause(true)).toEqual([409, "no standby is set up from this machine"]);
+  });
+
+  it("shows what its standby did, until that one stands in for it again", async () => {
+    setUp();
+    const store = new Store(paths(dir).state);
+    const { id } = store.add({ project: "web", name: "ci/test", command: ["true"], weight: 1, targets: ["local"] });
+    store.start(id, "local");
+    store.end(id, "passed", 0);
+    store.close();
+    const at = Date.now() - 60_000;
+    keepBack(paths(dir).back, { since: at - 3600_000, at, jobs: [id] });
+    told.answers = [{ standby: { since: at - 3600_000 } }];
+    starts();
+    const client = new AgentClient(paths(dir).socket);
+    const back = async () => ((await (await client.request("GET", "/v1/jobs?back=1")).json()) as LsExtra).back;
+    await until("it to be heard", () => told.beats.length > 0);
+    expect((await back())?.jobs.map((job) => job.id)).toEqual([id]);
+    told.answers = [{ standby: { since: at + 30_000 } }];
+    // It says itself again at once, and is answered.
+    await router("resume");
+    expect(await back()).toBeUndefined();
   });
 
   it("keeps the heads that its standby dealt with, of the repositories that it was told of alone", async () => {

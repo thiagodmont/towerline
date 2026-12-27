@@ -15,7 +15,8 @@ import {
   type RunBefore,
   type ServiceName,
 } from "./api.ts";
-import { Beats, type BeatsOptions, heardOf, type RouterView, standsForOf } from "./beats.ts";
+import { keepBack, readBack } from "./back.ts";
+import { Beats, type BeatsOptions, heardOf, pauses, type RouterView, standsForOf } from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -62,10 +63,11 @@ import { TIDY_MS, Tidier } from "./tidy.ts";
 import { NoMore, Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
-import { lsView, type SaidWait, sayWaits } from "./views.ts";
+import { type BackJobs, type LsStandby, lsStandby, lsView, type SaidWait, sayWaits } from "./views.ts";
 import {
   fetchCommit,
   headOf,
+  type Listed,
   lastLine,
   readSeen,
   startCommand,
@@ -209,7 +211,7 @@ export interface Agent {
    */
   left: Promise<Left>;
   /** Takes in what its standby did while it was away, and goes on with what is left of it. Fails with nothing taken. */
-  takeBack(given: GivenBack): Promise<void>;
+  takeBack(given: GivenBack, since?: number): Promise<void>;
   /** Stops serving, ends the runs still connected, and lets go of the folder. */
   stop(): Promise<void>;
 }
@@ -401,6 +403,8 @@ export function startAgent({
     });
     let lookAtBranches = () => {};
     /** What there is to say of the branches it watches: nothing, until it watches any. */
+    /** The same for a page, which asks each few seconds: nothing with no standby, and the projects as they were last read. */
+    let standbyPage = async (): Promise<RouterView | undefined> => undefined;
     let routerView = async (_ask: boolean): Promise<RouterView> => ({
       ...{ schema: 1, takes: standing?.takes !== false, standby: null, hears: [], missing: [] },
     });
@@ -697,9 +701,12 @@ export function startAgent({
     const tidier = new Tidier(p.checkouts, gitWith(env), say);
     const watching = watch === undefined ? undefined : watchProgram(watch, upgrade);
     let watcher: Watcher | undefined;
+    /** How its standby is now; nothing without one. */
+    let standbyNow = (): LsStandby | undefined => undefined;
     const info = (repo?: string): AgentInfo => {
       const checkouts = tidier.size();
       const folders = watcher?.unopened() ?? [];
+      const standby = standbyNow();
       // Only those that run and wait: not every job kept (60 days of them).
       const jobs = queue.list("queued", "running");
       return {
@@ -712,6 +719,7 @@ export function startAgent({
         ...(routed === undefined || containers === undefined ? {} : { containers }),
         ...(checkouts === undefined ? {} : { checkouts }),
         ...(folders.length === 0 ? {} : { folders }),
+        ...(standby === undefined ? {} : { standby }),
         slots: queue.local.slots,
         slotsFrom,
         ...(targetsFrom === undefined ? {} : { targetsFrom }),
@@ -783,9 +791,18 @@ export function startAgent({
         .finally(() => looking.delete(lookup));
       looking.add(lookup);
     };
+    /** What its standby did while this machine was away, for as long as that is shown. */
+    const backNow = (now: number): BackJobs | undefined => {
+      const back = readBack(p.back, now);
+      const stands = beats?.view()?.stands ?? undefined;
+      // One that stands in for it again is what there is to see.
+      if (back === undefined || (stands !== undefined && stands.since > back.at)) return undefined;
+      const jobs = back.jobs.flatMap((id) => (store as Store).get(id) ?? []);
+      return jobs.length === 0 ? undefined : { ...back, jobs };
+    };
     // The dashboard, started when first asked for: an agent nobody opens it for listens on no port.
     let dashboard: Dashboard | undefined;
-    const openDashboard = (): { url: string; open: string } => {
+    const openDashboard = (page?: string): { url: string; open: string } => {
       dashboard ??= startDashboard(
         {
           queue,
@@ -796,6 +813,8 @@ export function startAgent({
             const away = Object.fromEntries(queue.away(live));
             return lsView(info(), live, { usual: usualOf(queue, live, now), waits, away, coming: toCome() }, now);
           },
+          router: () => standbyPage(),
+          back: backNow,
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
           commit: (commit) => commitHere(commit, false),
@@ -811,6 +830,11 @@ export function startAgent({
             repositories: () => eachOnce((store as Store).repositories().map(({ repo }) => repo)),
             limit: limitMachine,
             label: labelMachine,
+            // Its page is asked for next: the starter has heard of it by then, or didn't answer.
+            pauseStandby: async (paused) => {
+              pauses(p.starter, paused);
+              await beats?.asks();
+            },
             needing: (name) =>
               queue.onlyOn(name).map((job) => ({ project: job.project, name: job.name, labels: job.labels ?? [] })),
             limitAdding: (id, only) => {
@@ -822,7 +846,7 @@ export function startAgent({
         },
         { port: dashboardPort },
       );
-      return { url: dashboard.url(), open: dashboard.open() };
+      return { url: dashboard.url(page), open: dashboard.open(page) };
     };
     /** The repositories a user means, by their addresses, or by what those whose jobs ran here are called. */
     const repositoriesHere = (asked: string[]) => repositoriesOf(asked, (store as Store).repositories());
@@ -873,6 +897,7 @@ export function startAgent({
           heartbeatMs,
           coming,
           toCome,
+          back: () => backNow(Date.now()),
           taken: (run) => unfinished.taken(run),
           run: (id) => runBefore(store as Store, id),
           streams,
@@ -973,7 +998,7 @@ export function startAgent({
     const takes = () => (standing === undefined ? beats?.takes !== false : standing.takes);
     /** What was said that a standby can't stand in for. */
     const unsaid = new Set<string>();
-    const takeBack = async (given: GivenBack) => {
+    const takeBack = async (given: GivenBack, since?: number) => {
       if (stopping) throw new Error("the agent is stopping");
       const { jobs, runs } = takeIn(opened, p, given, {
         repositories: readTold(p.told),
@@ -984,6 +1009,13 @@ export function startAgent({
       say(`the standby gave back ${jobsOf} of ${runs.length} ${runs.length === 1 ? "push" : "pushes"}`);
       queue.tookIn(jobs);
       queue.pruneLogs();
+      const from = since ?? Math.min(...jobs.map((id) => opened.get(id)?.createdAt ?? Number.POSITIVE_INFINITY));
+      try {
+        // With no job either: what it did the time before is shown no more.
+        if (Number.isFinite(from)) keepBack(p.back, { since: from, at: Date.now(), jobs });
+      } catch (error) {
+        say(`couldn't keep which jobs the standby ran: ${(error as Error).message}`);
+      }
       reporter.sweep();
       unfinished.add(runs);
       clearTimeout(finishing);
@@ -1006,8 +1038,12 @@ export function startAgent({
         // Without the providers' keys it started with: a run leaves out those config.json names when it runs, and the
         // file may name other variables by then.
         env: withoutKeys(dir, rest.env ?? process.env),
-        ranCommit: (commit, repo) =>
-          !closed && (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined),
+        ranCommit: (commit, repo) => {
+          if (closed) return false;
+          if (opened.hasCommit(commit, repo) || opened.routerOf(commit, repo) !== undefined) return true;
+          // The agent before this one was gone before it had kept the head, say: its run is finished here.
+          return opened.isBegun(commit, repo) && "later";
+        },
         say: (line) => console.error(`towerline agent: ${line}`),
         takes: takesNow,
         ...(heard === undefined
@@ -1050,10 +1086,18 @@ export function startAgent({
           onHolds: () => lookAtBranches(),
         });
         beats = said;
+        standbyNow = () => {
+          const view = said.view();
+          return view === null ? undefined : lsStandby(view, said.takes, Object.keys(said.lacks).length);
+        };
+        const viewOf = (listed: Listed): RouterView => ({
+          ...{ schema: 1, takes: said.takes, standby: said.view(), ...heardOf(listed, said.lacks) },
+        });
         routerView = async (ask) => {
           if (ask) await said.asks();
-          return { schema: 1, takes: said.takes, standby: said.view(), ...heardOf(await its.list(), said.lacks) };
+          return viewOf(await its.list());
         };
+        standbyPage = async () => (said.view() === null ? undefined : viewOf(await its.lately()));
       }
       const look = () => {
         if (!takesNow()) return;
@@ -1207,6 +1251,8 @@ interface Context {
   coming: Coming;
   /** The jobs that the runs are still to queue: those connected now, and those to be finished. */
   toCome: () => RunToCome[];
+  /** What its standby did while this machine was away, for as long as that is shown. */
+  back: () => BackJobs | undefined;
   /** Whether another process was started to finish this run (`Unfinished.taken`). */
   taken: (run: RunToCome) => boolean;
   /** A run that isn't over, for the one that finishes it. */
@@ -1226,7 +1272,7 @@ interface Context {
   /** Looks for the pull request of a job just queued, when its run didn't say one. */
   findPullRequest: (job: Job) => void;
   /** The dashboard's address, with its key, and one with a new ticket to open it at: started on the first call. */
-  dashboard: () => { url: string; open: string };
+  dashboard: (page?: string) => { url: string; open: string };
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
   /** Whose what is pushed is, and how its standby is (`/v1/router`): once its starter was asked now, with `ask`. */
@@ -1423,7 +1469,8 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/dashboard") {
     if (method !== "POST") return notAllowed("POST");
     try {
-      return json(200, ctx.dashboard());
+      const { page } = Object(await body(req)) as Record<string, unknown>;
+      return json(200, ctx.dashboard(typeof page === "string" ? page : undefined));
     } catch (error) {
       return json(500, { error: `couldn't start the dashboard: ${(error as Error).message}` });
     }
@@ -1473,6 +1520,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         waits?: Record<string, SaidWait>;
         full?: Record<string, FullAt[]>;
         away?: Record<string, string[]>;
+        back?: BackJobs;
       } = {};
       // `waits=1`: the queued jobs that wait for a lock, and which; those whose targets refuse to start them; and those
       // that only machines that are away could run.
@@ -1485,12 +1533,22 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       if (url.searchParams.get("coming") === "1") {
         extra.coming = ctx.toCome();
       }
+      // `back=1`: what its standby did while this machine was away, for a while.
+      if (url.searchParams.get("back") === "1") {
+        const back = ctx.back();
+        if (back !== undefined) extra.back = back;
+      }
       if (url.searchParams.get("usual") === "1") extra.usual = usualOf(ctx.queue, jobs, Date.now());
       const recent = url.searchParams.get("recent");
       if (recent !== null) {
         const n = Number(recent);
         if (!/^[0-9]+$/.test(recent) || n > 100) return json(400, { error: "`recent` is a whole number, 100 at most" });
-        extra.recent = ctx.queue.recent(n);
+        // Those that came back from a standby are said apart, and take no one's place here.
+        const back = new Set(extra.back?.jobs.map(({ id }) => id));
+        extra.recent = ctx.queue
+          .recent(n + back.size)
+          .filter(({ id }) => !back.has(id))
+          .slice(0, n);
       }
       return json(200, { jobs, ...extra });
     }

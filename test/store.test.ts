@@ -440,6 +440,19 @@ describe("a commit's jobs", () => {
     expect([store.hasCommit("abc", "r"), store.jobsOf("abc").map((j) => j.id)]).toEqual([false, [job.id]]);
   });
 
+  it("are to come while a run of it isn't over, one that would be finished were its process gone", () => {
+    const store = new Store(":memory:", fixedClock());
+    const run = { project: "web", commit: "abc", planned: ["a"], left: ["a"], allowed: [], results: {} };
+    store.runBegan({ ...run, id: "r1", repo: "r" });
+    expect(store.isBegun("abc", "r")).toBe(false);
+    store.runBegan({ ...run, id: "r2", repo: "r", how: { args: [], root: "/web" } });
+    expect([store.isBegun("abc", "r"), store.isBegun("abc", "other"), store.isBegun("def", "r")]).toEqual([
+      ...[true, false, false],
+    ]);
+    store.runEnded("r2");
+    expect(store.isBegun("abc", "r")).toBe(false);
+  });
+
   it("may be at a router, which took this machine's push of it", () => {
     const clock = fixedClock();
     const store = new Store(":memory:", clock);

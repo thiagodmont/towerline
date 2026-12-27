@@ -17,6 +17,7 @@ import type { Role } from "./role.ts";
 import { isContainer, type KnownTarget } from "./routing.ts";
 import { DISPATCHER } from "./settings.ts";
 import type { OpenRun } from "./store.ts";
+import type { LsStandby } from "./views.ts";
 
 /**
  * The agent's API version: every path starts with `/v{API}`. A change that breaks a client gets a new version, and
@@ -69,6 +70,8 @@ export interface AgentInfo {
   checkouts?: { count: number; bytes?: number };
   /** The folders it can't open now, whose projects' branches it doesn't watch meanwhile: when there are some (since 0.29.0). */
   folders?: Unopened[];
+  /** This router's standby, in a line: when one is set up (since 0.32.0). */
+  standby?: LsStandby;
 }
 
 /** A run of a commit's jobs: its jobs by name, those it has left (`RunNow`), and whether it goes on. */

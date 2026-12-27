@@ -108,7 +108,7 @@ here, in the code or on a card, is the section of that name: this list says whic
   › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
   `menubar/`.
-  › The command line · › The dashboard · › The menu bar
+  › The command line · › The dashboard · › The menu bar · › The standby
 
 ## What stays out of the core
 
