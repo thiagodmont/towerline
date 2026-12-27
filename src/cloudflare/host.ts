@@ -49,8 +49,11 @@ export interface State {
 /** The variables that hold the keys, each a secret of the Worker's: what the agent there finds them in. */
 export const KEYS = ["GH_TOKEN", "CI_INSTABOX_KEY", "CI_BOAT_KEY", "CI_CELESTO_KEY"] as const;
 
-/** What the Worker is given: the hash of its router's key (`hashOf`), and the keys that its user gave. */
-export type Env = { KEY_HASH: string } & Partial<Record<(typeof KEYS)[number], string>>;
+/**
+ * What the Worker is given: the hash of its router's key (`hashOf`), and the keys that its user gave. `PACKAGES`: what npm is to
+ * install in place of the released Towerline, for one that isn't released yet.
+ */
+export type Env = { KEY_HASH: string; PACKAGES?: string } & Partial<Record<(typeof KEYS)[number], string>>;
 
 /** Cloudflare's own Debian, with Node: nothing of ours is built or published. */
 const IMAGE = "cloudflare/debian-trixie";
@@ -87,7 +90,7 @@ const ENTRYPOINT = ["tini", "--", "sh", "-c", `until [ -e ${FILLED} ]; do sleep 
  */
 export function installScript(version: string, env: Env): string {
   const packages = ["ca-certificates", "git", "tini", ...(env.CI_BOAT_KEY === undefined ? [] : ["curl"])];
-  const programs = [`towerline@${version}`, ...(env.CI_INSTABOX_KEY === undefined ? [] : ["instabox"])];
+  const programs = [env.PACKAGES ?? `towerline@${version}`, ...(env.CI_INSTABOX_KEY === undefined ? [] : ["instabox"])];
   return [
     "set -eu",
     "export DEBIAN_FRONTEND=noninteractive",

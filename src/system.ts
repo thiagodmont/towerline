@@ -54,6 +54,8 @@ export interface System {
   input(): Promise<string>;
   /** The next line of this process's input, but for those there within `aheadMs`; nothing when it ends without one. */
   line(aheadMs?: number): Promise<string | undefined>;
+  /** A line that is typed at the terminal and isn't shown (a key), or nothing when whoever types gives it up. */
+  secret(): Promise<string | undefined>;
   /** Where others may reach this machine (`ownAddresses`). */
   addresses(): Promise<string[]>;
   /** Every process now, for measuring a command (`Sampler`): none when the system can't say. */
@@ -196,6 +198,36 @@ export function lineOf(aheadMs = 0, input: NodeJS.ReadableStream = process.stdin
   });
 }
 
+/** A terminal's input, as far as `secretOf` uses it. */
+type Typed = Pick<NodeJS.ReadStream, "on" | "off" | "resume" | "pause"> & { setRawMode(raw: boolean): unknown };
+
+/** What is typed until Enter, shown nowhere: the terminal says each key as it is, so those that edit a line are read here. */
+export function secretOf(input: Typed = process.stdin): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    let line = "";
+    const end = (said?: string) => {
+      input.off("data", typed);
+      input.off("end", end);
+      input.setRawMode(false);
+      input.pause();
+      resolve(said);
+    };
+    const typed = (keys: Uint8Array | string) => {
+      for (const key of String(keys)) {
+        if (key === "\r" || key === "\n") return end(line);
+        // Ctrl-C and Ctrl-D: no signal comes of them now.
+        if (key === "\u0003" || key === "\u0004") return end();
+        if (key === "\u007f" || key === "\b") line = line.slice(0, -1);
+        else if (key >= " ") line += key;
+      }
+    };
+    input.setRawMode(true);
+    input.on("data", typed);
+    input.on("end", end);
+    input.resume();
+  });
+}
+
 export function realSystem(): System {
   return {
     env: process.env,
@@ -272,6 +304,7 @@ export function realSystem(): System {
     terminal: (stream) => isatty(stream === "stdin" ? 0 : FD[stream]),
     input: inputOf,
     line: lineOf,
+    secret: () => secretOf(),
     addresses: () => ownAddresses(),
     processes: () => readProcs(),
     cores: cpus().length,
