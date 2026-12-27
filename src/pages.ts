@@ -563,6 +563,9 @@ function holdsPart({ on, takes, is, since }: LsStandby, now: number): Html | str
   }${on === null ? "For" : "for"} ${span(now - since)}. This machine takes them back in a minute, with all that it did.</p></section>`;
 }
 
+/** How many of a standby's jobs the page has behind that button, at most. */
+const BACK_MOST = 100;
+
 /** What the standby did while this machine was away: what didn't pass first, and past the first few behind a button. */
 function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number): Html | string {
   const ended = backInOrder(jobs);
@@ -575,6 +578,8 @@ function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number): 
     return html`<li>${badge(job)}<span>${jobLink(job)} <span class="sub">${on}${made}</span></span><span class="time">${ago(now - job.endedAt)} ago${ran === null ? "" : `, ran ${span(ran)}`}</span></li>`;
   };
   const more = ended.slice(NAMED);
+  const listed = more.slice(0, BACK_MOST);
+  const rest = more.length - listed.length;
   const bad = more.filter((job) => job.state !== "passed").length;
   const words = bad === 0 ? "all passed" : `${bad} of them didn't pass`;
   return html`<section class="standby away"><h2>While this machine was away <span>${span(at - since)}, ${plural(ended.length, "job")}</span></h2><ul>${ended
@@ -582,7 +587,7 @@ function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number): 
     .map(item)}</ul>${
     more.length === 0
       ? ""
-      : html`<button type="button" class="more" data-push="while away" aria-expanded="false" aria-controls="away-more">${more.length} more, ${words}</button><ul id="away-more" hidden>${more.map(item)}</ul>`
+      : html`<button type="button" class="more" data-push="while away" aria-expanded="false" aria-controls="away-more">${more.length} more, ${words}</button><ul id="away-more" hidden>${listed.map(item)}${rest === 0 ? "" : html`<li><span class="sub">and ${rest} more, among the jobs below</span></li>`}</ul>`
   }</section>`;
 }
 
