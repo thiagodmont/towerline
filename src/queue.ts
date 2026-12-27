@@ -29,6 +29,9 @@ import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import type { Machine } from "./standby.ts";
 import { MoveRefused, type Store } from "./store.ts";
 
+/** How long a target that says nothing of a job is asked about it before that is given up, and once it was canceled. */
+const SILENT = { ms: 24 * 3600_000, canceledMs: 10 * 60_000 };
+
 /** A request the queue won't take, and why. */
 export class Refused extends Error {}
 
@@ -96,10 +99,11 @@ export class Queue {
   readonly #unlabelled = new Map<string, string>();
   /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
   readonly #unstopped = new Set<string>();
-  /** The jobs whose target couldn't say how they are doing, last time it was asked: said once, until it can. */
-  readonly #unanswered = new Set<string>();
+  /** The jobs whose target couldn't say how they are doing, by how often in a row: said once, until it can. */
+  readonly #unanswered = new Map<string, number>();
   /** How often the jobs that targets run themselves are asked after, while there are some. */
   readonly #followMs: number;
+  readonly #silent: typeof SILENT;
   /** How long a target has to say how a job is doing. */
   readonly #askMs: number;
   /** How long a cloud's job goes on without the background run that left it. */
@@ -141,6 +145,7 @@ export class Queue {
       targets = [],
       followMs = 10_000,
       askMs = 60_000,
+      silent = SILENT,
       leaveMs = CUT_MS,
       checkMs = 5 * 60_000,
       refusals,
@@ -158,6 +163,7 @@ export class Queue {
       targets?: readonly Target[];
       followMs?: number;
       askMs?: number;
+      silent?: typeof SILENT;
       leaveMs?: number;
       checkMs?: number;
       refusals?: RefusalTimes;
@@ -174,6 +180,7 @@ export class Queue {
     this.#retryMs = retryMs;
     this.#retryIn = retryMs;
     this.#followMs = followMs;
+    this.#silent = silent;
     this.#askMs = askMs;
     this.#leaveMs = leaveMs;
     this.local = new LocalTarget({
@@ -1250,11 +1257,10 @@ export class Queue {
       // Bounded: one target that never answers holds up no other job's end.
       status = await within(target.status(job), this.#askMs, `\`${target.name}\` didn't answer`);
     } catch (error) {
-      if (!this.#unanswered.has(job.id)) {
-        this.#onError(new Error(`couldn't ask \`${target.name}\` how job \`${job.id}\` is doing: ${message(error)}`));
-      }
-      this.#unanswered.add(job.id);
-      return;
+      const what = `couldn't ask \`${target.name}\` how job \`${job.id}\` is doing`;
+      if (!this.#unanswered.has(job.id)) this.#onError(new Error(`${what}: ${message(error)}`));
+      if (!this.#givenUp(job.id)) return;
+      return this.#goOn(this.#finish(target, job, { state: "lost", exitCode: null }, `${what}, for too long`));
     }
     this.#unanswered.delete(job.id);
     if (status.state === "refused") await this.#turnedDown(target, job, status.why);
@@ -1315,6 +1321,16 @@ export class Queue {
     });
   }
 
+  /**
+   * Whether a target was asked about a job for so long, with no answer, that it is given up: a day's worth of asks, or ten
+   * minutes' once it was canceled. By asks, not by the clock: a computer that slept has asked nothing.
+   */
+  #givenUp(id: string): boolean {
+    const asks = (this.#unanswered.get(id) ?? 0) + 1;
+    this.#unanswered.set(id, asks);
+    return asks * this.#followMs >= (this.#canceling.has(id) ? this.#silent.canceledMs : this.#silent.ms);
+  }
+
   /** Does one thing at a time with the end of a job. */
   async #once(job: Job, work: () => Promise<void>): Promise<void> {
     if (this.#finishing.has(job.id)) return;
@@ -1346,8 +1362,7 @@ export class Queue {
             const what = `couldn't take away what job \`${job.id}\` has on \`${target.name}\``;
             this.#onError(new Error(`${what}: ${message(error)}`));
           }
-          this.#unanswered.add(job.id);
-          return;
+          if (!this.#givenUp(job.id)) return;
         }
       }
       ended = this.#store.end(job.id, state, exitCode, replacedBy, undefined, why);

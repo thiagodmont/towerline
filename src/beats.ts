@@ -451,7 +451,7 @@ export class Beats {
       this.#said.delete("heads");
       this.#o.onHolds();
     } catch (error) {
-      this.#once("heads", `couldn't take on what its standby dealt with: ${(error as Error).message}`);
+      this.#once("heads", `couldn't take on what its standby dealt with: ${printable((error as Error).message)}`);
     } finally {
       this.#adopting = false;
     }

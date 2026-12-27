@@ -17,6 +17,7 @@ import { printable, run } from "./run.ts";
 import type { System } from "./system.ts";
 import { runBefore } from "./unfinished.ts";
 import { commitNow, commitOf, fine, isToCome, plans } from "./wait.ts";
+import { headOf } from "./watch.ts";
 import { repoRoot } from "./workflows.ts";
 
 /*
@@ -274,6 +275,16 @@ async function start(
       `can't run ${jobs[0] === undefined ? printable(never[0] as string) : title(jobs[0])} again: no repository known here has ${like.commit?.slice(0, 12)}${like.repo === undefined ? "" : ` of ${printable(like.repo)}`} (its folder is gone, or the commit is): run this in one that has it`,
     );
     return EXIT.error;
+  }
+  // Its commit and its branch are what a standby's copy said: as true as the remote has them now.
+  if ([...jobs, like].some((job) => job.again?.back === true)) {
+    const head = await headOf(root, like.branch ?? "", gitWith(sys.env));
+    if (head !== like.commit) {
+      say(
+        `can't run ${title(jobs[0] ?? { project: like.project, name: never[0] as string })} again: this machine's standby ran it, and ${head === undefined ? "its branch is gone" : "a newer commit is on its branch"}. In a terminal there, \`towerline run --job\` runs a job of any commit that is checked out`,
+      );
+      return EXIT.error;
+    }
   }
   const again: Partial<Again> = jobs[0]?.again ?? {};
   const { words: said, apart } = once(

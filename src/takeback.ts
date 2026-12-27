@@ -6,11 +6,11 @@ import { parseRunToCome, type RunHow } from "./coming.ts";
 import { aFile, type Copy, LOG_MOST, logIn, removeState, STATE_MOST, unpacked } from "./copy.ts";
 import { ownKept } from "./logs.ts";
 import { type Asked, Made } from "./made.ts";
-import type { Again, Job } from "./model.ts";
+import { type Again, FINAL, type Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { SET_NAME } from "./routing.ts";
-import { type KeptRun, type OpenRun, Store } from "./store.ts";
+import { hasOwnTables, type KeptRun, type OpenRun, Store } from "./store.ts";
 
 /*
  * What a standby gave back, as its router takes it in (docs/plan/standby.md › What protects the standby). It was made and kept
@@ -63,6 +63,19 @@ const areNumbers = (...values: unknown[]) => values.every((value) => value == nu
 const areTexts = (...values: unknown[]) => values.every((value) => value == null || typeof value === "string");
 const isWeb = (url: unknown) =>
   url == null || (typeof url === "string" && URL.canParse(url) && /^https?:$/.test(new URL(url).protocol));
+/** A pull request's address: a job run again has it in its scripts, so it has nothing that a shell takes for a command. */
+const isPull = (url: unknown) =>
+  url == null || (typeof url === "string" && /^https?:\/\/[\w.:-]+\/[\w./~-]+$/.test(url));
+
+/** How deep what a job or a run says goes, at most: one that is nested on and on can be read, and not be written again. */
+const DEEPEST = 64;
+const isShallow = (value: unknown, left = DEEPEST): boolean =>
+  typeof value !== "object" ||
+  value === null ||
+  (left > 0 && Object.values(value).every((one) => isShallow(one, left - 1)));
+
+/** The most jobs and runs that a copy has, and the most jobs of one commit: all of them are looked at in one go. */
+const MOST = { jobs: 20_000, runs: 5_000, ofCommit: 1_000 };
 
 /** The repositories that this machine's standby was told of so far, by their address, each with its project's name. */
 export function readTold(file: string): Map<string, string> {
@@ -85,14 +98,13 @@ export function keepTold(file: string, repositories: readonly { project: string;
   writeSecret(file, JSON.stringify(Object.fromEntries(told)));
 }
 
-/** Throws unless the file of a state has rows alone: a trigger's words would be done as the rows are changed. */
+/** Throws unless the file of a state has the rows of Towerline's own tables, and nothing else (`hasOwnTables`). */
 function onlyRows(file: string): void {
   const db = new Database(file, { readonly: true, strict: true });
   try {
     db.run("pragma trusted_schema = off");
-    // Those that are no table of rows have no page of their own.
-    const other = db.query("select 1 from sqlite_schema where type not in ('table', 'index') or rootpage < 1").get();
-    if (other !== null) throw new Error("the copy has more in it than rows");
+    // Before anything is read of a table: what a check of the file does with one is up to that one's words.
+    if (!hasOwnTables(db)) throw new Error("the copy has other tables than Towerline's");
     const { quick_check: found } = db.query("pragma quick_check(1)").get() as { quick_check: string };
     if (found !== "ok") throw new Error(`the copy is broken: ${found}`);
   } finally {
@@ -109,7 +121,9 @@ function wrongJob(job: Job, ends: unknown): string | undefined {
   const { createdAt, startedAt, endedAt, exitCode, cpuP95, cpuAvg, peakRss, waitLoad, target, replacedBy, why } = job;
   if (!areNumbers(createdAt, startedAt, endedAt, exitCode, cpuP95, cpuAvg, peakRss, waitLoad))
     return "whose times and numbers aren't numbers";
-  if (!areTexts(target, replacedBy, why) || !isWeb(job.pr?.url)) return "which says what no job does";
+  if (!areTexts(target, replacedBy, why) || !isPull(job.pr?.url)) return "which says what no job does";
+  if ((FINAL.has(job.state) && endedAt === null) || (job.state === "running" && startedAt === null))
+    return `that is ${job.state}, and doesn't say since when`;
   if (job.remote !== undefined) {
     const { id, url } = Object(job.remote) as Record<string, unknown>;
     if (typeof id !== "string" || !REMOTE_ID.test(id) || !isWeb(url)) return "which runs nowhere that a provider names";
@@ -132,14 +146,20 @@ function wrongRun({ how, ...run }: KeptRun & Pick<OpenRun, "commit" | "jobs"> & 
 
 /** Throws unless each job and run of a state that came from elsewhere is one that Towerline makes. */
 function check(given: Store): void {
+  const { jobs, runs, ofCommit } = given.counts();
+  if (jobs > MOST.jobs || runs > MOST.runs || ofCommit > MOST.ofCommit)
+    throw new Error(
+      `the copy has more in it than a standby does: ${jobs} jobs, ${ofCommit} of one commit, ${runs} runs`,
+    );
+  const deep = "whose words are nested too deep";
   for (const job of given.list()) {
     // Read, though only a run that asks for it looks at what it says: it isn't text of another kind.
-    given.gave(job.id);
-    const wrong = wrongJob(job, given.ends(job.id));
+    const [gave, ends] = [given.gave(job.id), given.ends(job.id)];
+    const wrong = isShallow([job, gave, ends]) ? wrongJob(job, ends) : deep;
     if (wrong !== undefined) throw new Error(`the copy has a job ${wrong}`);
   }
   for (const run of given.runs()) {
-    const wrong = wrongRun(run);
+    const wrong = isShallow(run) ? wrongRun(run) : deep;
     if (wrong !== undefined) throw new Error(`the copy has a run ${wrong}`);
   }
 }
@@ -160,9 +180,12 @@ function howHere({ how, repo, commit, branch }: OpenRun, back: number): RunHow |
   return { args: [...report, "--on-remote", "--set", set, "--commit", commit, "--repo", repo], root: "", back };
 }
 
-/** A job of a standby is run again as the job of its project that it is, and nothing else that the copy says. */
+/**
+ * A job of a standby is run again as the job of its project that it is, for its branch's head alone (`back`), and nothing else
+ * that the copy says.
+ */
 const againHere = (its: Again): Again | undefined =>
-  "job" in its ? { job: its.job, ...(its.entry === undefined ? {} : { entry: its.entry }) } : undefined;
+  "job" in its ? { job: its.job, ...(its.entry === undefined ? {} : { entry: its.entry }), back: true } : undefined;
 
 const isAsked = (asked: unknown): asked is Asked => {
   const { key, job, box, by } = Object(asked) as Record<string, unknown>;
@@ -198,6 +221,7 @@ export function takeBack(
         given.takeIn(theirs);
         check(given);
         const left = given.keepOnly(repositories);
+        given.notAfter(now);
         given.moveTo({
           ...{ log, again: againHere },
           how: (run) => howHere(run, now),

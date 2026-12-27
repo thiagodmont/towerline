@@ -413,6 +413,18 @@ export class Watcher {
   }
 }
 
+/**
+ * The head of a branch on `origin`, or nothing when it has none of that name: that name alone, though git takes one for a
+ * pattern (`m[a]in`), and lists every ref that ends with it. Throws when it can't be asked.
+ */
+export async function headOf(root: string, branch: string, git: Git): Promise<string | undefined> {
+  const ref = `${HEADS}${branch}`;
+  const { code, out, err } = await git(["ls-remote", "origin", ref], root);
+  if (code !== 0) throw new Error(`its remote couldn't be asked: ${lastLine(err) || `exit ${code}`}`);
+  const its = out.split("\n").map((line) => line.split("\t"));
+  return its.find(([, name]) => name === ref)?.[0];
+}
+
 /** Fetches a commit's objects from `origin`, without moving the user's `origin/<branch>` or `FETCH_HEAD`. */
 export const fetchCommit = (root: string, commit: string, git: Git): ReturnType<Git> =>
   git(["fetch", "--quiet", "--no-write-fetch-head", "origin", commit], root);

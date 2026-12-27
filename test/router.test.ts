@@ -11,6 +11,7 @@ import { paths } from "../src/paths.ts";
 import { routerText } from "../src/router.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { realSystem } from "../src/system.ts";
+import { keepTold } from "../src/takeback.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
 
@@ -72,6 +73,17 @@ describe("towerline router", () => {
     expect((await router("status")).out).toBe(
       `pushes: this machine's\nstandby: ready, with Towerline 9.9.9\nstarter: ${told.address}, which answered 0 s ago\n`,
     );
+  });
+
+  it("keeps the heads that its standby dealt with, of the repositories that it was told of alone", async () => {
+    const [ours, theirs, head] = ["git@github.com:acme/web.git", "git@github.com:acme/other.git", "a".repeat(40)];
+    setUp();
+    keepTold(paths(dir).told, [{ project: "web", repo: ours }]);
+    told.answers = [{ heads: { [theirs]: { main: head }, [ours]: { main: head } } }];
+    starts();
+    await until("the pushes to be its", async () => (await router()).out.startsWith("pushes: this machine's\n"));
+    const kept = readFileSync(paths(dir).watched, "utf8");
+    expect([kept.includes(ours), kept.includes(theirs)]).toEqual([true, false]);
   });
 
   it("is as docs/samples shows it in JSON: scripts read it", async () => {

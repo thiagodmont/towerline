@@ -354,6 +354,31 @@ export interface KeptIn {
   mark: string;
 }
 
+/** Every table and index of a state, with the words that made it, each as any SQLite writes them. */
+function tablesIn(db: Database): string {
+  const made = db.query("select type, name, tbl_name as of, sql from sqlite_schema order by type, name").all() as {
+    sql: string | null;
+  }[];
+  return JSON.stringify(made.map((its) => ({ ...its, sql: its.sql?.replace(/["\s]+/g, " ") ?? null })));
+}
+
+/**
+ * Whether a file has the tables that this Towerline, or one before it, makes, and nothing else. SQLite takes far more for a
+ * table than rows: a column with an expression, a check, a trigger, each done as the rows are read or changed. One of a newer
+ * Towerline has tables that aren't known here: a `Store` says so.
+ */
+export function hasOwnTables(db: Database): boolean {
+  const { user_version: version } = db.query("pragma user_version").get() as { user_version: number };
+  if (version > MIGRATIONS.length) return true;
+  const own = new Database(":memory:");
+  try {
+    for (const step of MIGRATIONS.slice(0, Math.max(0, version))) own.run(step);
+    return tablesIn(db) === tablesIn(own);
+  } finally {
+    own.close();
+  }
+}
+
 /** The queue's state: its jobs, in a SQLite file (or in memory, with `:memory:`). */
 export class Store {
   readonly #db: Database;
@@ -693,6 +718,18 @@ export class Store {
     return rows.flatMap((row) => JSON.parse(row.planned) as string[]);
   }
 
+  /** How each run was started that came here before this one, for the same commit of the same branch. */
+  runsLike(id: string): RunHow[] {
+    const rows = this.#db
+      .query(
+        `select other.how from runs other, runs this
+         where this.id = $id and other.seq < this.seq and other.commit_sha = this.commit_sha
+           and other.repo is this.repo and other.branch is this.branch and other.how is not null`,
+      )
+      .all({ id }) as { how: string }[];
+    return rows.map(({ how }) => JSON.parse(how) as RunHow);
+  }
+
   /** Whether a run may be finished still: how it was started is known, and it isn't over. */
   isOpen(id: string): boolean {
     return (
@@ -877,6 +914,26 @@ export class Store {
       this.#db.run("update jobs set given = null, token = null");
       return left;
     })();
+  }
+
+  /** Has nothing in it be of a time to come: where it was made, a clock was ahead, or says what it likes. */
+  notAfter(now: number): void {
+    const until = (table: string, ...times: string[]) =>
+      this.#db.query(`update ${table} set ${times.map((at) => `${at} = min(${at}, $now)`).join(", ")}`).run({ now });
+    this.#db.transaction(() => {
+      until("jobs", "created_at", "started_at", "ended_at");
+      until("runs", "began_at", "ended_at");
+    })();
+  }
+
+  /** The most jobs that a repository's commit has here, how many there are in all, and how many runs. */
+  counts(): { jobs: number; ofCommit: number; runs: number } {
+    return this.#db
+      .query(
+        `select (select count(*) from jobs) as jobs, (select count(*) from runs) as runs,
+                coalesce((select max(n) from (select count(*) as n from jobs group by repo, commit_sha)), 0) as ofCommit`,
+      )
+      .get() as { jobs: number; ofCommit: number; runs: number };
   }
 
   /**

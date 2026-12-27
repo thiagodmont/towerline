@@ -59,11 +59,20 @@ import { MoveRefused, type OpenRun, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { type GivenBack, keepTold, readTold, setOf, takeBack as takeIn } from "./takeback.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
-import { Unfinished } from "./unfinished.ts";
+import { NoMore, Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
 import { lsView, type SaidWait, sayWaits } from "./views.ts";
-import { fetchCommit, lastLine, readSeen, startCommand, WATCH_MS, Watcher, type WatcherOptions } from "./watch.ts";
+import {
+  fetchCommit,
+  headOf,
+  lastLine,
+  readSeen,
+  startCommand,
+  WATCH_MS,
+  Watcher,
+  type WatcherOptions,
+} from "./watch.ts";
 import { clearRuns, Worker, type WorkerOptions } from "./worker.ts";
 
 /** How long a stopping agent waits for the pull request lookups still going. */
@@ -522,13 +531,13 @@ export function startAgent({
     }
     keepWhere(store, inode, p.mark, say);
     reporter.sweep();
-    try {
-      removeLeft(p.dir);
-    } catch (error) {
-      console.error(`towerline agent: what setting up a standby left wasn't deleted: ${(error as Error).message}`);
-    }
-    // The jobs that ended too long ago, now and once a day: a service's agent runs for weeks.
+    // The jobs that ended too long ago, and what setting up a standby left: now and once a day, as a service's agent runs for weeks.
     const prune = () => {
+      try {
+        removeLeft(p.dir);
+      } catch (error) {
+        console.error(`towerline agent: what setting up a standby left wasn't deleted: ${(error as Error).message}`);
+      }
       try {
         queue.prune(Date.now() - KEEP_MS);
       } catch (error) {
@@ -601,7 +610,7 @@ export function startAgent({
           const { root } = its.how;
           // One that a standby gave back may be of a commit that this machine never saw. One of a push that no working
           // tree here has: its clone is made again when it is gone.
-          if (its.how.back !== undefined) await bringBack(its.repo, its, setOf(its.how));
+          if (its.how.back !== undefined) await bringBack(its, setOf(its.how));
           else if (root === cloneOf(p.pushed, its.repo)) await pushes.bring(its.repo, its.commit);
         }
         return startCommand([...self, "rerun", "--finish", id], dir, { ...withoutKeys(dir, env), TOWERLINE_HOME: dir });
@@ -609,29 +618,27 @@ export function startAgent({
       say,
     });
     /**
-     * Has a commit that a standby ran be here, from its branch: a code host gives any commit by its id, a stranger's pull
-     * request's too, and which one it is comes from a copy kept elsewhere. So does the set that it is to run: it is the one that
-     * its own settings name for that branch, as the watcher runs it, or none.
+     * Has the commit of a run that a standby gave back be here, once that run is one that this machine's own watcher would have
+     * begun: of its branch's head as it is now, with the set that this commit's settings name for the branch, and once. Which
+     * run it is comes from a copy kept elsewhere: any other commit of the branch may be one that nobody approved (the middle of a
+     * merged pull request), or a deploy that a newer one took the place of.
      */
-    const bringBack = async (
-      repo: string,
-      { commit, branch = "" }: Pick<OpenRun, "commit" | "branch">,
-      set?: string,
-    ) => {
+    const bringBack = async ({ id, repo = "", commit, branch = "" }: OpenRun, set?: string) => {
       const root = await watcher?.rootOf(repo);
       if (root === undefined) throw new Error("its repository isn't watched here, or its folder can't be read now");
       const git = gitWith(env);
-      const [head = ""] = (await git(["ls-remote", "origin", `refs/heads/${branch}`], root)).out.split("\t");
-      if (head === "") throw new Error(`its branch isn't on its remote, or can't be asked for`);
+      const head = await headOf(root, branch, git);
+      if (head === undefined) throw new NoMore("its branch is gone");
+      if (head !== commit) throw new NoMore("a newer commit is on its branch");
       const { code, err } = await fetchCommit(root, head, git);
       if (code !== 0) throw new Error(`couldn't fetch ${head.slice(0, 12)}: ${lastLine(err) || `exit ${code}`}`);
-      if ((await git(["merge-base", "--is-ancestor", commit, head], root)).code !== 0)
-        throw new Error(`${commit.slice(0, 12)} isn't on its branch any more`);
       const files = await commitFiles(root, commit, env);
       const own = typeof files === "string" ? files : readSettings(root, files);
       if (typeof own === "string") throw new Error(`couldn't read its settings: ${own}`);
       if (watchedBy(own.watch ?? {}, branch)?.set !== set)
-        throw new Error(`the set ${set} isn't what its settings run for ${printable(branch)}`);
+        throw new NoMore("its set isn't the one that its settings run for its branch");
+      if ((store as Store).runsLike(id).some((how) => setOf(how) === set))
+        throw new NoMore("this machine has a run of its own for it");
     };
     let finishing: ReturnType<typeof setTimeout> | undefined;
     const finish = () => {
@@ -1031,7 +1038,11 @@ export function startAgent({
             return said;
           },
           containers: async () => (await canContain(env)) === undefined,
-          adopt: (heads) => its.adopt(heads),
+          // Of the repositories that it was told of: they are kept for good.
+          adopt: (heads) => {
+            const told = readTold(p.told);
+            return its.adopt(Object.fromEntries(Object.entries(heads).filter(([repo]) => told.has(repo))));
+          },
           takeBack,
           onHolds: () => lookAtBranches(),
         });

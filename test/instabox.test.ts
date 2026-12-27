@@ -815,9 +815,8 @@ describe("the Instabox target", () => {
     const other = boxes.get("m_2") as { state: string; job?: string };
     other.state = "done";
     other.job = "someone-else";
-    await expect(statusOf(instabox, job({ id: "j2", remote: { id: "m_2" } }))).rejects.toThrow(
-      "box m_2 isn't job j2's: left as it is",
-    );
+    // The job has nothing there, and ends.
+    expect(await statusOf(instabox, job({ id: "j2", remote: { id: "m_2" } }))).toMatchObject({ state: "failed" });
     expect(boxes.has("m_2")).toBe(true);
   });
 

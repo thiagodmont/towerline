@@ -182,6 +182,8 @@ the logs, each once however often it is given, and finishes the runs:
   others gave. Its commit is fetched first: this computer may never have seen it.
 - A job that runs on a cloud still, as its container went before it could give its work back, is followed from here.
 - A push of the same branch that the router ran meanwhile is newer, though what comes back came later: it has the jobs.
+- **Only the run of a branch's head goes on**, as the router's own look would run that commit alone, and once. What an older push
+  has left is over, and its statuses say so. The same goes for a job that is run again (`rerun`).
 - A run counts as old (a day) from when it came back. On a standby none is: it waits as long as the computer is away.
 
 ### What protects the standby
@@ -198,17 +200,18 @@ the logs, each once however often it is given, and finishes the runs:
   could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` alone keeps the key; `remove`, then
   `add`, makes a new one.
 - **What comes back can't have another's code run on the computer either**, whoever changed it where it was kept
-  (`src/takeback.ts`). The copy is a file of SQLite's, which can have a program in it: only rows are read of it, into a state made
-  here, and each job and run is checked there as one that any machine sends is. It is of a repository that this router told its
-  standby of (`told.json`), or left out: no status is posted for another. Of a run the router makes the command itself: with the
-  set that the commit's own settings name for its branch, and a commit that is on that branch, as a code host gives a
-  stranger's pull request by its id too. A push whose branch is gone meanwhile isn't finished, therefore.
+  (`src/takeback.ts`). The copy is a file of SQLite's, whose tables can have a program in them: they must be Towerline's own, word
+  for word (`hasOwnTables`), before a row is read. The rows go into a state made here, and each job and run is checked there as one
+  that any machine sends is; there are 20,000 jobs at most, and none of a time to come. It is of a repository that this router
+  told its standby of (`told.json`), or left out: no status is posted for another. Of a run the router makes the command itself,
+  with the set that the commit's own settings name for its branch. That the commit is on the branch isn't enough: the middle of a
+  merged pull request is too, and nobody looked at that one alone. So it is the branch's head, asked of the remote by its name.
 - **How a job ended there, and what it gave, is believed**, as it is of a job that a cloud ran: the jobs of the computer that
   need it go on with that, and its outputs are in their scripts. So whoever may change what runs in that Cloudflare account
   could have such a job do what they want. `add` says so before it is told to go on.
 - **What can't be used is left out**, and said: a copy that is refused would be each time, and those after it were never given.
-- **A starter can't keep the router from its pushes**: one that says for 15 minutes that they are its standby's is as one that
-  doesn't answer. Its answers are read up to 16 MB, and what was given back up to 256 MB.
+- **A starter that keeps the pushes** is as one that doesn't answer, after 15 minutes. Its answers are read up to 16 MB, and what
+  was given back up to 256 MB. Whoever has the standby's token can still have a push not run, by a status of Towerline's on it.
 - **No job's code runs in the container**: it has no slot. It reads settings and git objects of the user's own repositories.
 - **It can't be reached**: no port, and nothing of it is on the internet.
 - A security review of its own comes before the release.

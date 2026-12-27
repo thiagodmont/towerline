@@ -428,6 +428,38 @@ describe("the reporter", () => {
     expect(posted[0]).toContain("towerline/check pending: running on local");
   });
 
+  it("posts eight at once at most, each as its job is by then, and none that waited once it closed", async () => {
+    let [out, most] = [0, 0];
+    const going: (() => void)[] = [];
+    const letGo = () => {
+      for (const go of going.splice(0)) go();
+    };
+    const { posted, fake } = host(async () => {
+      most = Math.max(most, ++out);
+      await new Promise<void>((go) => going.push(go));
+      out--;
+      return "posted" as const;
+    });
+    const { store, reporter } = reporting(fake);
+    const jobs = Array.from({ length: 20 }, (_, i) => store.add({ ...request, name: `job${i}` }));
+    await until(() => going.length === 8);
+    const last = (jobs.at(-1) as Job).id;
+    store.end(last, "canceled");
+    await until(() => {
+      letGo();
+      return jobs.every(({ id }) => store.reported(id) !== undefined) && going.length === 0;
+    });
+    expect([most, posted.length]).toEqual([8, 20]);
+    // Its last state alone: it changed while it waited.
+    expect(posted.filter((one) => one.includes("job19"))).toEqual([expect.stringContaining("error: canceled")]);
+    for (let i = 0; i < 10; i++) store.add({ ...request, name: `more${i}` });
+    await until(() => going.length === 8);
+    await reporter.close(0);
+    letGo();
+    await Bun.sleep(10);
+    expect([posted.length, going.length]).toEqual([28, 0]);
+  });
+
   it("stops posting once closed, leaving the rest to the next start", async () => {
     const { posted, fake } = host(() => "no-commit");
     const { store, reporter } = reporting(fake, { retryMs: 3600_000 });
