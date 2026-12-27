@@ -563,6 +563,18 @@ describe("the times", () => {
     expect(holding.answered(2 * BEAT_MS, { yours: false, round: 4 })).toBe(false);
     expect([holding.holds(2 * BEAT_MS), holding.shared(2 * BEAT_MS), holding.round]).toEqual([false, false, undefined]);
   });
+
+  it("have a router go on alone by its clock, also when that was set back", () => {
+    const holding = new Holding();
+    const silent = (at: number) => {
+      holding.asks(at);
+      holding.unanswered();
+      return holding.holds(at);
+    };
+    expect([silent(500_000), silent(0), silent(15_000), silent(43_999), silent(44_000)]).toEqual([
+      ...[false, false, false, false, true],
+    ]);
+  });
 });
 
 describe("what a router says", () => {

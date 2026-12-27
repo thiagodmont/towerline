@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "takes": true,
+  "standby": {
+    "address": "https://towerline-mac-4f9c.acme.workers.dev",
+    "paused": false,
+    "heard": 1798370000000,
+    "wrong": null,
+    "stands": null,
+    "owes": false,
+    "prepared": {
+      "version": "0.32.0",
+      "why": null
+    }
+  },
+  "hears": [
+    {
+      "project": "web",
+      "repo": "https://github.com/acme/web.git"
+    }
+  ],
+  "missing": [
+    {
+      "project": "docs",
+      "why": "its `towerline.yml` watches no branch (`watch:`)"
+    }
+  ]
+}

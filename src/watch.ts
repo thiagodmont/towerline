@@ -62,6 +62,8 @@ export interface Listed {
   before: Watched[];
   /** The projects that never could, since this agent started: whether they watch any isn't known. */
   never: string[];
+  /** The projects whose settings watch none. */
+  none: string[];
 }
 
 /** A repository whose branches are watched. */
@@ -117,7 +119,9 @@ export class Watcher {
     this.#folders = new Folders({ ...options.folders, say: options.say });
     const { watched } = options;
     this.#watched =
-      watched === undefined ? () => this.#here() : async () => ({ now: await watched(), before: [], never: [] });
+      watched === undefined
+        ? () => this.#here()
+        : async () => ({ now: await watched(), before: [], never: [], none: [] });
     this.#elsewhere = options.elsewhere ?? (async () => false);
     this.#takes = options.takes ?? (() => true);
     this.#onKept = options.onKept ?? (() => {});
@@ -197,12 +201,15 @@ export class Watcher {
 
   /** Those of this machine's projects, whose settings watch branches. */
   async #here(): Promise<Listed> {
-    const all: Listed = { now: [], before: [], never: [] };
+    const all: Listed = { now: [], before: [], never: [], none: [] };
     for (const { project, root } of repositories(paths(this.#dir).checkouts)) {
       const its = await this.#each(project, () => this.#ofProject(project, root));
       const before = this.#known.get(root);
-      if (its === "none") this.#known.delete(root);
-      else if (its !== undefined) {
+      if (its === "none") {
+        this.#known.delete(root);
+        // A folder that was deleted may have its checkouts here still.
+        if (existsSync(root)) all.none.push(project);
+      } else if (its !== undefined) {
         this.#known.set(root, its);
         all.now.push(its);
       } else if (before !== undefined) all.before.push(before);

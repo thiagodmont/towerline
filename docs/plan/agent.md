@@ -126,38 +126,40 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
 
 Every path starts with `/v1`; a change that breaks a client gets a new version.
 
-| Request                      | Does                                                                                            |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `GET /v1/agent`              | the agent: API version, Towerline version, pid, slots, how many jobs run and wait               |
-| `POST /v1/agent/stop`        | leave once its jobs end, taking no new one; `{"restart": true}` to be started again             |
-| `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only        |
-|                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first) |
-|                              | (`coming=1`: the jobs that runs connected now are still to queue)                               |
-|                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target;     |
-|                              | `full`: those whose targets refuse to start one, with what each said)                           |
-| `POST /v1/coming`            | say a run, and the jobs it is still to queue, held by its connection (› Jobs to come)           |
-|                              | (`how`: what finishes it once its process is gone; `goesOn`: it goes on with the run `id`; 409  |
-|                              | when another process does)                                                                      |
-| `POST /v1/coming/{id}`       | these are its jobs to come now; `over` when it ends by itself                                   |
-| `GET /v1/runs/{id}`          | a run that isn't over, its jobs and what they gave (› A run whose process is gone)              |
-| `GET /v1/commits/{sha}`      | a commit's jobs and runs: whether each goes on, and what it has left (› Waiting for a commit)   |
-| `GET /v1/jobs/{id}`          | one job                                                                                         |
-| `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log         |
-|                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null) |
-|                              | (optional: `locks`, a list of names: it runs only when no running job holds one)                |
-|                              | (optional: `locksOn`, such lists by target, for that target only: `{"local": ["db"]}`)          |
-|                              | (optional: `dirty`, true when its working tree has changes to tracked files; `run`, its run)    |
-| `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends        |
-| `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                          |
-| `POST /v1/jobs/{id}/take`    | `{"token": "…"}`: its run takes back a job of an agent before this one, as a stream like `POST` |
-|                              | `/v1/jobs`': only one that a target ran (409 for any other); `keepLog` as it was queued with    |
-| `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                         |
-| `GET /v1/jobs/{id}/log`      | its log's end, or from byte `?from=N`; headers `x-log-from`, `x-log-next`, `x-log-done`         |
-| `GET /v1/pushed`             | what was pushed from here to its router, or why that can't be asked; `null` if it may not push  |
-|                              | (`?commit=<sha>`: its jobs and runs of that commit, for `wait`)                                 |
-| `GET /v1/pushed/{id}`        | one of those jobs, asked of the router; `/log?from=N` and `POST …/cancel` as for a job here     |
-| `POST /v1/config`            | change this machine's settings: `{"slots": 3, "keys": {"boat": null}}`, null for the default    |
-| `POST /v1/dashboard`         | start the dashboard (once); its address with its key (`url`), and with a new ticket (`open`)    |
+| Request                      | Does                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /v1/agent`              | the agent: API version, Towerline version, pid, slots, how many jobs run and wait                 |
+| `POST /v1/agent/stop`        | leave once its jobs end, taking no new one; `{"restart": true}` to be started again               |
+| `GET /v1/jobs`               | every job, in the order they came; `?state=queued,running` for those in some states only          |
+|                              | (`usual=1`: each job's usual time, by id; `recent=N`: the last N jobs that ended, newest first)   |
+|                              | (`coming=1`: the jobs that runs connected now are still to queue)                                 |
+|                              | (`waits=1`: the queued jobs that wait for a lock, by id: which, whose, and on which target;       |
+|                              | `full`: those whose targets refuse to start one, with what each said)                             |
+| `POST /v1/coming`            | say a run, and the jobs it is still to queue, held by its connection (› Jobs to come)             |
+|                              | (`how`: what finishes it once its process is gone; `goesOn`: it goes on with the run `id`; 409    |
+|                              | when another process does)                                                                        |
+| `POST /v1/coming/{id}`       | these are its jobs to come now; `over` when it ends by itself                                     |
+| `GET /v1/runs/{id}`          | a run that isn't over, its jobs and what they gave (› A run whose process is gone)                |
+| `GET /v1/commits/{sha}`      | a commit's jobs and runs: whether each goes on, and what it has left (› Waiting for a commit)     |
+| `GET /v1/jobs/{id}`          | one job                                                                                           |
+| `POST /v1/jobs`              | queue a job and hold it: its events stream, one JSON object a line; `keepLog` for a log           |
+|                              | (optional: `commit`, `branch`, `repo`, `pr` as `{"number": 12, "url": "…"}`, `url` may be null)   |
+|                              | (optional: `locks`, a list of names: it runs only when no running job holds one)                  |
+|                              | (optional: `locksOn`, such lists by target, for that target only: `{"local": ["db"]}`)            |
+|                              | (optional: `dirty`, true when its working tree has changes to tracked files; `run`, its run)      |
+| `POST /v1/jobs/{id}/end`     | `{"exitCode": 0, "token": "…"}` (`null` for a signal): passed or failed; its stream ends          |
+| `POST /v1/jobs/{id}/cancel`  | cancel it: a queued job at once, a running one through its run (below)                            |
+| `POST /v1/jobs/{id}/take`    | `{"token": "…"}`: its run takes back a job of an agent before this one, as a stream like `POST`   |
+|                              | `/v1/jobs`': only one that a target ran (409 for any other); `keepLog` as it was queued with      |
+| `GET /v1/history?since=<ms>` | the jobs that ended at or after `since`, and those that run or wait now                           |
+| `GET /v1/jobs/{id}/log`      | its log's end, or from byte `?from=N`; headers `x-log-from`, `x-log-next`, `x-log-done`           |
+| `GET /v1/pushed`             | what was pushed from here to its router, or why that can't be asked; `null` if it may not push    |
+|                              | (`?commit=<sha>`: its jobs and runs of that commit, for `wait`)                                   |
+| `GET /v1/pushed/{id}`        | one of those jobs, asked of the router; `/log?from=N` and `POST …/cancel` as for a job here       |
+| `POST /v1/config`            | change this machine's settings: `{"slots": 3, "keys": {"boat": null}}`, null for the default      |
+| `GET /v1/router`             | whose the pushes of its watched branches are, and how its standby is (`RouterView`, src/beats.ts) |
+|                              | (`POST`: the same, once its starter was asked now)                                                |
+| `POST /v1/dashboard`         | start the dashboard (once); its address with its key (`url`), and with a new ticket (`open`)      |
 
 The stream of `POST /v1/jobs` says `queued` (with the jobs ahead, and the lock it waits for), `waiting` when those
 change, `started` when the job has its slot, `ended` after its end is reported, and a `heartbeat` now and then. Closing it without an end

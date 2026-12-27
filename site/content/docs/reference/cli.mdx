@@ -9,7 +9,7 @@ This page lists every `towerline` command, its flags and their defaults. `towerl
 
 - **stdout and stderr.** Results go to stdout; messages, warnings and errors go to stderr. A script can read stdout and leave the rest to the terminal.
 - **`--json`.** Commands that take it print one JSON object on stdout, with a `schema` number. See [JSON output](/docs/reference/json-output).
-- **The agent.** `run`, `wait`, `history`, `stats`, `signals` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs`, `files`, `cancel` and `rerun` need an agent that runs, and exit 1 without one.
+- **The agent.** `run`, `wait`, `history`, `stats`, `signals`, `router` and `dashboard` start the agent when none runs. `ls` never does: with no agent, nothing runs or waits. `status`, `logs`, `files`, `cancel` and `rerun` need an agent that runs, and exit 1 without one.
 - **Naming a job.** `status`, `logs`, `files`, `cancel` and `rerun` take a job's id, or the start of it when only one id starts so. A start that matches several ids exits 2 and says how many: give more of it.
 
 ```sh
@@ -424,6 +424,22 @@ Given no code, it asks for it, or reads it from stdin when that isn't a terminal
 With a name, or an address (`mac`, `mac.example.ts.net`, `192.168.1.10`; with a port when it isn't 7433), it shows a number to type on the other machine, then asks whether that machine took it: only `y` joins. It needs a person at a terminal on both, and exits 1 when either says no, or after 2 minutes. See [how it is protected](/docs/targets/machine#how-the-connection-is-protected). It looks for that name on this network, then on Tailscale when this machine is on it (since 0.24.0; before, only a system that uses Tailscale's DNS knew those), then asks the system.
 
 To stop running that machine's jobs: `towerline config unset router`.
+
+## router
+
+Says whose the pushes of this machine's [watched branches](/docs/guides/watched-branches) are now: this machine's, or its standby's, a second agent that takes them over while this machine is asleep or off. Since 0.32.0.
+
+```sh
+towerline router [status] [--json]
+towerline router pause
+towerline router resume
+```
+
+`status` also says how the standby is (ready, being prepared, there for how long, or why it doesn't work), when its starter answered last, and which projects' pushes it doesn't hear, with the reason.
+
+`pause` has the standby take over no more, until `resume`. One that has the pushes just then finishes the jobs it runs first. What you chose is kept even when the starter doesn't answer: the command exits 1 then, and the starter is told as soon as it does.
+
+All three start the agent when none runs. With no standby set up, `status` says so, and the other two exit 1.
 
 ## agent
 

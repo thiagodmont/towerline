@@ -20,6 +20,7 @@ import { folder, ownFolder, paths } from "./paths.ts";
 import { pullRequest } from "./pulls.ts";
 import { rerun } from "./rerun.ts";
 import { roleOf, roleText } from "./role.ts";
+import { router } from "./router.ts";
 import { CLOUD_NAMES, cloudTargetNames, fullText, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import { Saving } from "./saving.ts";
@@ -134,6 +135,9 @@ Usage:
                                                         this code (asked for when you give none)
   towerline join <name>                                 the same with no code, while that machine waits: type
                                                         there the number this one shows
+  towerline router [status] [--json]                    whose the pushes of the watched branches are now, this
+                                                        machine's or its standby's, and how that one is
+  towerline router pause | resume                       its standby takes over no more; it does again
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)
@@ -177,6 +181,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "dashboard") return dashboard(args.slice(1), io, sys);
   if (first === "machines") return machines(args.slice(1), io, sys);
   if (first === "join") return joinRouter(args.slice(1), io, sys);
+  if (first === "router") return router(args.slice(1), io, sys);
   if (first === "config") return configure(args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);

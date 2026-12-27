@@ -68,6 +68,11 @@ towerline router pause | resume   # it takes over no more; it does again
 towerline router remove cloudflare
 ```
 
+- **`status` is what the agent knows** from the last beat's answer (`Beats.view`): whose the pushes are, how the standby is, and
+  which projects it doesn't hear: those that watch no branch, whose code host Towerline doesn't know, or whose settings can't be
+  read. An agent that has just started asks its starter first.
+- **`pause` and `resume` are kept in `starter.json`** (`paused`), and said with a beat at once. With no answer they stay kept, and
+  the next beat that is answered says them: the command says so, and exits 1.
 - Through Cloudflare's own command line (`wrangler`, signed in by its user), as the other providers are used through theirs.
 - The starter's code is in Towerline's program, so its version is this one's. The container gets the router's version.
 - The providers' keys have the same names there as here have by default (`CI_INSTABOX_KEY`, …), and GitHub's is `GH_TOKEN`: all are

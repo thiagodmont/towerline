@@ -1,0 +1,225 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Agent, startAgent } from "../src/agent.ts";
+import type { RouterView, StandbyView } from "../src/beats.ts";
+import { checkoutsOf, REPOSITORY_FILE } from "../src/checkout.ts";
+import { cli, EXIT } from "../src/cli.ts";
+import { AgentClient } from "../src/client.ts";
+import { paths } from "../src/paths.ts";
+import { routerText } from "../src/router.ts";
+import { hashOf } from "../src/starterapi.ts";
+import { realSystem } from "../src/system.ts";
+import { Told } from "./fixtures/told.ts";
+import { until } from "./until.ts";
+
+const KEY = "k".repeat(43);
+
+let dir: string;
+let told: Told;
+let agent: Agent | undefined;
+let old: ReturnType<typeof Bun.serve> | undefined;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "tl-router-"));
+  told = new Told(await hashOf(KEY));
+});
+afterEach(async () => {
+  await agent?.stop();
+  await old?.stop(true);
+  [agent, old] = [undefined, undefined];
+  await told.server.stop(true);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function router(...args: string[]) {
+  let out = "";
+  let err = "";
+  const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir } };
+  const code = await cli(["router", ...args], { out: (t) => (out += t), err: (t) => (err += t) }, sys);
+  return { code, out, err };
+}
+const starts = () => {
+  agent = startAgent({ dir, targets: [], branches: { self: ["false"], env: {} } });
+};
+const file = () => paths(dir).starter;
+const setUp = () => writeFileSync(file(), JSON.stringify({ address: told.address, key: KEY }), { mode: 0o600 });
+
+describe("towerline router", () => {
+  it("says that no standby is set up, and has none to pause", async () => {
+    starts();
+    expect(await router()).toEqual({
+      ...{ code: EXIT.ok, err: "", out: "pushes: this machine's\nstandby: none is set up\n" },
+    });
+    const { out, ...rest } = await router("status", "--json");
+    expect([rest, JSON.parse(out)]).toEqual([
+      { code: EXIT.ok, err: "" },
+      { schema: 1, takes: true, standby: null, hears: [], missing: [] },
+    ]);
+    for (const what of ["pause", "resume"])
+      expect(await router(what)).toEqual({
+        ...{ code: EXIT.error, out: "", err: "towerline router: no standby is set up from this machine\n" },
+      });
+  });
+
+  it("says how the standby is, once its starter was heard", async () => {
+    setUp();
+    told.answers = [{ prepared: { version: "9.9.9" } }];
+    starts();
+    // It asks for itself what the agent, which has just started, hasn't heard yet.
+    expect((await router()).out).toContain("\nstandby: ready, with Towerline 9.9.9\n");
+    await until("the pushes to be its", async () => (await router()).out.startsWith("pushes: this machine's\n"));
+    expect((await router("status")).out).toBe(
+      `pushes: this machine's\nstandby: ready, with Towerline 9.9.9\nstarter: ${told.address}, which answered 0 s ago\n`,
+    );
+  });
+
+  it("is as docs/samples shows it in JSON: scripts read it", async () => {
+    const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "router.json"), "utf8"));
+    setUp();
+    told.answers = [{ prepared: { version: "0.32.0" } }];
+    // A project that ran something here, and whose settings watch no branch.
+    const root = join(dir, "docs");
+    mkdirSync(join(root, ".towerline"), { recursive: true });
+    writeFileSync(join(root, ".towerline", "towerline.yml"), "jobs:\n  ci/check: { run: make }\n");
+    const its = checkoutsOf(paths(dir).checkouts, "docs", root);
+    mkdirSync(its, { recursive: true, mode: 0o700 });
+    writeFileSync(join(its, REPOSITORY_FILE), JSON.stringify({ project: "docs", root }));
+    starts();
+    const says = async () => JSON.parse((await router("--json")).out);
+    await until("the pushes to be its", async () => (await says()).takes);
+    const said = await says();
+    expect(said.standby.heard).toBeWithin(Date.now() - 60_000, Date.now() + 1);
+    expect(said.hears).toEqual([]);
+    expect({
+      ...said,
+      hears: sample.hears,
+      standby: { ...said.standby, address: sample.standby.address, heard: sample.standby.heard },
+    }).toEqual(sample);
+  });
+
+  it("knows of one that was set up a moment ago", async () => {
+    starts();
+    expect((await router()).out).toContain("none is set up");
+    setUp();
+    expect((await router()).out).toContain(`starter: ${told.address}, which answered`);
+  });
+
+  it("has it take over no more, and again, which its starter hears at once", async () => {
+    setUp();
+    starts();
+    expect(await router("pause")).toEqual({
+      ...{ code: EXIT.ok, out: "" },
+      err: "✓ The standby takes over no more, until `towerline router resume`\n",
+    });
+    expect(told.beats.at(-1)?.stand).toBe(false);
+    expect((await router()).out).toContain("standby: paused: ");
+    expect([JSON.parse(readFileSync(file(), "utf8")), statSync(file()).mode & 0o777]).toEqual([
+      { address: told.address, key: KEY, paused: true },
+      0o600,
+    ]);
+    expect(await router("resume")).toEqual({
+      ...{ code: EXIT.ok, out: "", err: "✓ The standby takes over again while this machine is away\n" },
+    });
+    expect(told.beats.at(-1)?.stand).toBe(true);
+    // One that is there goes once none of its jobs runs.
+    told.answers = [{ yours: false, standby: { since: 1 } }];
+    expect((await router("pause")).err).toContain("and what it did comes back once none of its jobs runs");
+  });
+
+  it("keeps it for a starter that doesn't answer, and says that it wasn't told", async () => {
+    setUp();
+    told.answers = [new Error("broken")];
+    starts();
+    const { code, err } = await router("pause");
+    expect([code, err]).toEqual([
+      EXIT.error,
+      expect.stringContaining("its starter doesn't know yet, and is told once"),
+    ]);
+    expect(JSON.parse(readFileSync(file(), "utf8")).paused).toBe(true);
+    // The next beat says it.
+    told.answers = [{}];
+    const client = new AgentClient(paths(dir).socket);
+    await client.request("POST", "/v1/router");
+    expect(told.beats.at(-1)?.stand).toBe(false);
+    expect((await client.request("DELETE", "/v1/router")).status).toBe(405);
+  });
+
+  it("says what it takes, and that an agent from before has to restart, or what it answers", async () => {
+    for (const args of [["add"], ["status", "more"], ["pause", "--json"], ["--all"]])
+      expect(await router(...args)).toEqual({
+        ...{ code: EXIT.usage, out: "" },
+        err: "towerline router: usage: towerline router [status] [--json] | router pause | router resume\n",
+      });
+    let answer = () => Response.json({ error: "no such endpoint" }, { status: 404 });
+    old = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: (request) =>
+        new URL(request.url).pathname === "/v1/agent"
+          ? Response.json({ schema: 1, pid: 1, version: "0.31.0" })
+          : answer(),
+    });
+    const says = async (text: string) =>
+      expect(await router()).toEqual({ code: EXIT.error, out: "", err: `towerline router: ${text}\n` });
+    await says("the agent is from before this: `towerline agent restart`");
+    answer = () => Response.json({ error: "no room" }, { status: 500 });
+    await says("no room");
+    answer = () => Response.json({}, { status: 500 });
+    await says("the agent answered 500");
+  });
+});
+
+describe("what it says of a standby", () => {
+  const NOW = 1_000_000_000;
+  const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
+    ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
+    ...{ prepared: { version: "1.2.3", why: null }, ...change },
+  });
+  const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
+    routerText({ schema: 1, takes: true, hears: [], missing: [], ...more, standby: standby(change) }, NOW);
+
+  it("is whose the pushes are", () => {
+    const pushes = (takes: boolean, wrong: string | null, stands: StandbyView["stands"] = null) =>
+      text({ wrong, stands }, { takes }).split("\n")[0];
+    expect(pushes(true, "no answer")).toBe("pushes: this machine's");
+    expect(pushes(false, null)).toBe("pushes: this machine's in a moment");
+    expect(pushes(false, null, { since: 1, why: null })).toBe(
+      "pushes: its standby's, and this machine's again in a minute",
+    );
+    expect(pushes(false, "no answer")).toBe(
+      "pushes: this machine's once its starter answers, or a minute after it doesn't",
+    );
+  });
+
+  it("is how it is now", () => {
+    const stands = { since: NOW - 300_000, why: null };
+    for (const [change, said] of [
+      [{}, "ready, with Towerline 1.2.3"],
+      [{ prepared: null }, "not ready yet: it is being prepared"],
+      [{ prepared: { version: "1.2.3", why: "no such\nversion" } }, "it can't start: no such?version"],
+      [{ paused: true }, "paused: it takes over no more, until `towerline router resume`"],
+      [
+        { paused: true, owes: true },
+        "paused: it takes over no more, until `towerline router resume`; what it did is on its way here",
+      ],
+      [{ owes: true }, "ready, with Towerline 1.2.3; what it did is on its way here"],
+      [{ stands, owes: true, paused: true }, "there for 5 min"],
+      [{ stands: { ...stands, why: "no\u001b[1mroom" } }, "there for 5 min, and it doesn't work: no?[1mroom"],
+      [{ wrong: "it answers 500", stands }, "not known: its starter doesn't answer (it answers 500)"],
+    ] as [Partial<StandbyView>, string][])
+      expect(text(change).split("\n")[1]).toBe(`standby: ${said}`);
+  });
+
+  it("is where its starter is, and which projects it doesn't hear", () => {
+    const missing = [{ project: "we\nb", why: "its settings can't be read now" }];
+    const hears = ["web", "a\npi"].map((project) => ({ project, repo: "" }));
+    expect(text({}, { hears, missing }).split("\n").slice(2)).toEqual([
+      "starter: https://its.example, which answered 20 s ago",
+      "hears: the pushes of web, a?pi",
+      "doesn't hear: those of we?b: its settings can't be read now",
+      "",
+    ]);
+    expect(text({ heard: null })).toContain("starter: https://its.example\n");
+    expect(text({ address: null, wrong: "it isn't JSON" })).not.toContain("starter: ");
+  });
+});

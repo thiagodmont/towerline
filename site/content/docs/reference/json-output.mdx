@@ -18,6 +18,7 @@ Several commands print JSON with `--json`, for scripts, the menu bar and coding 
 | `towerline signals --json` | The patterns that cost time, with the runs of each. |
 | `towerline jobs --json` | The project's jobs, sets, watched branches and `max_jobs`. |
 | `towerline config --json` | This machine's settings, and what the agent runs with. |
+| `towerline router --json` | Whose the pushes of the watched branches are, and how the standby is. Since 0.32.0. |
 | `towerline agent status --json` | Whether the agent runs, and what it says of itself. |
 
 Each prints one JSON object on one line on stdout. Messages still go to stderr, and the exit code is the command's (see [Command line](/docs/reference/cli#exit-codes)).
@@ -1105,6 +1106,43 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
   ]
 }
 ```
+
+</Accordion>
+<Accordion title="router --json">
+
+Whose the pushes of this machine's watched branches are now, and how its standby is, as the agent knows from the starter's last answer.
+
+```json
+{
+  "schema": 1,
+  "takes": true,
+  "standby": {
+    "address": "https://towerline-mac-4f9c.acme.workers.dev",
+    "paused": false,
+    "heard": 1798370000000,
+    "wrong": null,
+    "stands": null,
+    "owes": false,
+    "prepared": { "version": "0.32.0", "why": null }
+  },
+  "hears": [{ "project": "web", "repo": "https://github.com/acme/web.git" }],
+  "missing": [{ "project": "docs", "why": "its `towerline.yml` watches no branch (`watch:`)" }]
+}
+```
+
+| Field | Type | What it is |
+| ----- | ---- | ---------- |
+| `takes` | boolean | Whether new pushes are this machine's now. |
+| `standby` | object or `null` | Its standby, or `null` when none is set up. |
+| `standby.address` | string or `null` | Where its starter is. `null` when the file that says it can't be read. |
+| `standby.paused` | boolean | Whether it takes over no more (`towerline router pause`). |
+| `standby.heard` | number or `null` | When the starter answered last. `null`: not since this agent started. |
+| `standby.wrong` | string or `null` | Why the starter didn't answer, when it didn't the last time. |
+| `standby.stands` | object or `null` | When a standby is there: `since` when, and `why` it doesn't work, or `null`. |
+| `standby.owes` | boolean | Whether something of what the standby did isn't on this machine yet. |
+| `standby.prepared` | object or `null` | The `version` of Towerline it was prepared with, and `why` it can't start, or `null`. `null`: not yet. |
+| `hears[]` | array | The projects whose pushes the standby hears: each `project`, and its `repo`. |
+| `missing[]` | array | Those whose pushes it doesn't hear: each `project`, and `why`. |
 
 </Accordion>
 <Accordion title="agent status --json">
