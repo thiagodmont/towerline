@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { withoutGitEnv } from "../src/checkout.ts";
 import { cli } from "../src/cli.ts";
+import * as client from "../src/client.ts";
 import { AgentClient } from "../src/client.ts";
 import type { CodeHost, CommitStatus } from "../src/codehost.ts";
 import { Coming } from "../src/coming.ts";
@@ -356,24 +357,30 @@ jobs:
   it("queues nothing of a run that the standby doesn't take, and says so", async () => {
     committed(CI);
     const { queue } = start();
-    const refuses = spyOn(Coming.prototype, "add").mockImplementation(() => {
-      throw new Error("no space left on the disk");
-    });
+    const sha = Bun.spawnSync(["git", "-C", repo, "rev-parse", "HEAD"], { env: withoutGitEnv(process.env) });
     const { timeout } = AbortSignal;
     const limit = spyOn(AbortSignal, "timeout").mockImplementation((ms) => timeout.call(AbortSignal, ms / 20));
-    const ready = join(home, "ready.json");
-    detached = ready;
-    try {
-      const sha = Bun.spawnSync(["git", "-C", repo, "rev-parse", "HEAD"], { env: withoutGitEnv(process.env) });
+    detached = join(home, "ready.json");
+    const failsAs = async () => {
       const { code } = await towerline("run", "--job", "ci/box", "--commit", sha.stdout.toString().trim());
+      return { code, ...JSON.parse(readFileSync(detached, "utf8")), jobs: queue.list() };
+    };
+    const error = "the standby didn't take this run in time: nothing of it was queued";
+    const nothing = { code: RUN_EXIT.failed, error, jobs: [] };
+    try {
+      const refuses = spyOn(Coming.prototype, "add").mockImplementation(() => {
+        throw new Error("no space left on the disk");
+      });
+      expect(await failsAs()).toEqual(nothing);
       expect(refuses.mock.calls.length).toBeGreaterThan(1);
-      const error = "the standby didn't take this run in time: nothing of it was queued";
-      expect([code, JSON.parse(readFileSync(ready, "utf8"))]).toMatchObject([RUN_EXIT.failed, { error }]);
-      expect(queue.list()).toEqual([]);
+      refuses.mockRestore();
+      // Nor when it doesn't say what `local` is there, though it takes the run then.
+      const asks = spyOn(client, "ensureAgent").mockRejectedValue(new Error("it doesn't answer"));
+      expect(await failsAs()).toEqual(nothing);
+      asks.mockRestore();
     } finally {
       detached = "";
       limit.mockRestore();
-      refuses.mockRestore();
     }
   });
 

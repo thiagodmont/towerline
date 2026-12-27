@@ -1261,14 +1261,16 @@ export async function runList(
     // The agent knows of the run before it queues its first job: between two of them it isn't over, and once that agent is
     // gone the next one goes on with it. It is given a moment for it, git's included, and no more; but on a standby, which
     // may be gone at any time, nothing is queued of one that it doesn't know: the rest of its push would never run.
-    const enough = AbortSignal.any([stopping.signal, AbortSignal.timeout(stands ? KNOWN_MS : TELL_MS)]);
+    // Its folder says that it is one, not its agent, which may be too slow to: then which machine `local` is isn't known.
+    const onStandby = how !== undefined && existsSync(paths(dir).standby);
+    const enough = AbortSignal.any([stopping.signal, AbortSignal.timeout(onStandby ? KNOWN_MS : TELL_MS)]);
     const waited = new Promise((resolve) => enough.addEventListener("abort", resolve, { once: true }));
     if (signal === undefined && telling !== undefined) {
       const isKnown =
         how === undefined
           ? await Promise.race([tellToCome(), waited])
           : await telling.known({ jobs: toCome(), ...now() }, enough);
-      if (stands && isKnown === false && !stops()) {
+      if (onStandby && (known === undefined || isKnown === false) && !stops()) {
         say("the standby didn't take this run in time: nothing of it was queued");
         return RUN_EXIT.failed;
       }
