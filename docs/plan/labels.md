@@ -71,9 +71,8 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
   or it is canceled, and the command says which those are, as for a limit.
 - **In the slot of the job that started its run**, a job runs where that one does, so only that machine's labels count.
 - **A matrix for the user's machines only** runs this machine's entries, or, when only others have the labels, theirs.
-- **On a cloud's machine they are nothing**, to a run started there too: by a job's steps, or for an outside pull request, which
-  runs on GitHub's machine through a queue of its own, where it is `local` (`docs/plan/github.md` › Pull requests). No one labels
-  it, and every job with a label would be said as not run.
+- **Outside pull requests ignore them.** They run on GitHub's machine through a queue of its own, where it is `local`
+  (`docs/plan/github.md` › Pull requests): no one labels it, and every job with a label would be said as not run.
 - **An older agent** doesn't know labels, and would run the job on any machine. The run checks that the job it was queued
   as has them, as it does for locks, and leaves otherwise (125), saying to restart the agent. An older Towerline refuses the
   `towerline.yml`.

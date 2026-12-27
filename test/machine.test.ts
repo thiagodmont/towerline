@@ -1686,8 +1686,6 @@ sets:
         "it runs in its job's slot (web › holds), on this machine, which doesn't have the label `chrome`\n",
       ),
     });
-    // On a cloud's machine, where a job's steps start it, they are nothing.
-    expect((await towerline(["run", "--job", "checks/ui"], { ...inJob, TOWERLINE_TARGET: "github" })).code).toBe(0);
     mac.queue.leave(held.id);
     // The one that has them is away, as a router that just started has heard from none: it waits for it, and says so.
     await Promise.all([phone.stop(), mac.stop()]);

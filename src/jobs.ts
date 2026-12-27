@@ -28,7 +28,6 @@ import { sayOutside } from "./pulls.ts";
 import { NO_SLOTS } from "./role.ts";
 import {
   awayNotes,
-  CLOUD_NAMES,
   type Container,
   cloudTargetNames,
   GITHUB,
@@ -48,7 +47,6 @@ import {
   routingProblems,
   runsForOutside,
   TARGET_NAMES,
-  TARGET_VAR,
 } from "./routing.ts";
 import {
   type Background,
@@ -231,11 +229,11 @@ function containerOf(options: Options, routing: JobRouting, sys: System): Contai
 }
 
 /**
- * The labels a job needs of the machine that runs it: none in a run on a cloud's machine (a pull request of another's on
- * GitHub's, or a run that a job's steps start there), which no one labels.
+ * The labels a job needs of the machine that runs it: none in the run of an outside pull request, on GitHub's machine,
+ * which no one labels.
  */
 function labelsNeeded({ labels }: Pick<JobRouting, "labels">, { env }: Pick<System, "env">): string[] {
-  return [env[HERE_VAR], env[TARGET_VAR]].some((name) => name && CLOUD_NAMES.includes(name)) ? [] : labels;
+  return env[HERE_VAR] ? [] : labels;
 }
 
 /** Whether this machine has these labels, as far as its agent says. */

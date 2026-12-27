@@ -179,6 +179,18 @@ describe("a pull request's plan", () => {
     expect(summary).toContain("- `ci/local-only`: its targets (local) don't have `github`");
   });
 
+  it("plans the same whatever labels its jobs have: no one labels GitHub's machines", async () => {
+    project();
+    const plain = await planPull(repo, machine(), fork);
+    const labelled = SETTINGS.replace("[local, github] }", "[local, github], labels: [db] }").replace(
+      "{ on:",
+      "{ labels: [chrome], on:",
+    );
+    expect(labelled.match(/labels/g)).toHaveLength(2);
+    project(labelled);
+    expect(await planPull(repo, machine(), fork)).toEqual(plain);
+  });
+
   it("gives each version of a tool its jobs ask a machine of its own: never one version for all", async () => {
     project(
       "defaults: { targets: [github] }\n",
