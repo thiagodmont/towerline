@@ -1,6 +1,7 @@
 import { type PullRequest, repoUrl } from "./codehost.ts";
 import type { Given } from "./coming.ts";
 import type { Unopened } from "./folders.ts";
+import { labelList, labelsProblem } from "./labels.ts";
 import {
   type Again,
   type Job,
@@ -163,10 +164,10 @@ export type Event =
   | { event: "queued"; job: Job; ahead: Ahead[]; lock?: LockAhead; token: string }
   /**
    * Who it waits behind changed, or the lock it waits for (`lock`: nothing once it waits for none), or the targets that
-   * refuse to start it (`full`: while each that could take it does); or a target has it, whose provider is still to give
-   * it a machine (`asked`).
+   * refuse to start it (`full`: while each that could take it does), or the user's machines that alone could run it,
+   * by name, none of them there now (`away`); or a target has it, whose provider is still to give it a machine (`asked`).
    */
-  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead; full?: FullAt[]; asked?: AskedAt }
+  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead; full?: FullAt[]; away?: string[]; asked?: AskedAt }
   /**
    * It has its slot: run the command now. With `remote`, its target runs it (its job's `remote` says where): don't run
    * anything, wait for its end.
@@ -216,6 +217,8 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.maxJobs !== undefined && !isMaxJobs(b.maxJobs)) {
     return '`maxJobs` is an object of whole numbers from 1, by target (`{"instabox": 5}`)';
   }
+  const badLabels = b.labels === undefined ? undefined : labelsProblem(b.labels);
+  if (badLabels !== undefined) return badLabels;
   if (b.steps !== undefined && !isSteps(b.steps)) {
     return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
   }
@@ -248,6 +251,7 @@ export function parseRequest(body: unknown): JobRequest | string {
       ? {}
       : { locksOn: locksByTarget(b.locksOn) }),
     ...(b.maxJobs === undefined || Object.keys(b.maxJobs).length === 0 ? {} : { maxJobs: { ...b.maxJobs } }),
+    ...((b.labels as string[] | undefined)?.length ? { labels: labelList(b.labels as string[]) } : {}),
     ...(b.steps === undefined ? {} : { steps: b.steps }),
     ...(b.pushedBy === undefined ? {} : { pushedBy: b.pushedBy }),
     ...(b.again === undefined ? {} : { again: b.again }),

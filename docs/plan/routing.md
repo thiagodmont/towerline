@@ -98,12 +98,14 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   - A job doesn't say it waits behind its own run's jobs, only behind others'.
 - **`targets` says which provider, `runs-on` which system the job needs**: a `macos-latest` job never goes to a Linux
   cloud. On `local`, `runs-on` stays a notice (› Workflow jobs).
+- **`labels` says what the user's machine that runs it must have** (Chrome, a sign-in), by words their user gives those
+  machines (`docs/plan/labels.md`): never which machine.
 - **Credentials and limits** of a provider are the machine's (`config.json`), never in the repository. A cloud target
   needs a pushed commit: only a local job can run on the working tree.
 - **The choice doesn't assume it runs on this machine**: the same program is to run later as a cloud router with no
   local slots, where a computer is one more target, connected or not. Choosing a target takes the job, the settings
   and what each target says of its room, and nothing else (`schedule`, tested with no local target).
 - **A workflow job may go to any target the agent has**; a command runs only here, where its run is (`towerline run -- …`,
-  and a `run:` job of towerline.yml), but for a `run:` job that says `runs-on`, which the user's other machines run too
+  and a `run:` job of towerline.yml), but for a `run:` job that says `runs-on` or its own `labels`, which the user's other machines run too
   (› Your machines). A provider's machines take workflow jobs only. A target the agent doesn't have is refused by name
   before the job is queued (`towerline jobs` says so, and `--on here` runs it here once).

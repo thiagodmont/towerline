@@ -33,6 +33,7 @@ import {
   stillRun,
 } from "./jobs.ts";
 import { withoutKeys } from "./keys.ts";
+import { labelsNamed, lacking } from "./labels.ts";
 import { PUSH_WAIT_MS } from "./link.ts";
 import { LogFile, logOf, ownKept } from "./logs.ts";
 import {
@@ -136,6 +137,8 @@ export interface Options {
   locks?: string[];
   /** What it needs alone on one target only, by target: a job of the project's, as its settings say. */
   locksOn?: Record<string, string[]>;
+  /** What the user's machine that runs it must have, as its settings say (`labels:`). */
+  labels?: string[];
   /** A job of the project's workflows to run, `<workflow>/<job>` (then no command): `towerline run --job`. */
   job?: string;
   /** The jobs to run with it, each once, when `--job` is given more than once. */
@@ -745,6 +748,19 @@ export async function runHere(
       );
       return 2;
     }
+    // On the machine that job runs on: only what that one has counts (docs/plan/labels.md › Where it goes).
+    const has = (options.labels ?? []).length === 0 ? [] : await labelsHere(dir);
+    if (has === undefined) {
+      io.err("towerline run: couldn't ask the agent whether this machine has the labels it needs: not running it\n");
+      return RUN_EXIT.failed;
+    }
+    const without = lacking(options.labels, has);
+    if (parent !== "unknown" && without.length > 0) {
+      io.err(
+        `towerline run: it runs in its job's slot (${title(parent)}), on this machine, which doesn't have ${labelsNamed(without)}\n`,
+      );
+      return RUN_EXIT.failed;
+    }
     if (parent === "unknown") {
       io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
     }
@@ -777,6 +793,7 @@ export async function runHere(
     ...(options.locks === undefined ? {} : { locks: options.locks }),
     ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
     ...(options.maxJobs === undefined ? {} : { maxJobs: options.maxJobs }),
+    ...(options.labels === undefined ? {} : { labels: options.labels }),
     ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
     // Only for a target that may run it itself: on this machine, its run runs it.
     ...(options.steps === undefined || targetsAsked(options).every((t) => t === LOCAL)
@@ -830,6 +847,11 @@ export async function runHere(
     case "unlocked":
       io.err(
         `towerline run: the agent (Towerline ${held.version}) doesn't know ${held.some ? "locks for one target only" : "locks"}, and would run it without ${held.dropped.map((l) => `\`${l}\``).join(", ")}: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
+      );
+      return RUN_EXIT.failed;
+    case "unlabelled":
+      io.err(
+        `towerline run: the agent (Towerline ${held.version}) doesn't know labels, and would run it on a machine without ${labelsNamed(held.dropped)}: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
       );
       return RUN_EXIT.failed;
     case "left":
@@ -929,6 +951,8 @@ type Held =
       /** It knows locks, not those for one target. */
       some: boolean;
     }
+  /** The same of the labels it needs, by one from before labels: it could run on a machine that has none of them. */
+  | { kind: "unlabelled"; version: string; dropped: string[] }
   | { kind: "left"; signal: StopSignal }
   | { kind: "canceled"; replacedBy?: string };
 
@@ -1057,6 +1081,11 @@ async function hold(
           abort.abort();
           return { kind: "unlocked", version: await agentVersion(dir), dropped, some: anywhere.length === 0 };
         }
+        const unknown = lacking(request.labels, job.labels ?? []);
+        if (unknown.length > 0) {
+          abort.abort();
+          return { kind: "unlabelled", version: await agentVersion(dir), dropped: unknown };
+        }
         // One from before `max_jobs` drops it too: the job runs, said to be under no limit of its project's.
         if (request.maxJobs !== undefined && event.job.maxJobs === undefined) {
           io.err(
@@ -1085,12 +1114,19 @@ async function hold(
               : `the lock \`${printable(event.lock.name)}\`${event.lock.on === undefined ? "" : ` on ${printable(event.lock.on)}`}, behind ${describe([event.lock.by])}`;
         // Its targets refused to start one: who is before it is of no matter until one of them takes jobs again.
         const full = event.event === "waiting" && event.lock === undefined ? (event.full ?? []) : [];
-        const news = full.length === 0 ? behind : full.map(({ target, why }) => `${target}: ${why}`).join("\n");
+        // Nor is it, while the only machines that could run it aren't there.
+        const away = event.event === "waiting" && event.lock === undefined ? (event.away ?? []) : [];
+        const news =
+          full.length > 0
+            ? full.map(({ target, why }) => `${target}: ${why}`).join("\n")
+            : away.length > 0
+              ? awayText(away)
+              : behind;
         if (news !== "" && news !== told) {
           since ??= Date.now();
           const what = full.map((one) => printable(`\`${one.target}\` ${fullText(one, Date.now())}`)).join("; ");
           io.err(
-            `towerline run: waiting for ${full.length > 0 ? `room: ${what}` : event.lock === undefined ? `${turn}, behind ${behind}` : behind}\n`,
+            `towerline run: waiting for ${full.length > 0 ? `room: ${what}` : event.lock === undefined && away.length === 0 ? `${turn}, behind ${behind}` : news}\n`,
           );
         }
         told = news;
@@ -1442,6 +1478,17 @@ async function jobState(dir: string, id: string): Promise<Job | "ended" | "unkno
   } catch {
     return "unknown";
   }
+}
+
+/** The labels this machine has, as its agent says: nothing when it doesn't (it can't be asked, or doesn't know labels). */
+async function labelsHere(dir: string): Promise<string[] | undefined> {
+  const info = await new AgentClient(paths(dir).socket).info(2000).catch(() => undefined);
+  return info?.targets?.find((t) => t.name === LOCAL)?.labels;
+}
+
+/** The machines a job waits for, none of them there, in words: "mac, which is away", "mac or nas, which are away". */
+export function awayText(names: readonly string[]): string {
+  return `${names.map(printable).join(" or ")}, which ${names.length === 1 ? "is" : "are"} away`;
 }
 
 /** `sys` without a leftover TOWERLINE_JOB: what it runs isn't in the slot of a job that ended. */

@@ -2,6 +2,7 @@ import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Commits, commitInto, notACommit } from "./boxes.ts";
+import { type HasLabels, labelsNamed, lacking } from "./labels.ts";
 import { LOG_CAP } from "./logs.ts";
 import type { MachineView } from "./machines.ts";
 import {
@@ -213,13 +214,19 @@ export class MachineTarget implements Target, RunnersWork {
     return mostOf(this.#options.machines());
   }
 
+  get machines(): readonly HasLabels[] {
+    return haveOf(this.#options.machines());
+  }
+
   /** Whether a machine connected now can make a container. */
   get containers(): boolean {
     return canContain(this.#options.machines());
   }
 
   /** The same for the jobs of one repository: of the machines that may run them alone. */
-  forRepository(repo: string): Pick<Target, "systems" | "mostSlots" | "containers"> & { unavailable?: string } {
+  forRepository(
+    repo: string,
+  ): Pick<Target, "systems" | "mostSlots" | "containers" | "machines"> & { unavailable?: string } {
     const why = this.unavailable();
     if (why !== undefined) return { unavailable: why };
     const those = this.#options.machines().filter((m) => mayRun(m.projects, repo));
@@ -227,6 +234,7 @@ export class MachineTarget implements Target, RunnersWork {
     return {
       systems: this.#systemsOf((m) => mayRun(m.projects, repo)),
       mostSlots: mostOf(those),
+      machines: haveOf(those),
       ...(canContain(those) ? { containers: true } : {}),
     };
   }
@@ -251,12 +259,30 @@ export class MachineTarget implements Target, RunnersWork {
       if (contained && !known.some((m) => m.containers === true)) return "none of them can make the container it needs";
       return `none of them runs ${runsOn.join(", ")}${contained ? " in a container" : ""}`;
     }
-    if (able.some((m) => mayRun(m.projects, job.repo))) return undefined;
-    const those = job.steps?.container === undefined ? `run ${runsOn.join(", ")}` : "can make the container it needs";
-    return noneMayRun(job.repo as string, able.length === known.length ? "" : those);
+    const labels = job.labels ?? [];
+    const having = able.filter((m) => has(m, labels));
+    if (having.length === 0) return `none of them has ${labelsNamed(labels)}`;
+    if (having.some((m) => mayRun(m.projects, job.repo))) return undefined;
+    const those = [
+      ...(able.length === known.length
+        ? []
+        : [job.steps?.container === undefined ? `run ${runsOn.join(", ")}` : "can make the container it needs"]),
+      ...(labels.length === 0 ? [] : [`have ${labelsNamed(labels)}`]),
+    ];
+    return noneMayRun(job.repo as string, those.join(" and "));
   }
 
-  fits(job: Pick<Job, "weight" | "steps" | "repo">): boolean {
+  labelsFor({ labels: _, ...job }: JobRequest): readonly (readonly string[])[] {
+    if (this.refuses(job) !== undefined || this.unavailable() !== undefined) return [];
+    return this.#options.machines().flatMap((m) => (could(m, job) ? [m.labels ?? []] : []));
+  }
+
+  awaits(job: Placed): readonly string[] {
+    const able = this.#options.machines().filter((m) => could(m, job));
+    return able.some((m) => m.connected) ? [] : able.map((m) => m.name);
+  }
+
+  fits(job: Pick<Job, "weight" | "steps" | "repo" | "labels">): boolean {
     return this.#options.machines().some((m) => could(m, job));
   }
 
@@ -474,11 +500,16 @@ export class MachineTarget implements Target, RunnersWork {
     return goOn;
   }
 
-  /** A machine has other labels: the ask it holds, or else its next, is answered at once, as it hears them with that. */
+  /**
+   * A machine has other labels: the ask it holds, or else its next, is answered at once, as it hears them with that. A job
+   * that waited for them may go there now, and one it has already goes on.
+   */
   labelled(name: string): void {
     const answer = this.#asking.get(name)?.answer;
     if (answer === undefined) this.#untold.add(name);
     else answer(undefined);
+    for (const wake of this.#changed) wake();
+    this.#options.onRoom?.();
   }
 
   /** A machine has another name: what it runs, or was offered, is its still. */
@@ -576,9 +607,26 @@ export class MachineTarget implements Target, RunnersWork {
   }
 }
 
-/** Whether a machine could ever run a job: it runs the system asked for, with slots enough, and may run its project. */
-function could(machine: MachineView, { weight, steps, repo }: Pick<Job, "weight" | "steps" | "repo">): boolean {
+/** Whether a machine has all of a job's labels. */
+function has(machine: MachineView, labels: JobRequest["labels"]): boolean {
+  return lacking(labels, machine.labels ?? []).length === 0;
+}
+
+/** What each of these machines has, but for one that never said its system. */
+function haveOf(machines: readonly MachineView[]): HasLabels[] {
+  return machines.flatMap(({ system, labels }) => (system === null ? [] : [{ system, labels: [...(labels ?? [])] }]));
+}
+
+/**
+ * Whether a machine could ever run a job: it runs the system asked for, with slots enough, has its labels, and may run
+ * its project.
+ */
+function could(
+  machine: MachineView,
+  { weight, steps, repo, labels }: Pick<Job, "weight" | "steps" | "repo" | "labels">,
+): boolean {
   return (
+    has(machine, labels) &&
     machine.slots !== null &&
     machine.slots >= weightAway({ weight }) &&
     runs(machine, { steps }) &&

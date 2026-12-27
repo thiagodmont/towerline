@@ -433,6 +433,7 @@ async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { 
     usual = {},
     waits,
     full = {},
+    away = {},
   } = await answer<{ jobs: Job[] } & LsExtra>(client, "GET", "/v1/jobs?state=queued,running&usual=1&waits=1");
   const times = new Map(Object.entries(usual));
   const usualMs = times.get(job.id);
@@ -440,6 +441,7 @@ async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { 
   const wait = waitsAmong(info, jobs, waits).get(job.id);
   return {
     full: full[job.id] ?? [],
+    away: away[job.id] ?? [],
     ...(usualMs === undefined ? {} : { usualMs }),
     ...(startsAt === undefined ? {} : { startsAt }),
     ...(wait === undefined ? {} : { wait }),
@@ -798,9 +800,13 @@ function limitedText(name: string, { projects, mayPush, running, waiting }: Limi
 }
 
 /** What a machine's labels are now, and what they were when that is something else. */
-function labelledText({ name, labels, before }: Labelled): string {
+function labelledText({ name, labels, before, waiting }: Labelled): string {
   const were = labels.join() === before.join() ? "as before" : `before: ${labelsText(before)}`;
-  return `✓ ${name} has ${labelsText(labels)} now (${were})\n`;
+  return [
+    `✓ ${name} has ${labelsText(labels)} now (${were})`,
+    ...waiting.map((job) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``),
+    "",
+  ].join("\n");
 }
 
 /** What the agent says of a machine it made a code for. */

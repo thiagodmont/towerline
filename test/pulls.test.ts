@@ -405,7 +405,9 @@ describe("towerline pull-request", () => {
 
   it("runs this system's jobs, after those they need, as GitHub's machine to them", async () => {
     const upload = "      - uses: actions/upload-artifact@v7\n        with: { path: ran-test }\n";
-    project(SETTINGS, CI.replace("> ran-test\n", `> ran-test\n${upload}`));
+    // No one labels GitHub's machine: what a job needs of its project's own machines is nothing to it.
+    const labelled = SETTINGS.replace("[local, github] }", "[local, github], labels: [db] }");
+    project(labelled, CI.replace("> ran-test\n", `> ran-test\n${upload}`));
     agent = startAgent({ dir: home });
     const sys = machine({ platform: "linux" }, { GITHUB_EVENT_PATH: event(fork) });
     const ran = await towerline(sys, "pull-request", "run");

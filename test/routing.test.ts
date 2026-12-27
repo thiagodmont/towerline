@@ -333,6 +333,7 @@ describe("a project's routing", () => {
       skip: ["s"],
       sudo: true,
       locks: [],
+      labels: [],
     });
     expect(jobRouting(r, "ci/b")).toMatchObject({ targets: ["cloud"], weight: 1, sudo: false });
     expect(jobRouting(routing({}, {}), "ci/z")).toEqual({
@@ -343,6 +344,7 @@ describe("a project's routing", () => {
       skip: [],
       sudo: false,
       locks: [],
+      labels: [],
     });
     expect(jobRouting(routing({}, { "x/y": { run: "make" } }), "x/y").run).toBe("make");
   });

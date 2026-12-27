@@ -1,4 +1,5 @@
 import type { PullRequest } from "./codehost.ts";
+import { type HasLabels, labelsNamed, labelsProblem, lacking } from "./labels.ts";
 import { NO_SLOTS } from "./role.ts";
 import type { Container } from "./routing.ts";
 
@@ -14,7 +15,7 @@ export const FINAL: ReadonlySet<JobState> = new Set<EndState>(["passed", "failed
 
 /** Which state may follow which (docs/PLAN.md › Job states). */
 const NEXT: Record<JobState, readonly JobState[]> = {
-  queued: ["running", "canceled"],
+  queued: ["running", "failed", "canceled"],
   running: ["passed", "failed", "canceled", "lost"],
   passed: [],
   failed: [],
@@ -85,6 +86,11 @@ export interface JobRequest {
    * instabox: { max_jobs: 5 } }`): it waits for one of them to end rather than start there.
    */
   maxJobs?: Readonly<Record<string, number>>;
+  /**
+   * What the user's machine that runs it must have, all of them (docs/plan/labels.md): nothing to a cloud target, which
+   * runs it without. Sorted, each once; nothing when it names none.
+   */
+  labels?: readonly string[];
   /**
    * A workflow job's recipe, for a target that runs it itself (not `local`): what its step runner runs there
    * (`towerline steps`), the system it asks for, and the tools to set up first. Nothing for a command.
@@ -221,7 +227,7 @@ export interface StartTurn {
 }
 
 /** What a target is told of a job to say whether it has room for it. */
-export type Placed = Pick<Job, "id" | "weight" | "steps" | "repo">;
+export type Placed = Pick<Job, "id" | "weight" | "steps" | "repo" | "labels">;
 
 /**
  * A place a job can run: this machine, and later a cloud provider. Every target answers the same questions, so the
@@ -231,7 +237,7 @@ export interface Target {
   /** Its name, as jobs list it ("local"). */
   readonly name: string;
   /** Whether it could ever run `job`, with nothing else running on it. */
-  fits(job: Pick<Job, "weight" | "steps" | "repo">): boolean;
+  fits(job: Pick<Job, "weight" | "steps" | "repo" | "labels">): boolean;
   /**
    * Whether it has room for `job` now, while `running` (the jobs it was given that haven't ended) run on it. `ahead`:
    * the jobs that wait for it already, told only to a target of several machines (`severalMachines`).
@@ -262,6 +268,15 @@ export interface Target {
   readonly mostSlots?: number | undefined;
   /** For a target of several machines, whether one of them can make a container for a job now. */
   readonly containers?: boolean;
+  /** For a target of several machines, what each it knows has: its system, and its labels. */
+  readonly machines?: readonly HasLabels[];
+  /**
+   * For the user's own machines, the labels of each that could run this job but for those it names. A target without it
+   * is a cloud's, to which they are nothing.
+   */
+  labelsFor?(job: JobRequest): readonly (readonly string[])[];
+  /** For a target of several machines, those that could run a job, by name, when none of them is there now. */
+  awaits?(job: Placed): readonly string[];
   /** What it is called in a message, when its name isn't a word the project's settings may have used. */
   readonly called?: string;
   /** Why it won't run this job (one it can't run as it is: a commit not pushed), or nothing when it will. */
@@ -269,9 +284,9 @@ export interface Target {
   /** Why it can't run any job now (its login is missing), or nothing when it can: said at once, from what it checked last. */
   unavailable?(): string | undefined;
   /** What it is for the jobs of one repository (`Job.repo`), when it doesn't take every one's. */
-  forRepository?(
-    repo: string,
-  ): Pick<Target, "systems" | "mostSlots" | "containers"> & { /** Why it can't run them now. */ unavailable?: string };
+  forRepository?(repo: string): Pick<Target, "systems" | "mostSlots" | "containers" | "machines"> & {
+    /** Why it can't run them now. */ unavailable?: string;
+  };
   /** Checks again whether it can run jobs (`unavailable`): the agent asks now and then. */
   check?(): Promise<void>;
   /**
@@ -355,6 +370,8 @@ export class LocalTarget implements Target {
   #slots: number;
   /** This machine's system. */
   readonly systems: readonly string[];
+  /** The labels it has now. */
+  readonly #labels: () => readonly string[];
   readonly #hooks: LocalHooks;
   readonly #runs = new Map<string, Status>();
 
@@ -362,11 +379,13 @@ export class LocalTarget implements Target {
     name = "local",
     slots = 1,
     platform = process.platform,
+    labels = () => [],
     ...hooks
-  }: { name?: string; slots?: number; platform?: string } & LocalHooks = {}) {
+  }: { name?: string; slots?: number; platform?: string; labels?: () => readonly string[] } & LocalHooks = {}) {
     this.name = name;
     this.#slots = slotCount(slots);
     this.systems = systemsOf(platform);
+    this.#labels = labels;
     this.#hooks = hooks;
   }
 
@@ -378,6 +397,21 @@ export class LocalTarget implements Target {
   /** Gives it another number of slots. With fewer, what runs goes on: nothing more starts until there is room. */
   resize(slots: number): void {
     this.#slots = slotCount(slots);
+  }
+
+  /** The labels its user gave it (docs/plan/labels.md). */
+  get labels(): readonly string[] {
+    return this.#labels();
+  }
+
+  /** A job that needs what this machine doesn't have passes it over, as if it weren't there. */
+  refuses(job: Pick<JobRequest, "labels">): string | undefined {
+    const without = lacking(job.labels, this.labels);
+    return without.length === 0 ? undefined : `this machine doesn't have ${labelsNamed(without)}`;
+  }
+
+  labelsFor(job: Pick<Job, "weight">): readonly (readonly string[])[] {
+    return this.fits(job) ? [this.labels] : [];
   }
 
   /** With no slots, this machine only routes: it takes no job, and those that list other targets go there. */
@@ -531,6 +565,8 @@ export function invalid(request: JobRequest, targets: readonly Target[]): string
   for (const target of [undefined, ...Object.keys(request.locksOn ?? {})]) {
     if (new Set(locksAt(request, target)).size > MAX_LOCKS) return `a job names at most ${MAX_LOCKS} locks`;
   }
+  const wrong = labelsProblem(request.labels ?? []);
+  if (wrong !== undefined) return wrong;
   if (request.targets.length === 0) return "a job needs at least one target";
   if (new Set(request.targets).size !== request.targets.length) return "a job lists a target twice";
   for (const name of request.targets) {

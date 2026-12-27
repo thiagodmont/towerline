@@ -470,7 +470,8 @@ export function archsNamed(runsOn: readonly string[]): Set<string> {
 
 /**
  * Whether a machine runs what a job asks for. A workflow job's labels are what one runner must have, all of them; a
- * command's are what it may run on: any of the systems it names, and any of the processors, when it names some.
+ * command's are what it may run on: any of the systems it names, and any of the processors, when it names some. One that
+ * names no system runs on any (its own `labels` say what it needs).
  */
 export function suits(
   { runsOn, command }: { runsOn: readonly string[]; command?: true },
@@ -478,7 +479,7 @@ export function suits(
 ): boolean {
   const archs = archsNamed(runsOn);
   if (archs.size > 0 && (machine.arch === null || !archs.has(machine.arch))) return false;
-  if (command) return systemsNamed([...runsOn]).has(machine.system);
+  if (command) return runsOn.length === 0 || systemsNamed([...runsOn]).has(machine.system);
   return archs.size <= 1 && runsOnSystems([...runsOn], [machine.system]);
 }
 

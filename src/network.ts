@@ -198,6 +198,9 @@ export class Network {
   #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
   /** The routers it is leaving: what ran for them is being stopped, and said so. */
   readonly #unlinking = new Set<Promise<void>>();
+  /** The labels its router says this machine has, as kept: known while it is away too. */
+  #said: readonly string[] = [];
+  readonly #onLabels: () => void;
 
   constructor(options: {
     paths: Paths;
@@ -220,6 +223,8 @@ export class Network {
     follow?: (listen: string) => Promise<unknown>;
     /** Whether this machine doesn't have this address now (`isGone`). */
     gone?: (host: string) => boolean;
+    /** Hears that this machine's own labels may be others now. */
+    onLabels?: () => void;
     holdMs?: number;
     retryMs?: number;
     listenAgainMs?: number;
@@ -239,6 +244,7 @@ export class Network {
       gateway,
       follow,
       gone,
+      onLabels,
       listenAgainMs = 30_000,
       ...rest
     } = options;
@@ -256,6 +262,7 @@ export class Network {
     this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
     this.#follow = follow;
     this.#gone = gone ?? isGone;
+    this.#onLabels = onLabels ?? (() => {});
     this.#strangers = new Strangers(say);
     this.#options = { ...rest, listenAgainMs };
   }
@@ -272,6 +279,11 @@ export class Network {
     // Chosen (`config set listen`): not where it started, nor followed.
     const chosen = this.#began && !this.#following;
     this.#began = true;
+    if (before.router !== router || again) {
+      const kept = router === undefined ? undefined : readRouter(this.#p.router);
+      this.#said = (kept?.address === router && kept?.labels) || [];
+    }
+    this.#onLabels();
     if (before.listen !== listen) await this.#relisten(chosen);
     if (before.router !== router || again) {
       await this.#unlink();
@@ -289,6 +301,11 @@ export class Network {
     return name ?? (router === undefined ? this.#known().free(this.#ownName) : this.#ownName);
   }
 
+  /** The labels this machine has: as its settings give them, or as its router says. */
+  get labels(): readonly string[] {
+    return this.#config.router === undefined ? (this.#config.labels ?? []) : this.#said;
+  }
+
   /** Connects to the router, whose jobs run here from now. */
   #connect(router: RouterFile): void {
     const { retryMs } = this.#options;
@@ -299,6 +316,11 @@ export class Network {
       say: this.#say,
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
       kept: ({ name, addresses, mayPush, labels }) => {
+        // Not one that was left meanwhile.
+        if (this.#link?.link === link) {
+          this.#said = labels ?? [];
+          this.#onLabels();
+        }
         try {
           const kept = readRouter(this.#p.router);
           if (kept?.key === router.key)

@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import type { PullRequest } from "./codehost.ts";
 import type { Given, RunBegan, RunKept } from "./coming.ts";
+import { labelList } from "./labels.ts";
 import {
   type Again,
   type EndState,
@@ -147,6 +148,8 @@ const MIGRATIONS: readonly string[] = [
    alter table runs add column repo text;`,
   // The file its agent kept it in last (`KeptIn`).
   `create table kept_in (inode text not null, mark text not null);`,
+  // What the user's machine that runs a job must have (JSON: a list of labels), or nothing.
+  `alter table jobs add column labels text;`,
 ];
 
 interface Row {
@@ -167,6 +170,7 @@ interface Row {
   steps: string | null;
   remote: string | null;
   max_jobs: string | null;
+  labels: string | null;
   given: string | null;
   pushed_by: string | null;
   again: string | null;
@@ -188,7 +192,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, given, pushed_by, again, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, labels, given, pushed_by, again, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -212,6 +216,7 @@ function toJob(row: Row): Job {
     ...(row.steps === null ? {} : { steps: JSON.parse(row.steps) as Steps }),
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
+    ...(row.labels === null ? {} : { labels: JSON.parse(row.labels) as string[] }),
     ...(row.given === null ? {} : { given: row.given }),
     ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
     ...(row.again === null ? {} : { again: JSON.parse(row.again) as Again }),
@@ -314,10 +319,11 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, given, pushed_by, again, command, weight, targets, state,
-                           created_at)
+                           locks, locks_on, steps, max_jobs, labels, given, pushed_by, again, command, weight, targets,
+                           state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $given, $pushed_by, $again, $command, $weight, $targets, 'queued', $now)`,
+                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $pushed_by, $again, $command, $weight, $targets,
+                 'queued', $now)`,
       )
       .run({
         id,
@@ -339,6 +345,10 @@ export class Store {
           request.maxJobs === undefined || Object.keys(request.maxJobs).length === 0
             ? null
             : JSON.stringify(request.maxJobs),
+        labels:
+          request.labels === undefined || request.labels.length === 0
+            ? null
+            : JSON.stringify(labelList(request.labels)),
         given: request.given ?? null,
         pushed_by: request.pushedBy ?? null,
         again: request.again === undefined ? null : JSON.stringify(request.again),
@@ -661,7 +671,7 @@ export class Store {
   }
 
   /**
-   * Ends a running job (or cancels a queued one), with the command's exit code when there is one, the newer job that
+   * Ends a running job (or cancels a queued one, or fails it when no machine could ever run it), with the command's exit code when there is one, the newer job that
    * replaced it when one did, what its run measured of its command, and why it never ran when it didn't.
    */
   end(
