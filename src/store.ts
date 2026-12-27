@@ -477,13 +477,14 @@ export class Store {
 
   /**
    * Whether a job of this repository ran (or runs, or waits) for this commit: a canceled one doesn't count, but for one that
-   * waits for its run to go on.
+   * waits for its run to go on (`openRuns`).
    */
   hasCommit(commit: string, repo: string): boolean {
     const row = this.#db
       .query(
         `select 1 from jobs where commit_sha = $commit and repo = $repo and dirty = 0
-           and (state != 'canceled' or (cut = 1 and run in (select id from runs where ended_at is null))) limit 1`,
+           and (state != 'canceled' or (cut = 1 and run in (select id from runs where ended_at is null and how is not null)))
+         limit 1`,
       )
       .get({ commit, repo });
     return row !== null;

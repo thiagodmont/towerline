@@ -77,7 +77,11 @@ export class Unfinished {
 
   /** Runs that came from another agent (`takeBack`), whose processes are there; and those that ended for now (`rests`). */
   add(ids: readonly string[]): void {
-    for (const id of ids) for (const run of this.#o.store.openRuns(id)) this.#runs.set(id, run);
+    for (const id of ids) {
+      // The process this agent started for it ended too, or isn't its own any more: it is looked at again.
+      this.#started.delete(id);
+      for (const run of this.#o.store.openRuns(id)) this.#runs.set(id, run);
+    }
   }
 
   /** Whether a run is still to be finished, or about to be. */
@@ -103,7 +107,8 @@ export class Unfinished {
       const its = this.#o.store.jobsOfRun(run.id);
       const goes = new Set(its.filter((job) => !FINAL.has(job.state)).map((job) => job.id));
       const cut = lastOf(its).filter((job) => job.cut);
-      const away = [...new Set(cut.flatMap((job) => this.#o.away?.(job) ?? []))];
+      // Any other than one that rests goes on in a moment, maybe with jobs that wait for no machine.
+      const away = run.rests ? [...new Set(cut.flatMap((job) => this.#o.away?.(job) ?? []))] : [];
       const jobs: JobToCome[] = [
         ...cut.map(({ name, targets }) => ({ name, targets: [...targets], after: [] })),
         ...run.jobs,
@@ -181,10 +186,7 @@ export class Unfinished {
         // It says its own end, once an agent heard of it: not over, and not there, it never began.
         if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
         // It went on, and ended for now: it is looked at as such from here on (`add`).
-        if (this.#o.away !== undefined && store.openRuns(id)[0]?.rests) {
-          this.#started.delete(id);
-          return;
-        }
+        if (this.#o.away !== undefined && store.openRuns(id)[0]?.rests) return;
         const why = lastLine(err) || `it ended with ${code}`;
         const since = failed?.since ?? now;
         const next = (this.#o.now ?? Date.now)() + AGAIN_MS;
