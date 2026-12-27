@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { hostOf } from "./codehost.ts";
 import type { Copy, GivenBack } from "./copy.ts";
 import { Holding } from "./holding.ts";
 import type { MachineView } from "./machines.ts";
@@ -110,6 +111,17 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
   };
 }
 
+/** The projects whose pushes no standby hears, and why. */
+export function missingOf({ now, before, never, none }: Listed): RouterView["missing"] {
+  const saying = (why: string) => (project: string) => ({ project, why });
+  const strange = [...now, ...before].filter(({ repo }) => repo === undefined || hostOf(repo) === undefined);
+  return [
+    ...none.map(saying("its `towerline.yml` watches no branch (`watch:`)")),
+    ...strange.map(({ project }) => project).map(saying("Towerline doesn't know its code host")),
+    ...never.map(saying("its settings can't be read now")),
+  ];
+}
+
 /** What a starter answered, checked as far as it is used here. Throws when it isn't that. */
 function parseAnswer(text = ""): Answer {
   const wrong = new Error("what answers there isn't a starter");
@@ -120,7 +132,7 @@ function parseAnswer(text = ""): Answer {
     throw wrong;
   }
   if (!isObject(value) || value.schema !== 1) throw wrong;
-  const { yours, round, heads, parcel, standby } = value;
+  const { yours, round, heads, parcel, standby, prepared } = value;
   if (typeof yours !== "boolean" || !Number.isSafeInteger(round)) throw wrong;
   if (heads !== undefined && !(isObject(heads) && Object.values(heads).every((its) => headsOf(its) !== undefined)))
     throw wrong;
@@ -129,7 +141,35 @@ function parseAnswer(text = ""): Answer {
     if (typeof id !== "string" || !Array.isArray(logs) || !logs.every((job) => typeof job === "string")) throw wrong;
   }
   if (standby !== undefined && !(isObject(standby) && Number.isFinite(standby.since))) throw wrong;
+  if (prepared !== undefined && !(isObject(prepared) && typeof prepared.version === "string")) throw wrong;
   return value as unknown as Answer;
+}
+
+/** What `towerline router status` says of a router's standby (`GET /v1/router`). */
+export interface RouterView {
+  schema: 1;
+  /** Whether new pushes of the watched branches are this machine's now. */
+  takes: boolean;
+  /** Its standby, or null when none was set up. */
+  standby: StandbyView | null;
+  /** This machine's projects whose pushes a standby doesn't hear, and why. */
+  missing: { project: string; why: string }[];
+}
+
+export interface StandbyView {
+  /** Where its starter is, or null when `starter.json` can't be read. */
+  address: string | null;
+  paused: boolean;
+  /** When the starter answered last (ms since 1970), or null: not since this agent started. */
+  heard: number | null;
+  /** Why the last beat wasn't answered, or null when it was. */
+  wrong: string | null;
+  /** Since when one stands in for this router, and why it doesn't work when it doesn't; or null when none does. */
+  stands: { since: number; why: string | null } | null;
+  /** Whether something of what it did isn't here yet. */
+  owes: boolean;
+  /** The version of Towerline that it was prepared for last, and why it can't start when it can't; null: not yet. */
+  prepared: { version: string; why: string | null } | null;
 }
 
 export interface BeatsOptions {
@@ -159,6 +199,11 @@ export class Beats {
   #holding: Holding | undefined;
   /** What the starter answered last. */
   #last: Answer | undefined;
+  /** When that was, and why the last beat wasn't answered, when it wasn't. */
+  #heard: number | undefined;
+  #wrong: string | undefined;
+  /** Those who wait for the next beat that begins to be over. */
+  #waiting: (() => void)[] = [];
   /** What was taken in last: said with each beat, as any may be lost. */
   #took: string | undefined;
   /** Since when each new head lies here (`LET_LIE_MS`). */
@@ -213,7 +258,9 @@ export class Beats {
     while (!this.#stopped) {
       const next = Promise.withResolvers<void>();
       this.#next = next;
+      const waiting = this.#waiting.splice(0);
       const wait = await this.#beat();
+      for (const heard of waiting) heard();
       const timer = setTimeout(next.resolve, wait / (this.#o.pace ?? 1));
       timer.unref?.();
       await next.promise;
@@ -226,9 +273,34 @@ export class Beats {
     this.#next.resolve();
   }
 
+  /** Says what it says now, and resolves once that was answered, or wasn't: what changed counts from then on. */
+  async asks(): Promise<void> {
+    if (this.#stopped) return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#waiting.push(resolve);
+    this.soon();
+    await promise;
+  }
+
+  /** What there is to say of its standby: none, when none was set up. */
+  view(): StandbyView | null {
+    if (this.#holding === undefined) return null;
+    const { standby, parcel, prepared, yours } = this.#last ?? {};
+    return {
+      address: this.#at?.address ?? null,
+      paused: this.#at?.paused === true,
+      heard: this.#heard ?? null,
+      wrong: this.#wrong ?? null,
+      stands: standby === undefined ? null : { since: standby.since, why: standby.why ?? null },
+      owes: yours === false || standby !== undefined || (parcel !== undefined && parcel.id !== this.#took),
+      prepared: prepared === undefined ? null : { version: prepared.version, why: prepared.why ?? null },
+    };
+  }
+
   stop(): void {
     this.#stopped = true;
     this.soon();
+    for (const heard of this.#waiting.splice(0)) heard();
   }
 
   #now(): number {
@@ -249,6 +321,9 @@ export class Beats {
     if (at?.address !== this.#at?.address || at?.key !== this.#at?.key) {
       this.#holding = at === undefined ? undefined : new Holding();
       this.#took = undefined;
+      this.#last = undefined;
+      this.#heard = undefined;
+      this.#wrong = undefined;
     }
     if (at === undefined) this.#holding = undefined;
     this.#at = at;
@@ -278,6 +353,9 @@ export class Beats {
       const answer = parseAnswer(await this.#ask(at, "beat", ANSWER_MS, JSON.stringify(beat)));
       if (this.#stopped) return 0;
       this.#last = answer;
+      // By the computer's own clock: it is for a person to read.
+      this.#heard = Date.now();
+      this.#wrong = undefined;
       this.#tell(answer);
       if (holding.answered(asked, answer)) void this.#adopt(holding, asked, answer);
       if (answer.parcel !== undefined) void this.#take(at, answer.parcel);
@@ -286,6 +364,7 @@ export class Beats {
       // From when it asked: one that doesn't answer at all keeps it waiting no longer than one that refuses.
       const wait = Math.max(0, asked + holding.unanswered() - this.#now());
       const why = (error as Error).message;
+      this.#wrong = why;
       if (holding.alone(this.#now()) && !this.#stopped)
         this.#once(
           "starter",

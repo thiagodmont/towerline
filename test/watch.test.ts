@@ -251,27 +251,30 @@ describe("the heads that another Towerline dealt with", () => {
     const w = watching();
     await w.pass();
     const web = { project: "web", root, repo: origin, watch: { main: "pre-push" } };
-    expect(await w.list()).toEqual({ now: [web], before: [], never: ["odd"] });
+    expect(await w.list()).toEqual({ now: [web], before: [], never: ["odd"], none: [] });
     expect([await w.rootOf(origin), await w.rootOf("none")]).toEqual([root, undefined]);
     // Its settings are being written as the heads come.
     writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
     const head = await push(elsewhere, { "a.txt": "a" });
     await w.adopt({ [origin]: { main: head } });
     await w.pass();
-    expect(await w.list()).toEqual({ now: [], before: [web], never: ["odd"] });
+    expect(await w.list()).toEqual({ now: [], before: [web], never: ["odd"], none: [] });
     expect(await w.rootOf(origin)).toBeUndefined();
     expect(headsKept(readSeen(paths(home).watched), web)).toEqual({ main: head });
     // An agent that starts now knows it not at all.
     const { never, ...others } = await watching().list();
-    expect([others, never.sort()]).toEqual([{ now: [], before: [] }, ["odd", "web"]]);
+    expect([others, never.sort()]).toEqual([{ now: [], before: [], none: [] }, ["odd", "web"]]);
     writeFileSync(join(root, SETTINGS_FILE), SETTINGS);
     await w.pass();
     expect([starts, readSeen(paths(home).watched)]).toEqual([[], { [`${root}\nmain`]: head }]);
     // One that watches none any more isn't one that can't be read, and isn't what it was before that when it is.
     writeFileSync(join(root, SETTINGS_FILE), SETTINGS.slice(0, SETTINGS.indexOf("watch:")));
-    expect(await w.list()).toEqual({ now: [], before: [], never: ["odd"] });
+    expect(await w.list()).toEqual({ now: [], before: [], never: ["odd"], none: ["web"] });
     writeFileSync(join(root, SETTINGS_FILE), "watch: main\n");
     expect((await w.list()).before).toEqual([]);
+    // One whose folder is gone watches none either, and isn't one to speak of.
+    rmSync(root, { recursive: true });
+    expect(await w.list()).toEqual({ now: [], before: [], never: ["odd"], none: [] });
   });
 
   it("are taken on for each folder of a repository, also the one that can't be read now", async () => {

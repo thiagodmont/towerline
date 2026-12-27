@@ -2,13 +2,22 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AboutRouter, Beats, type BeatsOptions, LET_LIE_MS, readStarter, standsForOf } from "../src/beats.ts";
+import {
+  type AboutRouter,
+  Beats,
+  type BeatsOptions,
+  LET_LIE_MS,
+  missingOf,
+  readStarter,
+  standsForOf,
+} from "../src/beats.ts";
 import type { GivenBack } from "../src/copy.ts";
 import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
 import { type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
 import { hashOf, starterApi } from "../src/starterapi.ts";
 import { type Listed, WATCHED, type Watched } from "../src/watch.ts";
+import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
 
 const KEY = "k".repeat(43);
@@ -60,7 +69,13 @@ describe("what a standby would need", () => {
       ...{ name: "mac", system: "darwin", arch: "arm64", slots: 2, containers: null, labels: ["chrome"], here: true },
       ...{ projects: null, ...change },
     }) as MachineView;
-  const listed = (now: Watched[], more: Partial<Listed> = {}): Listed => ({ now, before: [], never: [], ...more });
+  const listed = (now: Watched[], more: Partial<Listed> = {}): Listed => ({
+    now,
+    before: [],
+    never: [],
+    none: [],
+    ...more,
+  });
   const about = (change: Partial<AboutRouter> = {}): AboutRouter => ({
     ...{ machines: [machine()], containers: true, targets: ["instabox"], seen: {}, watched: listed([]), ...change },
   });
@@ -116,41 +131,27 @@ describe("what a standby would need", () => {
 /** Whether it has a standby: one that has any head, then. */
 const has = async (its: Beats) => (await its.elsewhere(HEAD, REPO, async () => true)) === true;
 
-/** What a starter answers a router, one after the other: the last again and again. */
-class Told {
-  readonly beats: Beat[] = [];
-  answers: (Partial<Answer> | Error)[] = [{}];
-  parcels: Record<string, string> = {};
-  /** What is asked for, but the beats. */
-  readonly asked: string[] = [];
-  readonly server: ReturnType<typeof Bun.serve>;
-
-  constructor(hash: string) {
-    const starter = {
-      hear: async (beat: Beat) => {
-        this.beats.push(beat);
-        const answer = (this.answers.length > 1 ? this.answers.shift() : this.answers[0]) as Partial<Answer> | Error;
-        if (answer instanceof Error) throw answer;
-        return { schema: 1, yours: true, round: 0, ...answer } as Answer;
-      },
-      parcel: async (id: string) => this.parcels[id],
-      log: async (id: string, job: string) => this.parcels[`${id}/${job}`],
-    } as unknown as Starter;
-    const api = starterApi(starter, hash);
-    this.server = Bun.serve({
-      ...{ hostname: "127.0.0.1", port: 0, error: () => new Response("no\n", { status: 500 }) },
-      fetch: (request) => {
-        const { pathname } = new URL(request.url);
-        if (pathname !== "/beat") this.asked.push(pathname);
-        return api(request);
-      },
+describe("the projects that no standby hears", () => {
+  it("are those that watch nothing, whose code host isn't known, or whose settings can't be read", () => {
+    const its = (project: string, repo: string | undefined): Watched => ({
+      ...{ project, root: `/${project}`, repo, watch: { main: "all" } },
     });
-  }
-
-  get address(): string {
-    return `http://127.0.0.1:${this.server.port}`;
-  }
-}
+    const missing = missingOf({
+      now: [its("web", REPO), its("far", "https://git.example/a/b.git")],
+      before: [its("slow", REPO), its("own", undefined)],
+      ...{ never: ["shut"], none: ["quiet"] },
+    });
+    const host = "Towerline doesn't know its code host";
+    expect(missing).toEqual([
+      { project: "quiet", why: "its `towerline.yml` watches no branch (`watch:`)" },
+      ...[
+        { project: "far", why: host },
+        { project: "own", why: host },
+      ],
+      { project: "shut", why: "its settings can't be read now" },
+    ]);
+  });
+});
 
 describe("a router's beats", () => {
   let told: Told;
@@ -233,6 +234,51 @@ describe("a router's beats", () => {
     expect(its.takes).toBe(false);
   });
 
+  it("say how its standby is, as the last answer has it", async () => {
+    const none = starts();
+    await none.asks();
+    expect(none.view()).toBeNull();
+    none.stop();
+    at();
+    const its = starts();
+    const { address } = told;
+    const quiet = { address, paused: false, heard: null, wrong: null, stands: null, owes: false, prepared: null };
+    expect(its.view()).toEqual(quiet);
+    const before = Date.now();
+    // Each is asked at once, and is over once it was answered.
+    const view = async (answer: Partial<Answer> | Error) => {
+      told.answers = [answer];
+      await its.asks();
+      return its.view();
+    };
+    const well = await view({});
+    expect(well?.heard).toBeWithin(before, Date.now() + 1);
+    const heard = { ...quiet, heard: expect.any(Number) };
+    expect(well).toEqual(heard);
+    const stands = { since: 5, why: null };
+    expect(await view({ yours: false, standby: { since: 5 } })).toEqual({ ...heard, stands, owes: true });
+    const why = "no room";
+    const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", why } });
+    expect(broken).toEqual({ ...heard, stands: { since: 5, why }, owes: true, prepared: { version: "1.2.3", why } });
+    // It has gone, and what it did isn't taken in yet; then it is.
+    told.parcels = { w1: "{}" };
+    const parcel = { id: "w1", logs: [] };
+    expect(await view({ parcel, prepared: { version: "1.2.3" } })).toEqual({
+      ...{ ...heard, owes: given.length === 0, prepared: { version: "1.2.3", why: null } },
+    });
+    await until("it to be taken in", () => its.view()?.owes === false);
+    // What it said last isn't forgotten as it goes silent.
+    const wrong = expect.stringContaining("it answers 500");
+    expect(await view(new Error("broken"))).toEqual({ ...heard, wrong, prepared: { version: "1.2.3", why: null } });
+    at({ paused: true });
+    expect(await view({})).toEqual({ ...heard, paused: true });
+    writeFileSync(file(), "{");
+    const unread = { ...heard, address: null, wrong: expect.stringContaining("isn't JSON") };
+    expect(await view({})).toEqual(unread);
+    its.stop();
+    await its.asks();
+  });
+
   it("have it leave the pushes to a standby, say so once, and take none for an answer that came before", async () => {
     at();
     let letGo = () => {};
@@ -267,6 +313,7 @@ describe("a router's beats", () => {
       [{ heads: { [REPO]: { main: "x" } } }, "isn't a starter"],
       [{ parcel: { id: "w0", logs: [1] } }, "isn't a starter"],
       [{ standby: {} }, "isn't a starter"],
+      [{ prepared: {} }, "isn't a starter"],
     ] as unknown as [Partial<Answer>, string][]) {
       told.answers = [answer];
       const its = starts();

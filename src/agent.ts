@@ -15,7 +15,7 @@ import {
   type RunBefore,
   type ServiceName,
 } from "./api.ts";
-import { Beats, type BeatsOptions, standsForOf } from "./beats.ts";
+import { Beats, type BeatsOptions, missingOf, type RouterView, standsForOf } from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -387,6 +387,10 @@ export function startAgent({
       ...saved,
     });
     let lookAtBranches = () => {};
+    /** What there is to say of the branches it watches: nothing, until it watches any. */
+    let routerView = async (_ask: boolean): Promise<RouterView> => ({
+      ...{ schema: 1, takes: standing?.takes !== false, standby: null, missing: [] },
+    });
     const standing =
       standsFor === undefined || saving === undefined
         ? undefined
@@ -846,6 +850,7 @@ export function startAgent({
           stop: (restart) => leaveWhenEmpty({ why: "asked", restart }),
           dashboard: openDashboard,
           configure,
+          router: (ask) => routerView(ask),
           network,
           addMachine,
           limitMachine,
@@ -985,8 +990,8 @@ export function startAgent({
             }),
       });
       watcher = its;
-      if (standsFor === undefined)
-        beats = new Beats({
+      if (standsFor === undefined) {
+        const said = new Beats({
           ...{ file: p.starter, version: VERSION, say, ...starterTimes },
           standsFor: async (containers) =>
             standsForOf({
@@ -1003,6 +1008,12 @@ export function startAgent({
           takeBack,
           onHolds: () => lookAtBranches(),
         });
+        beats = said;
+        routerView = async (ask) => {
+          if (ask) await said.asks();
+          return { schema: 1, takes: said.takes, standby: said.view(), missing: missingOf(await its.list()) };
+        };
+      }
       const look = () => {
         if (stopping || leaving !== undefined || !takes()) return;
         // Told to take no more meanwhile, that it stopped is news.
@@ -1177,6 +1188,8 @@ interface Context {
   dashboard: () => { url: string; open: string };
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
   configure: (change: unknown) => Promise<ConfigView>;
+  /** Whose what is pushed is, and how its standby is (`/v1/router`): once its starter was asked now, with `ask`. */
+  router: (ask: boolean) => Promise<RouterView>;
   /** The machines that share this queue (`/v1/machines`). */
   network: { view(): MachinesView } & Pick<
     Network,
@@ -1267,6 +1280,10 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     } catch (error) {
       return json(changeStatus(error), { error: (error as Error).message });
     }
+  }
+  if (path === "/v1/router") {
+    if (method !== "GET" && method !== "POST") return notAllowed("GET, POST");
+    return json(200, await ctx.router(method === "POST"));
   }
   if (path === "/v1/machines") {
     if (method === "GET") return json(200, ctx.network.view());
