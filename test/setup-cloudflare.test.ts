@@ -294,6 +294,8 @@ describe("towerline router add cloudflare", () => {
       project,
       repo: `git@github.com:acme/${project}.git`,
     }));
+    // What a repository says of itself is no answer about a limit.
+    const theirs = { permissions: { push: true }, description: "Rate limit middleware" };
     const refused = () =>
       Response.json({ message: "Resource not accessible by personal access token" }, { status: 403 });
     account.answers = (method, url) => {
@@ -301,6 +303,7 @@ describe("towerline router add cloudflare", () => {
       if (url.includes("/acme/api/branches")) return refused();
       if (url.endsWith("/acme/theirs")) return Response.json({ permissions: { push: false, pull: true } });
       if (method === "POST" && url.includes("/acme/docs/statuses/")) return refused();
+      if (url.endsWith("/acme/site")) return Response.json(theirs);
       return undefined;
     };
     const { code, err } = await add();
@@ -344,9 +347,18 @@ describe("towerline router add cloudflare", () => {
     expect(first.err).toEndWith(`It doesn't hear those of web: ${why}\n`);
     // One that is kept is known to lack it before.
     delete env.CI_GITHUB_KEY;
+    view.hears = [{ project: "api", repo: "git@github.com:acme/api.git" }];
     const { code, err } = await add();
     expect([code, err.split(why).length]).toEqual([EXIT.ok, 2]);
-    expect(err).toContain(`  not those of web: ${why}`);
+    expect(err).toContain(`It hears the pushes of acme/api\n  not those of web: ${why}`);
+    // Good for none, it would stay so.
+    view.hears = [];
+    const { files } = theWorker();
+    expect(await add()).toMatchObject({
+      code: EXIT.error,
+      err: expect.stringContaining(`the standby needs another GitHub token (\`CI_GITHUB_KEY\`): web: ${why}`),
+    });
+    expect(theWorker().files).toEqual(files);
   });
 
   it("asks for a token for the owner of the most repositories, and says whose it isn't for", async () => {

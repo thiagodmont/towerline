@@ -95,7 +95,8 @@ export async function tryToken(api: GitHubApi, repos: readonly string[], starts:
   /** The status of an answer that says whether it may: any other says nothing of the token. */
   const asks = async (says: readonly number[], ...request: Parameters<GitHubApi["request"]>): Promise<Answer> => {
     const answer = await api.request(...request);
-    if (!says.includes(answer.status) || /rate limit/i.test(answer.body))
+    // Only a refusal says that it is for the limit: any other answer may have those words in what it is asked for.
+    if (!says.includes(answer.status) || (answer.status === 403 && /rate limit/i.test(answer.body)))
       throw new Error(`GitHub answers ${answer.status} to what the token may do`);
     return answer;
   };

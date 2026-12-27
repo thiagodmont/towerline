@@ -164,9 +164,14 @@ interface Kept {
   repositories: string[];
   /**
    * For which version a container was prepared last, by which sending, when, how often in a row that failed, and why the last
-   * time; and what its keys were good for, for which repositories.
+   * time; and what its keys were good for as they were tried last: with these repositories, when `tried`.
    */
-  prepared?: NonNullable<Answer["prepared"]> & { repositories: string[]; at: number; failed: number };
+  prepared?: NonNullable<Answer["prepared"]> & {
+    repositories: string[];
+    at: number;
+    failed: number;
+    tried: boolean;
+  };
 }
 
 /** A copy as it is kept: its heads are apart, as the router needs them first. */
@@ -315,7 +320,7 @@ export class Starter {
       if (kept.leftover) return kept;
       if (!away && !isPrepared(kept, this.#host.sent, now)) return kept;
       if (!away) await this.#host.wake(kept.heard + SILENT_MS);
-      if (!away || !kept.stand) return undefined;
+      if (!away || !kept.stand || heard(kept, this.#host.sent).length === 0) return undefined;
       // What the last one gave back, and the router never asked for, is gone on with.
       const last = kept.parcels.at(-1);
       const again = last?.given === false ? last : undefined;
@@ -367,6 +372,7 @@ export class Starter {
       const keys = tried ?? last?.keys;
       kept.prepared = {
         ...{ version, repositories, sent, at: this.#host.now(), failed: why === undefined ? 0 : before + 1 },
+        tried: tried !== undefined,
         ...(why === undefined ? {} : { why }),
         ...(keys === undefined ? {} : { keys }),
       };
@@ -387,10 +393,10 @@ export class Starter {
     if (isBack) return;
     const standsFor = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
     const theirs = await this.#heads(kept);
-    const repositories = standsFor.repositories.map((one) => ({
-      ...one,
-      heads: { ...one.heads, ...theirs[one.repo] },
-    }));
+    const its = heard(kept, host.sent);
+    const repositories = standsFor.repositories
+      .filter(({ repo }) => its.includes(repo))
+      .map((one) => ({ ...one, heads: { ...one.heads, ...theirs[one.repo] } }));
     const from = copy === undefined ? undefined : (JSON.parse((await host.read(copy)) as string) as KeptCopy);
     await host.start(kept.version);
     const load = {
@@ -498,6 +504,15 @@ export class Starter {
 }
 
 /**
+ * The router's repositories but those that the keys aren't enough for, as they were tried last: a standby may watch one of them
+ * all the same, and run its pushes, whose statuses it can't post.
+ */
+function heard({ repositories, prepared }: Kept, sent: string): string[] {
+  const lacks = prepared?.sent === sent ? (prepared.keys?.lacks ?? {}) : {};
+  return repositories.filter((repo) => !Object.hasOwn(lacks, repo));
+}
+
+/**
  * Whether there is nothing to prepare now: no standby is wanted, or the last look at it was for this version and these
  * repositories, by this sending of the starter, not long ago.
  */
@@ -505,9 +520,9 @@ function isPrepared({ stand, version, repositories, prepared }: Kept, sent: stri
   if (!stand) return true;
   if (prepared?.version !== version || prepared.sent !== sent) return false;
   if (JSON.stringify(prepared.repositories) !== JSON.stringify(repositories)) return false;
-  const { at, failed, keys } = prepared;
+  const { at, failed, keys, tried } = prepared;
   // What a key may do is changed elsewhere, and nothing says so here.
-  const isWell = keys !== undefined && Object.keys(keys.lacks).length === 0;
+  const isWell = tried && Object.keys(keys?.lacks ?? {}).length === 0;
   const often = isWell ? PREPARE_MS : MOST_PREPARE_AGAIN_MS;
   return now - at < (failed === 0 ? often : Math.min(PREPARE_AGAIN_MS * 2 ** (failed - 1), MOST_PREPARE_AGAIN_MS));
 }

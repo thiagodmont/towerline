@@ -102,7 +102,7 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
             ? "its standby's, and this machine's again in a minute"
             : "this machine's in a moment"
     }`,
-    `standby: ${standbyText(standby, now)}`,
+    `standby: ${standbyText(standby, now, hears.length === 0)}`,
     ...(address === null
       ? []
       : [`starter: ${address}${heard === null ? "" : `, which answered ${ago(now - heard)} ago`}`]),
@@ -128,7 +128,7 @@ function tokenText(left: number): string {
   return `its GitHub token ${when}${next}`;
 }
 
-function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now: number): string {
+function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now: number, isDeaf: boolean): string {
   if (wrong !== null) return `not known: its starter doesn't answer (${printable(wrong)})`;
   if (stands !== null) {
     const there = `there for ${ago(now - stands.since)}`;
@@ -138,5 +138,5 @@ function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now
   if (paused) return `paused: it takes over no more, until \`towerline router resume\`${gives}`;
   if (prepared === null) return `not ready yet: it is being prepared${gives}`;
   if (prepared.why !== null) return `it can't start: ${printable(prepared.why)}${gives}`;
-  return `ready, with Towerline ${printable(prepared.version)}${gives}`;
+  return `ready, with Towerline ${printable(prepared.version)}${isDeaf ? ", but it hears no push" : ""}${gives}`;
 }

@@ -287,7 +287,6 @@ describe("what a container starts from", () => {
     await hours(20);
     expect(host.tried).toHaveLength(1);
     await hours(5);
-    // It is there all the same: it takes over, though it hears nothing.
     expect(router.last?.prepared).toEqual({ version: "1.0.0", sent: "s1", keys: expired });
     const { length } = host.tried;
     host.keys = { lacks: {}, ends: 9 };
@@ -295,16 +294,79 @@ describe("what a container starts from", () => {
     expect([host.tried.length, keys()]).toEqual([length + 1, { lacks: {}, ends: 9 }]);
     await hours(20);
     expect(host.tried).toHaveLength(length + 1);
-    // What was known stays so while it can't be asked.
+    // What was known stays so while it can't be asked, which is tried each hour.
     its.failing.tries = 1;
-    await hours(10);
+    await hours(4.5);
     expect([host.tried.length, keys()]).toEqual([length + 2, { lacks: {}, ends: 9 }]);
+    await hours(5.5);
+    expect([host.tried.length, keys()]).toEqual([length + 7, { lacks: {}, ends: 9 }]);
     // Not with another sending, which may have other keys: until that is known it is asked each hour.
     host.sent = "s2";
     its.putAway();
     await hours(5.5);
     expect(router.last?.prepared).toEqual({ version: "1.0.0", sent: "s2" });
-    expect(host.tried).toHaveLength(length + 8);
+    expect(host.tried).toHaveLength(length + 13);
+  });
+
+  it("is no standby's for what its keys aren't enough for, as they were tried last", async () => {
+    const its = await world();
+    const { host, router } = its;
+    const API = "https://github.com/acme/api.git";
+    const told: string[][] = [];
+    const { run } = host;
+    host.run = (args, input, ms) => {
+      if (args[1] === "load")
+        told.push(JSON.parse(input).standsFor.repositories.map((one: { repo: string }) => one.repo));
+      return run.call(host, args, input, ms);
+    };
+    const away = async () => {
+      router.sleeps();
+      const commit = its.push();
+      await its.time.pass(60 * MINUTE);
+      router.wakes();
+      await its.time.pass(5 * MINUTE);
+      return its.outside.started.get(commit);
+    };
+    host.keys = { lacks: { [API]: "it doesn't have it" } };
+    router.also.push(API);
+    await its.time.pass(3 * MINUTE);
+    expect([await away(), told]).toEqual([["standby"], [[REPO]]]);
+    // With none left there would be nothing to do there: its pushes wait for the router.
+    host.keys = { lacks: { [REPO]: "it is expired", [API]: "it is expired" } };
+    await its.time.pass(61 * MINUTE);
+    const { started } = host;
+    expect([await away(), host.started, router.last?.standby]).toEqual([["router"], started, undefined]);
+    // Of another sending nothing is known: it may have other keys.
+    host.sent = "s2";
+    its.failing.tries = 1;
+    await its.time.pass(5 * MINUTE);
+    expect([await away(), told]).toEqual([["standby"], [[REPO], [REPO, API]]]);
+  });
+
+  it("is tried again in an hour when its keys couldn't be, with what was known of them until then", async () => {
+    const its = await world();
+    const { host, router } = its;
+    const API = "https://github.com/acme/api.git";
+    const lacks = { [REPO]: "it is expired" };
+    host.keys = { lacks };
+    await its.time.pass(25 * 60 * MINUTE);
+    its.failing.tries = 1;
+    router.also.push(API);
+    await its.time.pass(3 * MINUTE);
+    expect([host.tried.at(-1), router.last?.prepared?.keys]).toEqual([[REPO, API], { lacks }]);
+    its.failing.tries = 0;
+    host.keys = { lacks: { [API]: "it doesn't have it" } };
+    await its.time.pass(62 * MINUTE);
+    expect(router.last?.prepared?.keys).toEqual(host.keys);
+    // Good for all as they were tried last, and then others are watched: it isn't good for those too.
+    host.keys = { lacks: {} };
+    await its.time.pass(62 * MINUTE);
+    its.failing.tries = 1;
+    router.also.push("https://github.com/acme/docs.git");
+    await its.time.pass(3 * MINUTE);
+    const { length } = host.tried;
+    await its.time.pass(3 * 61 * MINUTE);
+    expect(host.tried).toHaveLength(length + 3);
   });
 
   it("is seen to at once when the router has other repositories", async () => {

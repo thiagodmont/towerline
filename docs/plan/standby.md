@@ -102,8 +102,9 @@ own in it. The router is the one who asks, always:
   which version it was made last and, when it wasn't, why (`prepared`): without that no one would know before the computer is
   away.
 - **The keys are tried with it** (`Host.tries`, TOW-112), for the same reason: a token ends, is revoked, or doesn't have a
-  repository that is watched since. Each hour while it isn't enough, and at once when the router's repositories are others. The
-  answer says for which repositories it isn't enough, why, and when it ends, and the router's `missing` has them.
+  repository that is watched since. Each hour while it isn't enough or GitHub didn't say, and at once when the router's
+  repositories are others. The answer says for which it isn't enough, why, and when it ends (the router's `missing`). A standby
+  isn't told of those, and none starts when it is enough for none.
 
 ### What it runs
 

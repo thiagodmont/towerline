@@ -452,9 +452,11 @@ Run `add cloudflare` again after an upgrade, or to change a key: what you don't 
 
 `remove cloudflare` waits until the standby has ended its jobs and given back what it did, then deletes all that `add` made: the Worker, its containers and their snapshots. `--force` doesn't wait, and what wasn't given back is lost. If something can't be deleted it says so, and running it again goes on from there.
 
+All of them start the agent when none runs. With no standby set up, `status` says so, and `pause`, `resume` and `remove` exit 1.
+
 ### The standby's GitHub token
 
-The standby tries its token once a day, and each hour while something is missing. `status` says when the token ends, and which projects' pushes the standby can't hear with it:
+The standby tries its token once a day, and each hour while something is missing. `status` says when the token ends, and which projects' pushes the standby can't hear with it. Those wait for this machine, and when there are no others, the standby doesn't start:
 
 ```text
 doesn't hear: those of api: the standby's GitHub token isn't enough: it doesn't have it, or its user may not push to it
@@ -464,8 +466,6 @@ its GitHub token ends in 6 d: make another, and `towerline router add cloudflare
 - **It ends, or was revoked.** A fine-grained token always has an end, unless you choose none: 366 days with the link that `add` gives, 30 with GitHub's own form. Make another, and run `towerline router add cloudflare` with it, typed or in `CI_GITHUB_KEY`. The other keys stay as they are.
 - **You watch another repository.** Give the token that one too, on GitHub: under **Settings** > **Developer settings** > **Personal access tokens** > **Fine-grained tokens**, edit it and add the repository. The token itself stays the same, and the standby sees it within an hour.
 - **Your repositories have several owners** (you and an organization, or two). A fine-grained token is for the repositories of one owner. `add` gives the link for the owner of the most of them, and the pushes of the others wait for this machine. An organization may have to approve the token first.
-
-All of them start the agent when none runs. With no standby set up, `status` says so, and `pause`, `resume` and `remove` exit 1.
 
 ## agent
 

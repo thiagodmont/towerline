@@ -158,6 +158,9 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     const token = given.GH_TOKEN;
     const starts = clouds.includes(GITHUB);
     const view = token === undefined ? now : await heardWith(token, all, starts, options.fetcher);
+    // The one that is there is known to be good for none of it.
+    if (view.hears.length === 0)
+      throw new Error(`the standby needs another GitHub token (\`${TOKEN_VAR}\`): ${nothingToRun(view)}`);
     const names = keys.map(({ name }) => name).filter((name) => name in given || there.includes(name));
     // GitHub's machines are a cloud too, and its token is their key.
     if (names.length < 2 && !starts)
