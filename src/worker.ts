@@ -46,12 +46,27 @@ const CHUNK = 128 * 1024;
 /** The largest outputs a job may give. */
 const MOST_OUTPUTS = 1024 * 1024;
 
+/** A job that isn't run here, however often it is tried, and why. `state`: how it ends then, when it didn't fail. */
+export class Refusal extends Error {
+  constructor(
+    message: string,
+    readonly state?: "canceled",
+  ) {
+    super(message);
+  }
+}
+
 /** What a worker asks its router for a job it has. */
 export interface RouterSide {
   /** Reports on a job. Throws when the router doesn't answer, or not as one would. */
   report(id: string, body: { at: number; log: string; ended?: SaidEnd }): Promise<Answer>;
   /** Writes a job's commit, as a git bundle, to a file. */
   bundle(id: string, to: string, signal: AbortSignal): Promise<void>;
+  /**
+   * What to run for it, worked out from its commit's checkout, `work`, when what was said with the job isn't to be gone by (a
+   * standby's, `src/ownjob.ts`).
+   */
+  recipe?(id: string, work: string): Promise<Pick<GivenJob, "spec" | "container">>;
 }
 
 export interface WorkerOptions {
@@ -150,9 +165,11 @@ export class Worker {
     this.#runs.set(job.id, run);
     const reported = this.#report(run);
     const done = this.#run(run)
-      .catch((error: unknown) => {
-        this.#say(run, `it couldn't run on ${this.#o.name()}: ${(error as Error).message}`);
-        return { exitCode: null } as SaidEnd;
+      .catch((error: unknown): SaidEnd => {
+        const { message } = error as Error;
+        if (!(error instanceof Refusal)) this.#say(run, `it couldn't run on ${this.#o.name()}: ${message}`);
+        else this.#say(run, `${this.#o.name()} doesn't run it: ${message}`);
+        return { exitCode: null, ...(error instanceof Refusal && error.state ? { state: error.state } : {}) };
       })
       .then(async (ended) => {
         run.ended = ended;
@@ -225,6 +242,10 @@ export class Worker {
     }, limitMs);
     try {
       ended = await this.#steps(run, here.id, () => clearTimeout(limit));
+    } catch (error) {
+      // In this machine's own list too it is one that was canceled, and didn't fail.
+      if (error instanceof Refusal && error.state === "canceled") this.#stop(run);
+      throw error;
     } finally {
       clearTimeout(limit);
       run.here = undefined;
@@ -253,6 +274,7 @@ export class Worker {
         await this.#o.router.bundle(job.id, bundle, signal);
         break;
       } catch (error) {
+        if (error instanceof Refusal && !signal.aborted) throw error;
         if (tries === 3 && !signal.aborted) throw new Error(`its commit didn't come: ${(error as Error).message}`);
         await this.#wait(Math.min(1000, this.#o.reportMs), signal);
       }
@@ -274,24 +296,25 @@ export class Worker {
     rmSync(bundle, { force: true });
     // Git says there where the commit came from, a path of this machine: nothing to a job.
     rmSync(join(work, ".git", "FETCH_HEAD"), { force: true });
+    const { spec: steps, container } = (await this.#o.router.recipe?.(job.id, work)) ?? job;
     const [spec, result, files] = ["spec.json", "result.json", "files"].map((name) => join(folder, name)) as [
       string,
       string,
       string,
     ];
     // In a container when it asks for one, which is made and removed there: there is no other way for it.
-    const contained: ContainSpec | undefined = job.container && {
-      container: job.container,
+    const contained: ContainSpec | undefined = container && {
+      container,
       share: job.weight / Math.max(1, this.#o.slots()),
       folder: work,
-      steps: job.spec,
+      steps,
       result,
       files,
     };
-    writeFileSync(spec, JSON.stringify(contained ?? { ...job.spec, result, files }), { mode: 0o600 });
+    writeFileSync(spec, JSON.stringify(contained ?? { ...steps, result, files }), { mode: 0o600 });
     if (signal.aborted) return over();
-    const steps = contained === undefined ? "steps" : "contain";
-    const code = await this.#spawn(run, [...this.#o.self, steps, spec], work, here);
+    const how = contained === undefined ? "steps" : "contain";
+    const code = await this.#spawn(run, [...this.#o.self, how, spec], work, here);
     // What is left to do is Towerline's, and isn't counted in how long the job ran.
     ran();
     if (this.#left) return { exitCode: code, state: "lost" };
