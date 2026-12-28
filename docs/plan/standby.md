@@ -47,10 +47,15 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 - **What the starter answers is good for less than that**: 105 seconds from when the router asked, by the clock that goes on
   as a computer sleeps. So the router stops taking pushes before the starter calls it away, and one that slept finds that its
   time ran out before it does anything.
-- **Back, it waits a minute** before it takes new pushes again: a sleeping laptop wakes for a moment now and then. The
-  standby is told to take none with its next look, as the one under way may last 20 seconds more. Silent again within the
-  minute, the standby goes on.
-- **After that minute new pushes are the router's**, once the standby said that it takes no more. With that answer come the
+- **Back, it waits a minute** before it takes new pushes again: a Mac that sleeps with its lid closed wakes for 45 seconds every
+  few minutes. Until then the standby goes on as if nothing were (TOW-118): when it took none in that minute, two merges waited
+  2.5 and 5 minutes for their first status, on the first evening with the lid closed (2026-12-27). Two wakes may be less than
+  the 2 minutes apart, so 75 seconds of silence begin that minute anew, for 5 minutes at most: a router that is there every
+  2 minutes has its pushes then. What the router holds goes by the 2 minutes still: one that misses two beats keeps its
+  pushes. A standby whose container has to be started again just then does give its work back at a moment's wake, and the
+  next one starts after 2 minutes: that is rare, and left so.
+- **After that minute new pushes are the router's**, once the standby said that it takes no more: it is told so with its next
+  look, as the one under way may last 20 seconds more, so it takes about a minute and a half in all. With that answer come the
   heads the standby dealt with, which the router takes on before it looks at any branch. Each time a standby begins to take
   pushes is a **round**, with a number: the router says which one it has the heads of, so that a word of it from before it
   slept, come late, changes nothing.

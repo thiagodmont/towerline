@@ -9,7 +9,7 @@ A small program in that account notices that your computer is away. Cloudflare c
 
 ## What it does
 
-- **It takes over by itself.** Two minutes after your computer was last there, new pushes are the standby's. A minute after it is back, they are your computer's again. Only one of the two takes new pushes at a time.
+- **It takes over by itself.** Two minutes after your computer was last there, new pushes are the standby's. A minute or two after it is back, they are your computer's again: a laptop that wakes for a moment in its sleep doesn't count. Only one of the two takes new pushes at a time.
 - **It hears the branches you [watch](/docs/guides/watched-branches)**, on GitHub. Any push to one of them counts: a merge on GitHub, one from another computer, a colleague's. Their jobs run on your clouds, for your money, as they run on your computer while it is there.
 - **It runs their jobs on your cloud targets**, with the commit's own settings, and posts the same statuses on the commit.
 - **It gives everything back.** Once your computer has returned and the standby's last job on a cloud has ended, all of it comes at once: the jobs, their logs and their results are in `towerline ls`, `history` and the dashboard, as if they had run from there. Until then the standby follows the jobs that still run, and starts no other. What you push meanwhile runs from your computer.
