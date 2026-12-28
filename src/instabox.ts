@@ -33,6 +33,38 @@ export const STATUS_SCRIPT = statusScript(BOX_DIR);
 export const CANCEL_SCRIPT = cancelScript(BOX_DIR);
 
 /**
+ * Takes the workspace's shared folder off a box, before anything of a job's commit is there (docs/plan/boxes.md): on a
+ * paid plan each box has it, to read and to write, and `create` has no way to leave it out. First the program
+ * that mounts it, so that nothing does from then on, as it may come a moment after the box; then the folder; and it is
+ * looked at until it stays gone. It never deletes what is in it. `root` is where a test has all of these.
+ */
+export const folderOff = (
+  root = "",
+) => `there() { awk '$2 ~ "^${root}/insta_" || $3 ~ /^fuse\\.(volume|drive)$/ { print $2 }' ${root}/proc/mounts; }
+program='[/]instabox (volume|drive) '
+gone=0
+for _ in $(seq 1 50); do
+  sudo -n rm -f ${root}/usr/local/bin/instabox
+  if [ ! -e ${root}/usr/local/bin/instabox ] && [ -z "$(there)" ] && ! pgrep -f "$program" >/dev/null; then
+    gone=$(( gone + 1 ))
+    [ "$gone" -lt 3 ] || break
+  else
+    gone=0
+    there | while read -r at; do sudo -n umount -l "$at"; done
+    sudo -n pkill -KILL -f "$program"
+  fi
+  sleep 0.2
+done
+if [ "$gone" -lt 3 ]; then
+  echo "towerline: your workspace's shared folder couldn't be taken off this box, so the job doesn't run on it"
+  exit 1
+fi
+# Where it was: a job that looks for it finds nothing, not an empty folder of the box's own.
+{ sudo -n rm -f ${root}/insta_drive; sudo -n rmdir ${root}/insta_volume; } 2>/dev/null
+exit 0
+`;
+
+/**
  * What `instabox create` answers when it made no box (its `error.code`, https://instabox.sh/docs/errors), and whether
  * that ends by itself: no host has room, too many starts, or as many boxes as the plan has (`concurrency_limit` for
  * those that run at once, `quota_exceeded` for all there are). By code, never by exit code: 75 is also an answer that
@@ -108,9 +140,10 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
       return {
         ...(known.length === 0 ? {} : { boxes: Math.min(...known) }),
         ...(sizes === undefined ? {} : { sizes }),
+        ...(typeof org?.tier === "string" ? { isPaid: org.tier !== "free" } : {}),
       };
     },
-    async create(name, job, deleteAfter, size) {
+    async create(name, job, deleteAfter, size, plan) {
       const [, processors, gb] = SIZE.exec(size ?? "") ?? [];
       const said = await cli([
         "create",
@@ -119,6 +152,8 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
         "--no-vault",
         "--secrets",
         "none",
+        // It never pauses by itself (docs/plan/boxes.md). The free plan has no choice of that.
+        ...(plan?.isPaid === true ? ["--auto-suspend", "0"] : []),
         "--delete-after",
         deleteAfter,
         ...(processors === undefined ? [] : ["--vcpus", processors, "--mem-mib", String(Number(gb) * MIB)]),
@@ -203,8 +238,9 @@ function parse(text: string): unknown {
 
 /** Instabox's boxes as a target: as many at once as its plan runs (one on the Free plan). */
 export class InstaboxTarget extends BoxTarget {
-  constructor(options: Omit<BoxTargetOptions, "name" | "provider" | "systems" | "dir">) {
-    super({ ...options, name: INSTABOX, provider: "Instabox", systems: INSTABOX_SYSTEMS, dir: BOX_DIR });
+  constructor(options: Omit<BoxTargetOptions, "name" | "provider" | "systems" | "dir" | "first">) {
+    const its = { name: INSTABOX, provider: "Instabox", systems: INSTABOX_SYSTEMS, dir: BOX_DIR, first: folderOff() };
+    super({ ...options, ...its });
   }
 }
 

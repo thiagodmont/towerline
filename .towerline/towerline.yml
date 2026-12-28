@@ -12,17 +12,20 @@ jobs:
   checks/check: { targets: [github, local] }
   # The menu bar helper and launchd's launcher, which are macOS only.
   checks/menubar: { targets: [github, local] }
-  # The dashboard's own code, in Chrome: a machine without it fails the job, saying that it didn't run.
-  checks/dashboard: { targets: [github, local] }
+  # The dashboard's own code, in Chrome: GitHub's machines have it, and of the user's, one labelled so
+  # (`towerline machines label <name> chrome`).
+  checks/dashboard: { targets: [github, local], labels: [chrome] }
   # The website (site/, towerline.dev): its typecheck, lint and static build.
   site/check: { targets: [github, local] }
   # `pnpm check` on Linux. GitHub's machines only: on a Mac it would pass without having run on Linux.
   ci/check: { targets: [github] }
   # Publishes the website to Cloudflare (site/scripts/deploy.sh): its own checks and build first, then wrangler, with
-  # this machine's sign-in. A machine not signed in to the site's Cloudflare account publishes nothing, and passes: so
-  # never on GitHub's, which aren't. A `run:` job that doesn't say `runs-on` stays on the machine whose queue it is, never
-  # on another of the user's.
-  site/deploy: { targets: [local], run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s run site:deploy }
+  # the sign-in of the machine it runs on. So only on one labelled `cloudflare`, whichever machine's queue it is, and
+  # never on GitHub's. With no such machine it fails at once, and the set's other jobs go on; one that is asleep, it waits for.
+  site/deploy:
+    targets: [local]
+    labels: [cloudflare]
+    run: cd site && pnpm install --frozen-lockfile --silent && pnpm -s run site:deploy
 
 sets:
   pre-push: [checks/check, checks/menubar, checks/dashboard, site/check, ci/check]

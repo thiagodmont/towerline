@@ -61,9 +61,10 @@ pnpm check   # typecheck, lint, and the static build
 
 Work on a branch and open a pull request against `main`. Keep it to one change, and say what it changes and why.
 
-Your pushes are checked by Towerline itself: with Towerline 0.20.0 or later installed, the pre-push hook queues the
+Your pushes are checked by Towerline itself: with Towerline 0.32.0 or later installed, the pre-push hook queues the
 set `pre-push` of [.towerline/towerline.yml](.towerline/towerline.yml) and the push goes at once. Your
-Towerline starts its checks on GitHub's machines (most run on yours when GitHub has no room), and they post
+Towerline starts its checks on GitHub's machines (most run on yours when GitHub has no room; the dashboard's only once you
+say that yours has Chrome: `towerline machines label <name> chrome`), and they post
 `towerline/checks/check`, `towerline/checks/menubar`, `towerline/checks/dashboard`, `towerline/site/check` and
 `towerline/ci/check` on the commit. Without Towerline, the hook runs `pnpm check` before the push instead. A pull request from a fork gets
 the same checks from GitHub's machines, with no Towerline of yours.
