@@ -413,7 +413,7 @@ export function startAgent({
     });
     let lookAtBranches = () => {};
     /** What there is to say of the branches it watches: nothing, until it watches any. */
-    /** The same for a page, which asks each few seconds: nothing with no standby, and the projects as they were last read. */
+    /** The same for a page, which asks each few seconds: the projects as they were last read, and nothing where no branch is watched. */
     let standbyPage = async (): Promise<RouterView | undefined> => undefined;
     let routerView = async (_ask: boolean): Promise<RouterView> => ({
       ...{ schema: 1, takes: standing?.takes !== false, standby: null, hears: [], missing: [] },
@@ -1110,7 +1110,7 @@ export function startAgent({
           if (ask) await said.asks();
           return viewOf(await its.list());
         };
-        standbyPage = async () => (said.view() === null ? undefined : viewOf(await its.lately()));
+        standbyPage = async () => viewOf(await its.lately());
       }
       const look = () => {
         if (!takesNow()) return;

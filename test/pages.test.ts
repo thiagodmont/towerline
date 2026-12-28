@@ -1,10 +1,13 @@
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ConfigView } from "../src/configure.ts";
 import { choicesOf } from "../src/filter.ts";
 import { historyView, statsView } from "../src/history.ts";
-import { viewOf } from "../src/machines.ts";
+import { type MachineView, viewOf } from "../src/machines.ts";
 import type { Job } from "../src/model.ts";
 import {
+  type Clouds,
   escape,
   html,
   type JobTimes,
@@ -28,8 +31,9 @@ import {
 } from "../src/pages.ts";
 import type { PushedList } from "../src/pushed.ts";
 import { asJob } from "../src/pushed.ts";
+import type { KnownTarget } from "../src/routing.ts";
 import { type Signal, type SignalsView, signalsView } from "../src/signals.ts";
-import { lsStandby, lsView, statusView } from "../src/views.ts";
+import { type LsTarget, lsStandby, lsView, statusView } from "../src/views.ts";
 import {
   back,
   cloudInfo,
@@ -877,56 +881,281 @@ describe("the settings page", () => {
   });
 });
 
-describe("the standby's part of the machines' page", () => {
+describe("the Router page", () => {
   type Its = NonNullable<typeof routed.standby>;
-  const part = (more: Partial<Its> = {}, router: Partial<typeof routed> = {}, pauses = true) => {
-    const its = { ...routed, standby: { ...(routed.standby as Its), ...more }, ...router };
-    const page = routerPage({ schema: 1, machines: [] }, lsAt, { router: its, pauses }).text;
-    const from = page.indexOf('<section class="standby">');
-    return from < 0 ? "" : page.slice(from);
+  type Asked = NonNullable<Parameters<typeof routerPage>[4]>;
+  const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "machines.json"), "utf8"));
+  const [mac, , phone] = sample.machines as [MachineView, MachineView, MachineView];
+  const now = lsAt;
+  const ready: MachineView = { ...phone, version: mac.version, seenAt: now - 5000 };
+  const target = (name: string, running: number, room: number | null, more: Partial<LsTarget> = {}): LsTarget => ({
+    ...{ name, slots: null, used: 0, room, queued: [], toCome: [] },
+    ...{ running: Array(running).fill({}), ...more },
+  });
+  const own = target("local", 1, null, { slots: 2, used: 1 });
+  const known: KnownTarget[] = [
+    { name: "local", slots: 2 },
+    { name: "github", room: 20 },
+  ];
+  const cloudsOf = (value: string[], its: KnownTarget[] = known, targetsOver: string | null = null): Clouds => ({
+    ...{ config: { targets: { value, set: true, running: null }, targetsOver }, known: its },
+  });
+  const at = (ms: number) => `[${(ms - now) / 60_000} min]`;
+  const page = (machines: MachineView[], asked: Asked = {}, targets: LsTarget[] = [own], queued = 0) =>
+    routerPage({ schema: 1, machines }, { running: 0, queued, targets }, now, at, asked).text;
+  /** A part of the page as it is read, each of its texts apart. */
+  const read = (text: string, from: string, to = "</section>") => {
+    const start = text.indexOf(from);
+    if (start < 0) return [];
+    return text
+      .slice(start, text.indexOf(to, start))
+      .replace(/^[^>]*>/, "")
+      .split(/<[^>]*>/)
+      .map((words) => words.replaceAll("&#39;", "'").trim())
+      .filter((words) => words !== "");
   };
-  const says = (more: Partial<Its>, router: Partial<typeof routed> = {}) =>
-    /<p class="is">(.*?)<\/p>/.exec(part(more, router))?.[1];
-
-  it("says how it is, whose pushes it hears and whose not, and when its starter answered", () => {
-    expect(part()).toBe(
-      '<section class="standby"><div data-part="standby"><div class="head"><h2>Standby <span>on Cloudflare</span></h2><button type="button" class="b" data-machines="standby" data-paused="true">Pause</button></div><p class="is"><b>Ready.</b> It takes your pushes once this machine is away for 2 minutes.</p><dl><dt>Hears the pushes of</dt><dd>web, api</dd><dt>Not those of</dt><dd>docs: its <code>towerline.yml</code> watches no branch (<code>watch:</code>)</dd><dt>Its starter answered</dt><dd>12 s ago, at towerline-mac-4f9c.acme.workers.dev</dd></dl></div><p class="said" role="status"></p></section>',
-    );
-    expect(part({ paused: true })).toContain('data-paused="false">Resume</button>');
-    // Only shown, by a dashboard that changes nothing; and nothing with none set up.
-    expect(part({}, {}, false)).not.toContain("<button");
-    expect(part({}, { standby: null })).toBe("");
-    // What isn't known isn't said, and a token's end once it is time for another.
-    const bare = part({ heard: null, address: null, tokenEnds: null }, { hears: [], missing: [] });
-    expect(bare).toContain("<h2>Standby</h2>");
-    expect(bare).toContain("<dl></dl>");
-    expect(part({ address: null })).toContain("<dd>12 s ago</dd>");
-    expect(part({ tokenEnds: lsAt + 6 * 24 * H })).toContain(
-      "<dt>Its GitHub token</dt><dd>ends in 6 d: make another, and <code>towerline router add cloudflare</code> takes it</dd>",
-    );
+  const map = (...of: Parameters<typeof page>) => read(page(...of), '<section class="map');
+  const standby = (more: Partial<Its> = {}, router: Partial<typeof routed> = {}, asked: Asked = {}): Asked => ({
+    ...{ router: { ...routed, standby: { ...(routed.standby as Its), ...more }, ...router }, pauses: true, ...asked },
   });
 
-  it("says what is wrong, whose the pushes are, and that it is paused, whatever else it is", () => {
-    const stands = { since: lsAt - 5 * H, why: null };
-    const paused = " It is paused, and takes over no more.";
-    expect(says({ paused: true })).toBe("<b>Paused.</b> Pushes wait for this machine while it is away.");
-    expect(says({ prepared: null })).toBe("<b>Not ready yet.</b> Its starter prepares it.");
-    expect(says({}, { hears: [] })).toBe('<b class="bad">It hears no push,</b> so it takes over nothing.');
+  it("is told by its parts, the same whatever they say, so each is put in place alone", () => {
+    const parts = (text: string) => [...text.matchAll(/data-part="([a-z]+)"/g)].map(([, name]) => name);
+    const all = ["counts", "map", "who", "standby", "list", "clouds"];
+    expect(parts(page([mac]))).toEqual(all);
+    expect(parts(page([mac, ready], standby({}, {}, { back, clouds: cloudsOf(["github"]) })))).toEqual(all);
+    expect(
+      parts(
+        page(
+          [
+            { ...mac, here: false },
+            { ...ready, here: true },
+          ],
+          { clouds: { wrong: "no" } },
+        ),
+      ),
+    ).toEqual(all);
+    // The page's policy lets no style in an attribute through.
+    expect(page([mac, ready], standby({}, {}, { back, clouds: cloudsOf(["github"]) }))).not.toContain("style=");
+  });
+
+  it("says how much waits and runs", () => {
+    const counts = (running: number, queued: number) =>
+      read(routerPage(sample, { running, queued, targets: [] }, now, at).text, '<p class="quiet right"', "</p>")[0];
+    expect([counts(0, 0), counts(1, 0), counts(3, 0), counts(0, 1), counts(1, 2)]).toEqual([
+      ...["Nothing runs or waits", "1 job runs", "3 jobs run", "1 job waits", "2 jobs wait, 1 run"],
+    ]);
+  });
+
+  it("draws who routes, its standby beside it, and each place that jobs can go to", () => {
+    const boat = { name: "boat", room: 5, unavailable: "no key" };
+    const instabox = { name: "instabox", room: 12 };
+    const clouds = cloudsOf([], [...known, instabox, boat]);
+    const targets = [
+      ...[own, target("machine", 0, null), target("github", 5, 20), target("boat", 0, 5)],
+      target("instabox", 2, 12, { full: [{ why: "no room", again: now }] }),
+    ];
+    const machines = [
+      ...[mac, ready, { ...ready, name: "new", projects: [] }, { ...ready, name: "none", slots: 0 }],
+      ...[phone, { ...ready, name: "gone", connected: false, seenAt: now - 3 * H, mayPush: true }],
+    ];
+    expect(map(machines, standby({}, {}, { clouds }), targets)).toEqual([
+      ...["Where jobs go", "Projects", "api", "docs", "web"],
+      ...["This Mac", "Routes now", "Cloudflare", "Takes over when this Mac is away"],
+      ...["This Mac", "mac", "1 of 2 slots in use", "phone", "Linux", "0 of 1 slot in use"],
+      ...["new", "may run nothing yet", "no jobs go there", "none", "Linux", "no slots: it runs none"],
+      ...["phone", "needs upgrade", "no jobs go there", "gone", "offline for 3 h", "no jobs go there"],
+      ...["GitHub", "5 of 20 in use", "Boat", "can't run jobs now", "no jobs go there"],
+      ...["Instabox", "takes none for now", "2 running, no new ones"],
+    ]);
+    // A line of dots to each that gets none.
+    const lines = [
+      ...page(machines, standby({}, {}, { clouds }), targets).matchAll(/<li class="(t-[a-z]+( none)?)">/g),
+    ];
+    expect(lines.map(([, of]) => of)).toEqual([
+      ...["t-local", "t-local", "t-local none", "t-local none", "t-local none", "t-local none"],
+      ...["t-github", "t-boat none", "t-instabox none"],
+    ]);
+    // One that refuses one repository's jobs takes the others'.
+    const full = [{ why: "no access", again: now, repo: "acme/web" }];
+    expect(map([mac], {}, [own, target("github", 0, 20, { full })]).slice(-2)).toEqual(["GitHub", "0 of 20 in use"]);
+  });
+
+  it("draws a router with no slots, with many projects, or with none and no standby", () => {
+    expect(map([{ ...mac, slots: 0, used: 0, system: "linux", name: "desk" }])).toEqual([
+      ...["Where jobs go", "This machine", "Routes now", "This machine", "desk", "no slots: it runs none"],
+    ]);
+    expect(page([mac])).toContain('<section class="map bare"');
+    const hears = (names: string[]) => names.map((project) => ({ project, repo: project }));
+    const many = (names: string[]) =>
+      map([mac], { router: { ...routed, standby: null, hears: hears(names), missing: [] } }).slice(2, -5);
+    expect(many(["e", "d", "c", "b", "a", "a"])).toEqual(["a", "b", "c", "d", "e"]);
+    expect(many(["f", "e", "d", "c", "b", "a"])).toEqual(["a", "b", "c", "d", "and 2 more"]);
+  });
+
+  it("draws a runner's router, and itself alone", () => {
+    const router = { ...mac, here: false, slots: null, system: null };
+    const its = { ...ready, here: true };
+    const alone = ["This machine", "phone", "0 of 1 slot in use"];
+    expect(map([router, its], { router: { ...routed, standby: null } }, [own, target("github", 0, 20)])).toEqual([
+      ...["Where jobs go", "mac", "Routes now", ...alone],
+    ]);
+    const away = page([{ ...router, connected: false }, its]);
+    expect(read(away, '<section class="map').slice(1, 3)).toEqual(["mac", "Not connected"]);
+    expect(away).toContain('<p class="hub">');
+    expect(read(away, '<div data-part="who">', "</div>")).toEqual([
+      ...[
+        "mac",
+        "has the queue, and says where each job goes. This machine runs jobs for it, and what you start here.",
+      ],
+      "It isn't connected now: what you push here goes to the queue of this machine meanwhile.",
+    ]);
+    expect(page([router, its])).not.toContain("It isn't connected now");
+    expect(page([router, its])).toContain("For the queue of this machine: the router has its own. Turn one on");
+  });
+
+  it("says who has the queue, and lets the standby take over or not", () => {
+    const who = (machines: MachineView[], asked: Asked) =>
+      read(page(machines, asked), '<div data-part="who">', "</div>");
+    const queue = "has the queue, and says where each job goes.";
+    const said = ["Cloudflare takes over while this Mac is away", "after 2 minutes, and gives everything back"];
+    expect(who([mac], standby())).toEqual(["This Mac", `${queue} It runs jobs too.`, ...said]);
+    expect(page([mac], standby())).toContain('<input type="checkbox" data-machines="standby" checked>');
+    expect(page([mac], standby({ paused: true }))).toContain('<input type="checkbox" data-machines="standby">');
+    expect(who([{ ...mac, slots: 0 }], standby({ address: null })).slice(1, 3)).toEqual([
+      ...[`${queue} It has no slots, so it runs none itself.`, "The standby takes over while this Mac is away"],
+    ]);
+    // Only shown, by a dashboard that changes nothing.
+    expect(who([mac], standby({}, {}, { pauses: false }))[2]).toBe(`${said.join(", ")}.`);
+    expect(who([mac], standby({ paused: true }, {}, { pauses: false }))[2]).toBe(
+      "Cloudflare is paused: it takes over no more.",
+    );
+    for (const none of [{}, { router: { ...routed, standby: null } }])
+      expect(who([mac], none).slice(2)).toEqual([
+        ...["Nothing takes over while it is away: jobs wait for it. In a terminal,", "towerline router add cloudflare"],
+        ...["sets up a standby in your Cloudflare account that does.", "How a standby works"],
+      ]);
+  });
+
+  it("says of its standby whose pushes it hears and whose not, what it did last, and when its starter answered", () => {
+    const part = (...of: Parameters<typeof standby>) =>
+      read(page([mac], standby(...of)), '<section class="routing standby"');
+    const docs = ["Doesn't hear", "docs: its", "towerline.yml", "watches no branch (", "watch:", ")"];
+    const answered = ["Its starter answered", "12 s ago, at towerline-mac-4f9c.acme.workers.dev"];
+    expect(part()).toEqual([
+      ...["Cloudflare", "your standby, ready with Towerline 0.32.0", "Hears", "web and api", ...docs, ...answered],
+    ]);
+    expect(part({}, {}, { back }).slice(10, 14)).toEqual([
+      ...["Stood in last", "[-313 min] to [-1 min]:", "7 jobs", ", 2 of them didn't pass"],
+    ]);
+    const passed = back.jobs.filter((job) => job.state === "passed");
+    expect(part({}, {}, { back: { ...back, jobs: passed } }).slice(12, 14)).toEqual(["5 jobs", ", all passed"]);
+    // Of those that did nothing there, nothing is said.
+    expect(part({}, {}, { back: { ...back, jobs: [] } })).not.toContain("Stood in last");
+    // Nothing with none set up, but the place for one.
+    expect(part({}, { standby: null })).toEqual([]);
+    expect(page([mac], standby({}, { standby: null }))).toContain('<section data-part="standby" hidden></section>');
+    // What isn't known isn't said, and a token's end once it is time for another.
+    const bare = standby({ heard: null, address: null, tokenEnds: null }, { hears: [], missing: [] });
+    expect(page([mac], bare)).toContain('<h2 id="standby-title">Standby <span></span></h2>');
+    expect(page([mac], bare)).toContain("<dl></dl>");
+    expect(part({ address: null }).at(-1)).toBe("12 s ago");
+    expect(part({ tokenEnds: now + 6 * 24 * H }).slice(-4)).toEqual([
+      ...["Its GitHub token", "ends in 6 d: make another, and", "towerline router add cloudflare", "takes it"],
+    ]);
+  });
+
+  it("says what is wrong with it, whose the pushes are, and that it is paused, whatever else it is", () => {
+    const stands = { since: now - 5 * H, why: null };
+    const says = (more: Partial<Its>, router: Partial<typeof routed> = {}, machines = [mac]) => {
+      const text = page(machines, standby(more, router));
+      const [short = "", routes = ""] = [
+        read(text, '<p class="hub by', "</p>")[1],
+        read(text, '<p class="hub', "</p>")[1],
+      ];
+      return [/<p class="is">(.*?)<\/p>/.exec(text)?.[1], short, routes];
+    };
+    expect(says({})).toEqual([undefined, "Takes over when this Mac is away", "Routes now"]);
+    expect(says({ paused: true })).toEqual([
+      ...["<b>Paused.</b> Pushes wait for this Mac while it is away.", "Paused", "Routes now"],
+    ]);
+    const desk = [{ ...mac, system: "linux" }];
+    expect(says({ paused: true }, {}, desk)[0]).toBe("<b>Paused.</b> Pushes wait for this machine while it is away.");
+    expect(says({ prepared: null }).slice(0, 2)).toEqual([
+      ...["<b>Not ready yet.</b> Its starter prepares it.", "Not ready yet"],
+    ]);
+    expect(says({}, { hears: [] }).slice(0, 2)).toEqual([
+      ...['<b class="bad">It hears no push,</b> so it takes over nothing.', "Hears no push"],
+    ]);
     const why = "npm has no <0.32.0> yet";
-    expect(says({ prepared: { version: "0.32.0", sent: "x", why } })).toBe(
-      `<b class="bad">It can't start.</b> npm has no &lt;0.32.0&gt; yet.`,
-    );
-    expect(says({ wrong: "no network", paused: true })).toBe(
+    expect(says({ prepared: { version: "0.32.0", sent: "x", why } }).slice(0, 2)).toEqual([
+      ...[`<b class="bad">It can't start.</b> npm has no &lt;0.32.0&gt; yet.`, "Can't start"],
+    ]);
+    expect(says({ wrong: "no network", paused: true }).slice(0, 2)).toEqual([
       `<b class="bad">Its starter doesn't answer:</b> no network. It is paused here, and its starter is told once it answers.`,
-    );
-    expect(says({ stands }, { takes: false })).toBe(
-      "<b>It has your pushes</b>, for 5 h 0 min. This machine takes them back in a minute, with all that it did.",
-    );
-    expect(says({ stands, paused: true })).toBe(
-      `<b>It ends what it began.</b> It is there for 5 h 0 min. New pushes are this machine's.${paused}`,
-    );
-    expect(says({ stands: { ...stands, why: "no room" } })).toBe(
+      "Doesn't answer",
+    ]);
+    // The one that has the pushes is the one that routes.
+    expect(says({ stands }, { takes: false })).toEqual([
+      "<b>It has your pushes</b>, for 5 h 0 min. This Mac takes them back in a minute, with all that it did.",
+      ...["Has your pushes now", "Routes again in a minute"],
+    ]);
+    expect(page([mac], standby({ stands }, { takes: false }))).toContain('<p class="hub"><b>This Mac</b>');
+    expect(page([mac], standby({ stands }, { takes: false }))).toContain('<p class="hub by routes">');
+    expect(says({ stands, paused: true })).toEqual([
+      "<b>It ends what it began.</b> It is there for 5 h 0 min. New pushes are this Mac's. It is paused, and takes over no more.",
+      ...["Ends what it began", "Routes now"],
+    ]);
+    expect(says({ stands: { ...stands, why: "no room" } }).slice(0, 2)).toEqual([
       `<b class="bad">It is there for 5 h 0 min, and doesn't work:</b> no room.`,
+      "Is there, and doesn't work",
+    ]);
+  });
+
+  it("says how each cloud is, how many of its jobs run, and where its key is, never the key", () => {
+    const rows = (clouds: Asked["clouds"], targets: LsTarget[] = [own, target("github", 5, 20)]) =>
+      page([mac], clouds === undefined ? {} : { clouds }, targets)
+        .split('<div data-part="clouds">')[1]
+        ?.split("</div>")[0]
+        ?.split("<tr")
+        .slice(2)
+        .map((row) => read(`<tr${row}`, "<tr", "</tr>"));
+    const its: KnownTarget[] = [
+      ...known,
+      { name: "instabox", room: 12, key: { variable: "MY_KEY", set: true } },
+      { name: "boat", room: 5, unavailable: "sign in: `boat login`", key: { variable: "CI_BOAT_KEY", set: false } },
+    ];
+    expect(rows(cloudsOf(["github", "instabox", "boat"], its))).toEqual([
+      ["GitHub", "Ready", "5", "20", "GH_TOKEN", ", or the sign-in of", "gh"],
+      ["Instabox", "Ready", "0", "12", "In", "MY_KEY"],
+      ["Boat", "Can't run jobs now:", "sign in:", "boat login", "0", "5", "Its CLI's own sign-in"],
+      ["Celesto", "Off", "-", "-", "-"],
+    ]);
+    // What was changed since the agent started; and what it says while it takes no job.
+    const full = [{ why: "no room", again: now + 60_000 }];
+    const changed = cloudsOf(
+      ["celesto"],
+      [{ name: "github" }, { name: "instabox", full, key: { variable: "K", set: true } }],
     );
+    expect(rows(changed)).toEqual([
+      ["GitHub", "Ready. Off once the agent restarts", "5", "-", "GH_TOKEN", ", or the sign-in of", "gh"],
+      ["Instabox", "Takes no job now: no room; asked again in 60 s. Off once the agent restarts", "0", "-", "In", "K"],
+      ["Boat", "Off", "-", "-", "-"],
+      ["Celesto", "On once the agent restarts", "-", "-", "-"],
+    ]);
+    // The agent's environment says them over the file; one turned off still ends a job.
+    const over = cloudsOf(["boat"], [{ name: "github" }], "TOWERLINE_TARGETS");
+    expect(rows(over, [own, target("celesto", 1, null)])?.map((row) => row.slice(1, 3))).toEqual([
+      ...[
+        ["Ready", "0"],
+        ["Off", "-"],
+        ["Off", "-"],
+        ["Off", "1"],
+      ],
+    ]);
+    // A settings file that can't be read keeps nothing else from the page.
+    const wrong = page([mac], { clouds: { wrong: "`config.json` isn't <JSON>" } });
+    expect(wrong).toContain('<p class="bad"><code>config.json</code> isn&#39;t &lt;JSON&gt;.</p>');
+    expect(wrong).toContain("Routes now");
   });
 });

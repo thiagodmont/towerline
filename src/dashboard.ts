@@ -31,6 +31,7 @@ import type { Adding, Joining, NetworkStatus, PushedThere } from "./network.ts";
 import {
   type Again,
   type Clock,
+  type Clouds,
   type JobTimes,
   type NeedsLabels,
   noPushedPage,
@@ -578,8 +579,11 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
   const labelled = label === undefined ? undefined : view.machines.find((m) => m.name === label);
   // Asked for again and again while the page waits: the wait by name stays open while it is.
   const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
-  return routerPage(view, now, {
+  const back = source.back?.(now);
+  return routerPage(view, source.ls(now), now, clockOf(now, source.timeZone), {
     ...(router === undefined ? {} : { router, pauses: changes !== undefined }),
+    ...(back === undefined ? {} : { back }),
+    clouds: cloudsOf(source),
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
     ...(changes === undefined || limit === undefined ? {} : { limit }),
     ...(changes === undefined || (joining === undefined && limit === undefined)
@@ -591,6 +595,16 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
     ...(changes === undefined || rename === undefined ? {} : { rename }),
     ...(changes === undefined || remove === undefined ? {} : { remove }),
   }).text;
+}
+
+/** The clouds as the settings have them, or why those can't be read: the rest of the page is there still. */
+function cloudsOf(source: DashboardSource): Clouds | { wrong: string } {
+  try {
+    const { config, targets } = source.settings();
+    return { config, known: targets };
+  } catch (error) {
+    return { wrong: (error as Error).message };
+  }
 }
 
 const UUID = /^[0-9a-f-]{36}$/;

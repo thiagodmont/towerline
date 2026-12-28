@@ -440,6 +440,7 @@ function filter(form) {
 view.addEventListener("change", (event) => {
   // A field taken away with its page, while it has the focus, says it changed: that asks for nothing.
   if (replacing) return;
+  if (event.target.matches("[data-machines='standby']")) pauseStandby(event.target);
   const form = event.target.closest("form[data-route]");
   if (form !== null) filter(form);
   const choice = event.target.closest(".pick")?.closest("form");
@@ -610,15 +611,14 @@ async function changeMachines(form, submitter) {
   }
 }
 
-/** Pauses this machine's standby, or has it take over again: the page says then how it is. */
-async function pauseStandby(button) {
-  if (button.getAttribute("aria-disabled") === "true") return;
-  button.setAttribute("aria-disabled", "true");
-  const said = button.closest(".standby").querySelector(".said");
+/** Has this machine's standby take over, or pauses it, as its box was ticked: the page says then how it is. */
+async function pauseStandby(box) {
+  box.setAttribute("aria-disabled", "true");
+  const said = document.getElementById("standby-said");
   said.replaceChildren();
   said.classList.remove("refused");
-  await change("standby", { paused: button.dataset.paused === "true" }, said);
-  button.setAttribute("aria-disabled", "false");
+  if ((await change("standby", { paused: !box.checked }, said)) === undefined) box.checked = !box.checked;
+  box.setAttribute("aria-disabled", "false");
   // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The one that is in place stays as
   // it is, with what is being typed there.
   await show(location.hash !== placed);
@@ -626,8 +626,8 @@ async function pauseStandby(button) {
 
 view.addEventListener("click", (event) => {
   if (event.target.closest("[data-machines='add']") !== null) addMachine();
-  const standby = event.target.closest("[data-machines='standby']");
-  if (standby !== null) pauseStandby(standby);
+  // The box of the standby, while the agent is asked for what it said the last time.
+  if (event.target.matches("[data-machines='standby'][aria-disabled='true']")) event.preventDefault();
   const copy = event.target.closest("[data-copy]");
   if (copy === null || joinCode === undefined) return;
   navigator.clipboard.writeText(`towerline join ${joinCode.code}`).then(

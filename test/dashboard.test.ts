@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { changeConfig, Stranded } from "../src/config.ts";
-import { configView } from "../src/configure.ts";
+import { type ConfigView, configView } from "../src/configure.ts";
 import {
   Access,
   type DashboardSource,
@@ -379,9 +379,19 @@ describe("the dashboard's server", () => {
       ]);
       const page = async (more: Partial<DashboardSource>) =>
         (await serve(ask("/api/router"), { ...of(), ...more }, ACCESS, PORT)).text();
-      expect(await page({})).not.toContain("Standby");
-      expect(await page({ router: async () => ({ ...routed, standby: null }) })).not.toContain("Standby");
-      expect(await page({ router: async () => routed })).toContain('data-machines="standby" data-paused="true">Pause<');
+      const box = '<input type="checkbox" data-machines="standby"';
+      expect(await page({})).not.toContain(box);
+      expect(await page({ router: async () => ({ ...routed, standby: null }) })).not.toContain(box);
+      expect(await page({ router: async () => routed })).toContain(`${box} checked>`);
+      // What it did last, by the clock; and the clouds, or why their settings can't be read.
+      expect(await page({ router: async () => routed, back: () => back })).toContain("<dt>Stood in last</dt>");
+      const config = { targets: { value: ["instabox"], set: true, running: null }, targetsOver: null } as ConfigView;
+      const targets = [{ name: "instabox", room: 12 }];
+      expect(await page({ settings: () => ({ config, targets }) })).toContain("<b>Instabox</b></td><td>Ready</td>");
+      const settings = () => {
+        throw new Error("`config.json` is no JSON");
+      };
+      expect(await page({ settings })).toContain('<p class="bad"><code>config.json</code> is no JSON.</p>');
     });
 
     it("are limited to the projects given, or to none with null, and never by what is left out", async () => {

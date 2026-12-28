@@ -473,7 +473,8 @@ describe("the list of machines", () => {
   });
 
   it("is a page of the dashboard too, with nothing of a name taken as HTML", () => {
-    const text = routerPage(sample, now).text;
+    const page = (view: MachinesView) => routerPage(view, { running: 0, queued: 0, targets: [] }, now, String).text;
+    const text = page(sample);
     expect(text).toContain(
       '<b>mac</b> <span class="sub">this machine</span></td><td><span aria-hidden="true" class="mark on"></span>Router</td><td>macOS arm64',
     );
@@ -484,19 +485,16 @@ describe("the list of machines", () => {
     expect(text).toContain("<b>web › e2e</b>");
     expect(text).toContain("towerline machines add</code>");
     const [one, , other] = sample.machines as MachinesView["machines"];
-    const newer = routerPage({ schema: 1, machines: [one, { ...other, version: "0.19.0" }] } as never, now).text;
+    const newer = page({ schema: 1, machines: [one, { ...other, version: "0.19.0" }] } as never);
     expect(newer).toContain("Gets no job: upgrade the router to 0.19.0");
     const [mac, , phone] = sample.machines as MachinesView["machines"];
-    const runner = routerPage(
-      {
-        schema: 1,
-        machines: [
-          { ...mac, here: false },
-          { ...phone, here: true, name: "<b>", system: "plan9" },
-        ] as never,
-      },
-      now,
-    ).text;
+    const runner = page({
+      schema: 1,
+      machines: [
+        { ...mac, here: false },
+        { ...phone, here: true, name: "<b>", system: "plan9" },
+      ] as never,
+    });
     expect(runner).toContain("&lt;b&gt;");
     expect(runner).toContain("plan9 arm64");
     expect(runner).toContain("A runner knows its router and itself.");
@@ -511,7 +509,7 @@ describe("the list of machines", () => {
       slots: null,
       used: null,
     } as never;
-    expect(routerPage({ schema: 1, machines: [unknown] }, now).text).toContain(
+    expect(page({ schema: 1, machines: [unknown] })).toContain(
       'Never connected</td><td>-</td><td>-</td><td class="may"><a class="act" href="#/router?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/router?label=phone" aria-label="Labels of phone: none">None</a></td><td>-</td>',
     );
   });

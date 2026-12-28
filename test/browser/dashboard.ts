@@ -170,8 +170,9 @@ describe("the agent", () => {
     machine("mac");
     // The page alone, of a server that goes away and comes back with its key: what an agent gives it doesn't matter here.
     const source = {
-      ls: () => {
-        throw new Error("not asked");
+      ls: () => ({ running: 0, queued: 0, targets: [] }),
+      settings: () => {
+        throw new Error("not known here");
       },
       machines: () => ({ schema: 1 as const, machines: [] }),
       now: Date.now,
@@ -449,14 +450,20 @@ for (const hand of ["pointer", "keyboard"] as const) {
         expect(await page.address()).toBe("/#/router");
         const deaf = "It hears no push, so it takes over nothing.";
         await page.sees(deaf, ".standby");
-        const button = "button[data-machines='standby']";
+        const button = "input[data-machines='standby']";
+        const ticked = () => page.js(`document.querySelector("${button}").checked`);
+        // The picture says it too, and who routes.
+        await page.sees("Hears no push", ".map .by");
+        await page.sees("Routes now", ".map .routes");
+        await page.sees("0 of 1 slot in use", ".map .to");
         // What is being typed elsewhere on the page stays.
         await page.use("a[href='#/router?label=mac']");
         await page.fill("input[name='labels']", "chrome");
-        await page.use(button);
-        await page.sees("Paused. Pushes wait for this machine", ".standby");
-        expect([await page.text(button), starter.beats.at(-1)?.stand]).toEqual(["Resume", false]);
-        // Where the keyboard was, on the button that is there now.
+        await page.choose(button);
+        await page.sees("Paused. Pushes wait for this ", ".standby");
+        expect([await ticked(), starter.beats.at(-1)?.stand]).toEqual([false, false]);
+        await page.sees("Paused", ".map .by");
+        // Where the keyboard was, on the box that is there now.
         expect(await page.js(`document.activeElement === document.querySelector("${button}")`)).toBe(true);
         expect(await page.value("input[name='labels']")).toBe("chrome");
         await page.use("a[href='#/router']");
@@ -479,7 +486,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
             held.resolve();
           };
         })()`);
-        await page.use(button);
+        await page.choose(button);
         await page.use("a[href='#/router?label=mac']");
         await page.fill("input[name='labels']", "docker");
         await page.js("release()");
@@ -505,19 +512,24 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await Bun.sleep(100);
         await seen("visible");
         await page.fill("input[name='labels']", "gpu");
-        await page.use(button);
-        await page.sees("Paused. Pushes wait for this machine", ".standby");
+        await page.choose(button);
+        await page.sees("Paused. Pushes wait for this ", ".standby");
         expect(await page.value("input[name='labels']")).toBe("gpu");
-        await page.use(button);
-        await until("it to take over again", async () => (await page.text(button)) === "Pause");
+        await page.choose(button);
+        await until(
+          "it to take over again",
+          async () => (await ticked()) === true && !(await page.text(".standby")).includes("Paused"),
+        );
         // One that can't be says why, through a refresh.
         rmSync(file);
-        await page.use(button);
+        await page.choose(button);
         const why = "No standby is set up from this machine.";
-        await page.sees(why, ".standby [role='status']");
+        await page.sees(why, "#standby-said");
         const at = await page.text("#updated");
         await until("a refresh", async () => (await page.text("#updated")) !== at);
-        expect(await page.text(".standby [role='status']")).toContain(why);
+        expect(await page.text("#standby-said")).toContain(why);
+        // It isn't as it was asked to be, and its box says so.
+        expect(await ticked()).toBe(true);
         // The page gone to meanwhile is there, though what it asked for first was from before the answer.
         await page.js(`(() => {
           const real = fetch;
@@ -556,7 +568,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.reload();
       await page.sees("Only the page that added it shows its code", "#join-code");
       expect(await page.js("document.documentElement.outerHTML")).not.toContain(code);
-      await page.use(".bar.top a[href='#/router']");
+      await page.use(".bar .right a[href='#/router']");
       await page.use("button[data-machines='add']");
       await page.sees("towerline join tl_", "#join-code");
       // It asks each second meanwhile, not each three: the wait by name stays open only while it does.
@@ -586,7 +598,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
       expect(await joined).toBe(0);
       const name = await until("it to be there", async () => (await machines())[1]?.name);
       await page.sees(`${name} joined.`);
-      await page.use(".bar.top a[href='#/router']");
+      await page.use(".bar .right a[href='#/router']");
       // Limited to one project.
       await page.use(`a[href='#/router?limit=${name}']`);
       await page.choose("input[name='may'][value='only']");
