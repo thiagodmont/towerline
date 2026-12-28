@@ -1,5 +1,5 @@
 import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, X509Certificate } from "node:crypto";
-import { closeSync, fchmodSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, fchmodSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 
 /*
  * The router's own certificate (docs/plan/joining.md › Connecting them): made here, with no tool to install, and
@@ -15,6 +15,14 @@ export interface Certificate {
 
 /** TLS 1.3 and nothing older, as Bun's servers and `fetch` take it: both ends are Towerline's. */
 export const TLS_1_3 = { minVersion: "TLSv1.3" } as const;
+
+/**
+ * What `fetch` is told to trust this certificate alone (PEM), and no authority. Its name isn't checked: the certificate says whose
+ * it is, and it has none. `rejectUnauthorized` is said: NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any do.
+ */
+export const trusting = (cert: string) => ({
+  ...{ ca: cert, checkServerIdentity: () => undefined, rejectUnauthorized: true, ...TLS_1_3 },
+});
 
 /** A DER value: its tag, its length, its content. */
 function der(tag: number, ...parts: Uint8Array[]): Buffer {
@@ -70,8 +78,11 @@ export function makeCertificate(now: number = Date.now()): Certificate {
   };
 }
 
-/** Writes a file only its user can read, beside itself, then puts it in place: whole, or not at all. */
-export function writeSecret(path: string, text: string | Uint8Array): void {
+/**
+ * Writes a file only its user can read, beside itself, then puts it in place: whole, or not at all. `isSafe`: it is on the disk
+ * by then, whatever becomes of the machine.
+ */
+export function writeSecret(path: string, text: string | Uint8Array, isSafe = false): void {
   const temporary = `${path}.${crypto.randomUUID()}`;
   const fd = openSync(temporary, "wx", 0o600);
   try {
@@ -79,6 +90,7 @@ export function writeSecret(path: string, text: string | Uint8Array): void {
       fchmodSync(fd, 0o600);
       // All of it, or it throws: `writeSync` may write a part, on a disk that is full.
       writeFileSync(fd, text);
+      if (isSafe) fsyncSync(fd);
     } finally {
       closeSync(fd);
     }

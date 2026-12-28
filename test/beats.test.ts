@@ -14,6 +14,7 @@ import {
   standsForOf,
 } from "../src/beats.ts";
 import { BREAK_EVERY_MS, THERE_FOR_MS } from "../src/breaks.ts";
+import { makeCertificate } from "../src/certificate.ts";
 import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
 import { ANYWAY_MS, type Answer, BEAT_MS, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
@@ -992,6 +993,33 @@ describe("a router's beats", () => {
     expect(Object.keys(other.beats[0] as Beat).sort()).toEqual(["lend", "schema", "stand", "standsFor", "version"]);
     its.stop();
     await other.server.stop(true);
+  });
+
+  it("know a starter on a machine again at another of its addresses, by its certificate", async () => {
+    const on = makeCertificate();
+    const answers = [{ round: 7, parcel: { id: "w1", logs: [] } }];
+    const all = [new Told(await hashOf(KEY), on), new Told(await hashOf(KEY), on)] as const;
+    const another = makeCertificate();
+    const other = new Told(await hashOf(KEY), another);
+    for (const its of all) Object.assign(its, { parcels: { w1: "{}" }, answers });
+    const is = ({ address }: Told, { cert } = on, more: Told[] = []) => ({
+      ...{ address, cert, addresses: [address, ...more.map((its) => its.address)] },
+    });
+    at(is(all[0]));
+    const repositories = [{ project: "web", repo: REPO, watch: {}, heads: {} }];
+    const its = starts({ standsFor: async () => ({ repositories }) as unknown as StandsFor });
+    await until("it to say its round", () => all[0].beats.at(-1)?.took === "w1");
+    expect(its.there).toMatchObject({ ...is(all[0]), key: KEY });
+    await all[0].server.stop(true);
+    at(is(all[1]));
+    await until("it to be heard there", () => all[1].beats.length > 0);
+    expect(all[1].beats[0]).toMatchObject({ holds: 7, took: "w1" });
+    // With another certificate it is another, though its key and its address are the same.
+    at(is(all[1], another, [other]));
+    await until("the other to be heard", () => other.beats.length > 0);
+    expect(other.beats[0]).not.toHaveProperty("took");
+    its.stop();
+    await Promise.all([all[1], other].map(({ server }) => server.stop(true)));
   });
 
   it("don't say to another starter that they have what the one before gave", async () => {

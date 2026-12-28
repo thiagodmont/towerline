@@ -7,6 +7,7 @@ import type { RunnerWork } from "./network.ts";
 import { type AskedJob, type OwnWork, ownSide, parseAsked } from "./ownjob.ts";
 import { printable } from "./printable.ts";
 import { onGitHub } from "./repositories.ts";
+import { askStarter } from "./starterlink.ts";
 import { smallBytes } from "./strangers.ts";
 import type { ToldStandby } from "./toldstandby.ts";
 import { Refusal, type RouterSide } from "./worker.ts";
@@ -44,17 +45,15 @@ const READ_AT_ONCE = 4;
 
 /** Asks the standby by way of its starter: what it says, or nothing when none works now. Throws, saying why it can't. */
 export async function askStandby(
-  { address, machine, key }: ToldStandby,
+  told: ToldStandby,
   body: object,
   signal: AbortSignal,
   ms = ANSWER_MS,
 ): Promise<unknown> {
-  const res = await fetch(`${address}/machine`, {
-    ...{ method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]) },
-    headers: { authorization: `Machine ${machine}.${key}`, "content-type": "application/json" },
+  const res = await askStarter(told, "/machine", {
+    ...{ method: "POST", signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]) },
+    headers: { authorization: `Machine ${told.machine}.${told.key}`, "content-type": "application/json" },
     body: JSON.stringify(body),
-    // NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
-    tls: { rejectUnauthorized: true },
   });
   if (res.status === 204) return undefined;
   const text = (await smallBytes(res, ms, MOST_ANSWER))?.toString("utf8");

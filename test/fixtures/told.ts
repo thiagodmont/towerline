@@ -1,3 +1,4 @@
+import { type Certificate, TLS_1_3 } from "../../src/certificate.ts";
 import type { Answer, Beat, Starter } from "../../src/starter.ts";
 import { starterApi } from "../../src/starterapi.ts";
 
@@ -11,8 +12,11 @@ export class Told {
   /** What is asked for, but the beats. */
   readonly asked: string[] = [];
   readonly server: ReturnType<typeof Bun.serve>;
+  readonly #scheme: string;
 
-  constructor(hash: string) {
+  /** `on`: the certificate that it shows, on a machine of the user's. */
+  constructor(hash: string, on?: Certificate) {
+    this.#scheme = on === undefined ? "http" : "https";
     const starter = {
       hear: async (beat: Beat) => {
         this.beats.push(beat);
@@ -34,6 +38,7 @@ export class Told {
     const api = starterApi(starter, hash);
     this.server = Bun.serve({
       ...{ hostname: "127.0.0.1", port: 0, error: () => new Response("no\n", { status: 500 }) },
+      ...(on === undefined ? {} : { tls: { cert: on.cert, key: on.key, ...TLS_1_3 } }),
       fetch: (request) => {
         const { pathname } = new URL(request.url);
         if (pathname !== "/beat") this.asked.push(pathname);
@@ -43,6 +48,6 @@ export class Told {
   }
 
   get address(): string {
-    return `http://127.0.0.1:${this.server.port}`;
+    return `${this.#scheme}://127.0.0.1:${this.server.port}`;
   }
 }

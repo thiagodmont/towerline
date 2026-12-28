@@ -2,7 +2,7 @@ import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect } from "node:tls";
 import { hostPort, isAddress } from "./address.ts";
-import { fingerprintOf, TLS_1_3 } from "./certificate.ts";
+import { fingerprintOf, trusting } from "./certificate.ts";
 import { type Code, MOST_ADDRESSES } from "./code.ts";
 import { findRouterAgain } from "./find.ts";
 import { labelsProblem, labelsText } from "./labels.ts";
@@ -150,9 +150,7 @@ export function ask(
     redirect: "error",
     // A connection kept open isn't checked again: each ask makes its own.
     keepalive: false,
-    // With `ca`, no other authority is trusted. Its name isn't checked: the fingerprint says whose it is, and it has none.
-    // `rejectUnauthorized` is said: NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
-    tls: { ca: router.cert, checkServerIdentity: () => undefined, rejectUnauthorized: true, ...TLS_1_3 },
+    tls: trusting(router.cert),
   });
 }
 

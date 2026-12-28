@@ -128,7 +128,7 @@ function writeOff(fd: number, bytes: Uint8Array, at: number, length: number): Pr
 }
 
 /** The system's `ps`, by its path: not one found on PATH, which may hold a program someone else put there. */
-const PS = ["/bin/ps", "/usr/bin/ps"].find((path) => existsSync(path)) ?? "/bin/ps";
+export const PS = ["/bin/ps", "/usr/bin/ps"].find((path) => existsSync(path)) ?? "/bin/ps";
 
 /**
  * The processes below `pid` (its children, theirs, and so on), from `ps`, as they are now; none when `ps` can't say

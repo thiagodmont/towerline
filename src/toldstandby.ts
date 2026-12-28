@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { ToldRepository } from "./ownjob.ts";
 import { isObject, parseHeard } from "./standby.ts";
 import { hashOf, machineKey } from "./starterapi.ts";
+import { pinnedOf, type StarterPlace } from "./starterlink.ts";
 
 /*
  * What a router tells one of its machines of its standby (docs/plan/standby-machines.md › Two routers for a machine), over the
@@ -9,9 +10,8 @@ import { hashOf, machineKey } from "./starterapi.ts";
  */
 
 /** What a router knows of its standby, for its machines. */
-export interface StandbyThere {
-  /** The starter's address, and the key that it knows this router by. */
-  address: string;
+export interface StandbyThere extends StarterPlace {
+  /** The key that its starter knows this router by. */
   key: string;
   repositories: readonly ToldRepository[];
 }
@@ -19,10 +19,9 @@ export interface StandbyThere {
 /** The same as it is now: nothing with none. `lent`: whether the pushes are that one's though its router is there. */
 export type There = (StandbyThere & { lent: boolean }) | "unknown" | undefined;
 
-export interface ToldStandby {
+export interface ToldStandby extends StarterPlace {
   /** Another for anything else that is said here: the machine says which it has. */
   id: string;
-  address: string;
   /** What the starter knows this machine by, and the key that says so. */
   machine: string;
   key: string;
@@ -30,16 +29,20 @@ export interface ToldStandby {
   repositories: ToldRepository[];
 }
 
+/** The certificate and the addresses of a starter that is on a machine of the user's: neither, of any other. */
+export const pinning = ({ cert, addresses }: Pick<StarterPlace, "cert" | "addresses">) =>
+  cert === undefined || addresses === undefined ? {} : { cert, addresses };
+
 /** What there is to tell a machine, by what the starter knows it by. `may`: whether it may have a repository's jobs. */
 export async function toldTo(
-  { address, key, repositories }: StandbyThere,
+  there: StandbyThere,
   machine: string,
   may: (repo: string) => boolean,
 ): Promise<ToldStandby> {
   const its = {
-    ...{ address, machine, key: await machineKey(await hashOf(key), machine) },
+    ...{ address: there.address, ...pinning(there), machine, key: await machineKey(await hashOf(there.key), machine) },
     // In one order always: another would be news to the machine.
-    repositories: repositories.filter(({ repo }) => may(repo)).toSorted((a, b) => (a.repo < b.repo ? -1 : 1)),
+    repositories: there.repositories.filter(({ repo }) => may(repo)).toSorted((a, b) => (a.repo < b.repo ? -1 : 1)),
   };
   return { id: createHash("sha256").update(JSON.stringify(its)).digest("hex").slice(0, 32), ...its };
 }
@@ -60,8 +63,8 @@ export class ToldSelf {
   get told(): ToldStandby | undefined {
     const there = this.#there();
     if (there === undefined || there === "unknown") return undefined;
-    const { address, key, repositories } = there;
-    const of = JSON.stringify([address, key, repositories]);
+    const { address, cert, addresses, key, repositories } = there;
+    const of = JSON.stringify([address, cert, addresses, key, repositories]);
     if (of !== this.#of) {
       this.#of = of;
       this.#told = undefined;
@@ -79,6 +82,8 @@ const HEX = (length: number) => new RegExp(`^[0-9a-f]{${length}}$`);
 export function parseTold(value: unknown): ToldStandby | undefined {
   if (!isObject(value) || !Array.isArray(value.repositories)) return undefined;
   const { id, address, machine, key } = value;
+  const pinned = pinnedOf(value);
+  if (typeof pinned === "string") return undefined;
   if (![id, machine].every((word) => typeof word === "string" && HEX(32).test(word))) return undefined;
   if (typeof key !== "string" || !HEX(64).test(key) || !isStarter(address)) return undefined;
   const repositories: ToldRepository[] = [];
@@ -88,7 +93,7 @@ export function parseTold(value: unknown): ToldStandby | undefined {
     const { project, repo, watch } = heard;
     repositories.push({ project, repo, watch });
   }
-  return { id: id as string, address, machine: machine as string, key, repositories };
+  return { id: id as string, address, ...pinned, machine: machine as string, key, repositories };
 }
 
 /** Whether this is a starter's address: a key goes there with each request, so over nothing that others can read. */

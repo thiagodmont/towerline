@@ -132,7 +132,7 @@ class Container {
 
   /** What it does by itself: hears pushes, sees jobs end. */
   goOn(): void {
-    if (this.gone || this.#handed) return;
+    if (this.gone || this.#handed || this.#world.host.asleep) return;
     const { now } = this.#world.time;
     if (this.lies) this.#looks ??= now + this.#world.random() * WATCH_MS;
     else this.#looks = undefined;
@@ -218,9 +218,42 @@ class WorldHost implements Host {
     return this.#world.time.now;
   }
 
+  /** It sleeps, with its container, when it is a machine of the user's: since when it is awake, and how often it slept. */
+  asleep = false;
+  slept = 0;
+  #awake = 0;
+
+  awake(): number {
+    return this.#awake;
+  }
+
+  /** Fails as it falls asleep: whoever asked something waits for no answer. */
+  falls = Promise.withResolvers<never>();
+
+  sleeps(): void {
+    this.asleep = true;
+    this.slept++;
+    const { falls } = this;
+    this.falls = Promise.withResolvers();
+    this.falls.promise.catch(() => {});
+    falls.reject(new Error("the host fell asleep"));
+  }
+
+  wakes(): void {
+    if (!this.asleep) return;
+    this.asleep = false;
+    this.#awake = this.now();
+  }
+
+  /** Nothing goes on there until it is awake. */
+  async there(): Promise<void> {
+    while (this.asleep) await this.#world.time.sleep(1000);
+  }
+
   async wake(at: number): Promise<void> {
     const mine = ++this.#wakes;
-    this.#world.time.at(at, () => {
+    this.#world.time.at(at, async () => {
+      if (this.asleep) await this.there();
       if (mine === this.#wakes) void this.#world.tick();
     });
   }
@@ -521,7 +554,8 @@ export class World {
     const goesOn = () => {
       this.host.container?.goOn();
       const { awake, holding } = this.router;
-      if (awake && holding.holds(this.time.now) && !holding.alone(this.time.now) && this.host.container?.takes === true)
+      const takes = this.host.container?.takes === true && !this.host.asleep;
+      if (awake && holding.holds(this.time.now) && !holding.alone(this.time.now) && takes)
         this.both.push(this.time.now);
       this.time.at(this.time.now + 1000, goesOn);
     };
@@ -531,8 +565,10 @@ export class World {
   starter = (): Starter => this.#starter;
 
   /** What is asked of the starter fails when that one is put away meanwhile. */
-  asks = <T>(ask: (starter: Starter) => Promise<T>): Promise<T> =>
-    Promise.race([ask(this.#starter), this.#away.promise]);
+  asks = async <T>(ask: (starter: Starter) => Promise<T>): Promise<T> => {
+    if (this.host.asleep) throw new Error("the host sleeps");
+    return Promise.race([ask(this.#starter), this.#away.promise, this.host.falls.promise]);
+  };
 
   /** A starter on the host, whose every step there is its last once it is put away. */
   #another(): Starter {
@@ -544,11 +580,19 @@ export class World {
         const what = Reflect.get(of, name);
         if (typeof what !== "function") return what;
         return (...args: unknown[]) => {
-          if (name === "now") return of.now();
+          if (name === "now" || name === "awake") return what.apply(of);
           // What the host does is done, and no one hears of it.
           const unheard = new Promise(() => {});
           if (away !== this.#away) return unheard;
-          return Promise.resolve(what.apply(of, args)).then(
+          const does = async () => {
+            if (of.asleep) await of.there();
+            try {
+              return await what.apply(of, args);
+            } finally {
+              if (of.asleep) await of.there();
+            }
+          };
+          return does().then(
             (value) => (away === this.#away ? value : unheard),
             (error) => (away === this.#away ? Promise.reject(error) : unheard),
           );
@@ -581,7 +625,7 @@ export class World {
     if (this.#ticking) return void this.host.wake(this.time.now + 100);
     this.#ticking = true;
     try {
-      await this.asks((starter) => starter.tick());
+      await Promise.race([this.#starter.tick(), this.#away.promise]);
     } catch {
       await this.host.wake(this.time.now);
     } finally {

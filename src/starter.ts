@@ -75,6 +75,11 @@ export interface Host {
   /** The time, as the host has it: what the others say of theirs is never used. */
   now(): number;
   /**
+   * Since when it is awake with no break, on a host that sleeps or is off now and then, with its container: how long its router was
+   * silent before that says nothing of that one. None is said by one that is always there.
+   */
+  awake?(): number;
+  /**
    * Has `tick` called at a time (at once, when it is past), instead of at the one asked before. Never two at once: after
    * the one that goes on, then. One that is cut short, as the starter is put away, is called again.
    */
@@ -299,8 +304,9 @@ export class Starter {
       const yours =
         !isLent &&
         (standing === undefined || (!standing.takes && (back >= BACK_MS || !kept.stand)) || back >= ANYWAY_MS);
-      // Not one from before it was silent, that comes late: the round is another by then.
-      if ((yours || isLent) && beat.holds === kept.round) {
+      // Not one from before it was silent, that comes late: the round is another by then. That of a host that slept meanwhile is
+      // the same, and no standby took a push in it since.
+      if ((yours || isLent || standing?.takes !== true) && beat.holds === kept.round) {
         kept.had = kept.round;
         kept.leftover ||= kept.heads !== undefined;
         delete kept.heads;
@@ -408,11 +414,11 @@ export class Starter {
     const now = this.#host.now();
     const kept = await this.#kept();
     if (kept === undefined) return undefined;
-    const away = isAway(kept, now);
+    const away = isAway(kept, now, awakeOf(this.#host));
     const { standing } = kept;
     if (standing === undefined) {
       if (kept.leftover || (!away && !isPrepared(kept, this.#host.sent, now))) return { kept, away };
-      if (!away) await this.#host.wake(kept.heard + SILENT_MS);
+      if (!away) await this.#host.wake(Math.max(kept.heard, awakeOf(this.#host)) + SILENT_MS);
       if (!away || !kept.stand || kept.repositories.length === 0) return undefined;
       // What its keys lacked may be there by now, or more may be missing: they are tried once more before one starts. One that
       // hears nothing is no use, so it is seen to each hour then, with no router too.
@@ -496,7 +502,7 @@ export class Starter {
     // Never two: what the one before did last may not be known here.
     await host.stop();
     const isBack = await this.#change((now, standing) => {
-      if (isAway(now, host.now()) && now.stand) return false;
+      if (isAway(now, host.now(), awakeOf(host)) && now.stand) return false;
       this.#giveBack(now, standing);
       now.leftover = false;
       return true;
@@ -545,16 +551,18 @@ export class Starter {
   /** Asks the standby for what is new, and keeps it. */
   async #look(kept: Kept, { has, takes }: Standing): Promise<void> {
     const host = this.#host;
-    const away = isAway(kept, host.now());
+    const away = isAway(kept, host.now(), awakeOf(host));
+    // The host has just woken with it, and its router may have been there all the while: it is as it was, but takes no push.
+    const isWaking = !away && awakeOf(host) > kept.heard;
     // Until its router is back, and not only awake for a moment. That one is told that the pushes are its own once this one said
     // that it takes no more.
     const isBack = kept.heard - (kept.awake ?? kept.since) >= BACK_MS || kept.heard - kept.since >= WAKES_MS;
-    const goesOn = kept.stand && (away || (takes && !isBack));
+    const goesOn = kept.stand && (away || isWaking || (takes && !isBack));
     // Its router is there, and what is set there is another: the next container goes by that, from where this one is.
     const isOld = goesOn && kept.lent !== undefined && (await this.#isOld(kept));
     const ask: Look = {
       ...(has === undefined ? {} : { has }),
-      ...(goesOn && !isOld ? { take: kept.round } : {}),
+      ...(goesOn && !isOld && !isWaking ? { take: kept.round } : {}),
       ...(kept.lent !== undefined && host.now() - kept.heard < THERE_MS ? { lies: true as const } : {}),
       hand: !goesOn || isOld,
       ...(isOld ? { goesOn: true as const } : {}),
@@ -657,8 +665,14 @@ function goesBy({ repositories, router, machines, ...others }: StandsFor): GoesB
   };
 }
 
-/** Whether a standby is to have the router's pushes: that one is silent, or lends them. */
-const isAway = ({ heard, lent }: Kept, now: number): boolean => lent !== undefined || now - heard >= SILENT_MS;
+const awakeOf = (host: Host): number => host.awake?.() ?? 0;
+
+/**
+ * Whether a standby is to have the router's pushes: that one is silent, or lends them. A host that woke since it was heard doesn't know:
+ * it may have been there all the while, and have taken them back.
+ */
+const isAway = ({ heard, lent }: Kept, now: number, awake: number): boolean =>
+  awake > heard ? now - awake >= SILENT_MS : lent !== undefined || now - heard >= SILENT_MS;
 
 /**
  * Has the pushes be lent, or over with it, as the router says; one that has no standby lends nothing. Once they are over, that

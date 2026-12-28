@@ -72,6 +72,23 @@ export function load(p: Paths, { standsFor, copy }: Load): void {
 /** How long a look waits for the agent, which may be starting still. */
 const STARTS_MS = 10_000;
 
+/** Fills the standby's folder (`load`), or asks its agent (`look`, `machine`): what that says. Throws when it can't, saying why. */
+export async function standbySays(p: Paths, sub: string, said: unknown, signal?: AbortSignal): Promise<string> {
+  if (sub === "load") {
+    const asked = parseLoad(said);
+    if (typeof asked === "string") throw new Error(asked);
+    load(p, asked);
+    return "";
+  }
+  const agent = new AgentClient(p.socket);
+  const until = performance.now() + STARTS_MS;
+  while ((await agent.probe()) === "absent" && performance.now() < until) await Bun.sleep(50);
+  const res = await agent.request("POST", `/v1/standby/${sub}`, said, signal);
+  const text = await res.text();
+  if (!res.ok) throw new Error(res.status === 404 ? "the agent here is no standby" : text);
+  return text;
+}
+
 const USAGE = "usage: towerline standby load | look | machine, with JSON on its input\n";
 
 export async function standby(args: readonly string[], io: Io, sys: System): Promise<number> {
@@ -82,20 +99,8 @@ export async function standby(args: readonly string[], io: Io, sys: System): Pro
   }
   const p = paths(folder(sys.env, sys.platform, sys.home));
   try {
-    const said = JSON.parse(await sys.input()) as unknown;
-    if (sub === "load") {
-      const asked = parseLoad(said);
-      if (typeof asked === "string") throw new Error(asked);
-      load(p, asked);
-      return 0;
-    }
-    const agent = new AgentClient(p.socket);
-    const until = performance.now() + STARTS_MS;
-    while ((await agent.probe()) === "absent" && performance.now() < until) await Bun.sleep(50);
-    const res = await agent.request("POST", `/v1/standby/${sub}`, said);
-    const text = await res.text();
-    if (!res.ok) throw new Error(res.status === 404 ? "the agent here is no standby" : text);
-    io.out(`${text}\n`);
+    const text = await standbySays(p, sub, JSON.parse(await sys.input()));
+    if (sub !== "load") io.out(`${text}\n`);
     return 0;
   } catch (error) {
     io.err(`towerline standby ${sub}: ${(error as Error).message}\n`);

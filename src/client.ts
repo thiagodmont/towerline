@@ -182,7 +182,12 @@ export function lasting(execPath: string, exists: (path: string) => boolean = ex
  * output to the agent's log, so a git hook or a pipe waiting on this process isn't kept open by it. Resolves once it
  * started; rejects, saying why, when it couldn't be (a program that isn't there).
  */
-export function spawnAgent(dir: string, self: readonly string[]): Promise<Started> {
+export function spawnAgent(
+  dir: string,
+  self: readonly string[],
+  // Its providers' keys too, by the names it looks for them under: it can't ask for one later.
+  env: Record<string, string> = { ...agentEnv(dir), ...keysIn(dir, process.env) },
+): Promise<Started> {
   const p = paths(dir);
   // Checked here too: the log is opened before the agent can check anything.
   ownFolder(p);
@@ -191,11 +196,10 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<Starte
   const child = spawn(program, [...args, "agent"], {
     detached: true,
     stdio: ["ignore", log, log],
-    // Its providers' keys too, by the names it looks for them under: it can't ask for one later.
-    env: { ...agentEnv(dir), ...keysIn(dir, process.env) },
+    env,
   });
   child.unref();
-  const its: Started = { ended: false };
+  const its: Started = { pid: child.pid ?? 0, ended: false };
   child.once("exit", () => {
     its.ended = true;
   });
@@ -213,6 +217,7 @@ export function spawnAgent(dir: string, self: readonly string[]): Promise<Starte
 
 /** An agent's process, once started: whether it is over. */
 export interface Started {
+  pid: number;
   ended: boolean;
 }
 

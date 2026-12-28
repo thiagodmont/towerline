@@ -13,7 +13,7 @@ export const GONE = 410;
 const MOST_ASKED = 6 * 1024 * 1024;
 
 /** How long a beat may be: a router with a pattern among its watched branches says the heads of all it ever saw. */
-const MOST_BEAT = 16 * 1024 * 1024;
+export const MOST_BEAT = 16 * 1024 * 1024;
 
 /** What a starter knows its router's key by: from this no one gets the key. */
 export async function hashOf(key: string): Promise<string> {
