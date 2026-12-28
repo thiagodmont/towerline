@@ -32,8 +32,8 @@ Decided on 2026-12-28, by the agent that built it, as its user asked it to:
 - It asks while it is lent and heard (`Beats.there`), by a `StandbyLink` of its own beside its machines' (`ownStandby` in `src/agent.ts`),
   with the keys and repositories that it would tell another machine (`ToldSelf`). Nothing of that leaves the computer but the key that a
   machine would have.
-- Its jobs from there are in its one queue, so its slots are counted once with what a hook or a terminal here starts. `towerline ls` says
-  that its standby gave them.
+- Its jobs from there are in its one queue, and in its lists as any other, so its slots are counted once with what a hook or a terminal here
+  starts.
 - Changing `works` while the pushes are lent is one more thing that is set on the computer (docs/plan/hand-over.md › While it is lent): the
   standby is there anew in a few seconds.
 

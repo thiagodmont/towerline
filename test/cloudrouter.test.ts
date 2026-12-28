@@ -103,6 +103,8 @@ describe("a router whose standby routes for it", () => {
     await until("the command to have run", () => named(standby, "own/check")?.state === "passed");
     expect(log(named(standby, "own/check"))).toContain(`checked ${commit}`);
     expect(place.last(commit)).toEqual({ build: "success", there: "pending", ...OWN });
+    // It was never said to run before the router had it.
+    expect(place.posted).not.toContain("running on local");
     // By this machine's name, as whoever reads it is anywhere.
     expect(place.statuses.get(commit)?.get("there")?.description).toBe("running on mac");
 
@@ -119,6 +121,8 @@ describe("a router whose standby routes for it", () => {
       ["", "passed", "local", undefined],
       ["its standby", "passed", "local", undefined],
     ]);
+    // All of the commit is this machine's to say, though its standby gave it one of the jobs.
+    expect(await towerline(mac, "wait", "--commit", commit, "--timeout", "30s")).toContain("passed: 3 jobs");
   }, 120_000);
 
   it("is given nothing until its user says that it goes on running jobs, and its own jobs hold the same locks", async () => {

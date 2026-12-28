@@ -135,6 +135,9 @@ async function takeBack(dir: string, sys: System): Promise<string> {
 async function handOver(works: boolean, dir: string, sys: System, now: () => number): Promise<string> {
   const file = paths(dir).starter;
   const { standby, hears, missing } = await routerView(dir, sys, true);
+  // After an upgrade the agent from before it runs until its jobs have ended, and would do nothing of this.
+  if (standby !== null && standby.works === undefined)
+    throw new Error("the agent is from before this: `towerline agent restart` has this version's take over");
   const lent = standby?.lent ?? null;
   const [runs, waits] = [
     "This machine goes on running jobs: the standby gives it those that it has room for",

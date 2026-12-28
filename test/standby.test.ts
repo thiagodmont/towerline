@@ -15,6 +15,7 @@ import { handedBy, type Job, LocalTarget, type Placed, type Steps, systemsOf, ty
 import { paths } from "../src/paths.ts";
 import { statusOf } from "../src/report.ts";
 import { MIN_FREE_BYTES, RUN_EXIT } from "../src/run.ts";
+import { schedule } from "../src/scheduler.ts";
 import { type Machine, machinesAway, parseStandsFor, readStandsFor, type StandsFor } from "../src/standby.ts";
 import { realSystem, type StopSignal, type System } from "../src/system.ts";
 import { estimates } from "../src/views.ts";
@@ -183,7 +184,7 @@ describe("the router's machine on a standby", () => {
     ]);
     expect([handed.fits(its), handed.fits({ ...its, weight: 5 })]).toEqual([true, false]);
     expect(handed.labelsFor?.(its)).toEqual([["chrome"]]);
-    expect([handed.awaits?.(its), handed.hasRoom(its, [], [its])]).toEqual([[], true]);
+    expect([handed.awaits?.(its), handed.hasRoom(its, [its], [its])]).toEqual([[], true]);
     waits = ["x"];
     expect([handed.awaits?.(its), handed.hasRoom({ ...its, weight: 5 }, [])]).toEqual([["mac"], false]);
     await handed.start(its);
@@ -195,13 +196,20 @@ describe("the router's machine on a standby", () => {
     const bare = { spec: { job: "check" }, runsOn: [] };
     expect(seen).toEqual([
       ["awaits", "j1", bare],
-      ["hasRoom", "j1", bare, [], [{ ...its, steps: bare }]],
+      ["hasRoom", "j1", bare, [{ ...its, steps: bare }], [{ ...its, steps: bare }]],
       ["awaits", "j1", bare],
       ["start", "j1", bare],
       ...["follow", "status", "logs", "cancel", "abandon", "kept"].map((what) => [what, "j1", steps]),
     ]);
     // One of this kind that takes nothing up again says so, as any.
     expect(handedBy(local, { ...by, follow: undefined } as never).follow).toBeUndefined();
+  });
+
+  it("has a job that it can't be given from there hold up none that it can", () => {
+    const by = { name: "machine", awaits: () => [], hasRoom: (its: Placed) => its.id !== "a" } as unknown as Target;
+    const queued = (id: string) =>
+      ({ ...job, steps: {}, id, name: `ci/${id}`, state: "queued", targets: ["local"], weight: 1 }) as never;
+    expect(schedule([queued("a"), queued("b")], [handedBy(local, by)])).toEqual([{ job: "b", target: "local" }]);
   });
 
   it("says no time for the jobs that wait for it", () => {

@@ -180,7 +180,7 @@ pushes: its standby's, for 2 d, until `towerline router take-back`
 this machine: it runs the jobs that its standby gives it
 ```
 
-`towerline router take-back` makes your computer the router again. Your settings, machines and keys never leave it, so there is nothing to move either way.
+`towerline router take-back` makes your computer the router again. It keeps its settings, machines and keys all the while, so there is nothing to move either way.
 
 Which one to choose:
 
@@ -190,7 +190,7 @@ Which one to choose:
 | A push while it sleeps | the standby takes over after 2 minutes | taken at once |
 | Cost | the standby works only while the computer is away | it works all the time: about twice as much |
 | Your own jobs | in a folder that is kept, with what they installed before | in a new folder each time, as on any other machine |
-| Where you see the jobs | on your computer | on GitHub, and on your computer once you take the pushes back |
+| Where you see the jobs | on your computer | on GitHub. Those that your computer runs are listed there too, and the rest once you take the pushes back |
 
 For most people the first is better: it is faster and costs less. Choose the second for a computer that sleeps often, or that you'd rather not have in the middle.
 
@@ -203,8 +203,10 @@ Some jobs of yours differ when the standby gives them:
 
 What a pre-push hook or a terminal starts runs on your computer as always.
 
+After you upgrade Towerline on your computer, run `towerline router take-back`, and hand over again once `towerline router` says `ready`. A standby that is at work keeps the version it began with, and your computer takes no job from another version.
+
 <Callout type="warn">
-Whoever may change what runs in your Cloudflare account can then have your computer run the jobs of a watched branch's newest commit again, at any time and in any order, also those that deploy with your own sign-ins. They can't have it run what isn't in that branch. The [words that jobs give each other](#on-your-other-machines-too) are theirs to choose too.
+Whoever may change what runs in your Cloudflare account can then have your computer run the jobs of a watched branch's newest commit again, at any time and in any order, also those that deploy with your own sign-ins. They can say that a job passed when it failed, so that those that need it run, and they choose the [words that jobs give each other](#on-your-other-machines-too). They can't have it run what isn't in that branch, unless one of your scripts lets another job's output say what to run or fetch: a command, a package, a host, an image, a branch to check out.
 </Callout>
 
 ## On your other machines too

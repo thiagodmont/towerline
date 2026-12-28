@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -291,6 +291,23 @@ describe("towerline router", () => {
     await no(["hand-over"], "the standby doesn't work: no? room");
     told.answers = [{ turn: 1, prepared: ready }];
     await no(["hand-over"], "the standby hears no push: `towerline router` says why");
+    // An agent from before an upgrade, which runs until its jobs have ended.
+    const { request } = AgentClient.prototype;
+    const older = spyOn(AgentClient.prototype, "request").mockImplementation(async function (
+      this: AgentClient,
+      ...args
+    ) {
+      const res = await request.apply(this, args);
+      if (args[1] !== "/v1/router") return res;
+      const { standby, ...view } = (await res.json()) as RouterView;
+      return Response.json({ ...view, standby: { ...standby, works: undefined } });
+    });
+    try {
+      const how = "`towerline agent restart` has this version's take over";
+      await no(["hand-over", "--keep-working"], `the agent is from before this: ${how}`);
+    } finally {
+      older.mockRestore();
+    }
     expect(readFileSync(file(), "utf8")).not.toContain("lent");
     for (const args of [["hand-over", "now"], ["take-back", "--json"], ["give"]])
       expect((await router(...args)).code).toBe(EXIT.usage);

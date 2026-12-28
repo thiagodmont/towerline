@@ -53,7 +53,7 @@ import { parseLook, Standing } from "./look.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachineChange, type MachinesView, machineName } from "./machines.ts";
 import { Made } from "./made.ts";
-import { type Job, type JobState, locksAt, type Placed, STATES, type Target } from "./model.ts";
+import { ITS_STANDBY, type Job, type JobState, locksAt, type Placed, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { inodeOf, ownFolder, paths, socketTooLong } from "./paths.ts";
 import { printable } from "./printable.ts";
@@ -448,6 +448,7 @@ export function startAgent({
         }),
       ...awayFor,
       ...saved,
+      hands: standsFor !== undefined,
     });
     let lookAtBranches = () => {};
     /** What there is to say of the branches it watches: nothing, until it watches any. */
@@ -664,7 +665,7 @@ export function startAgent({
       const early = Date.now() - startedAt < runsMs;
       const jobs = its.jobsOf(commit);
       // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
-      const given = jobs.findLast((job) => job.given !== undefined)?.given;
+      const given = jobs.findLast((job) => job.given !== undefined && job.given !== ITS_STANDBY)?.given;
       const took = its.routerOf(commit);
       const runs = its.runsOf(commit).map(({ endedAt, results: gave, ...run }) => ({
         ...run,
@@ -1315,7 +1316,7 @@ export function startAgent({
             },
             ...{ labels: () => network.labels, isRouter: true },
           },
-          { name: () => network.name, from: () => "its standby", target: LOCAL },
+          { name: () => network.name, from: () => ITS_STANDBY, target: LOCAL },
         );
         ownStandby = asks;
         standbyNow = () => {
