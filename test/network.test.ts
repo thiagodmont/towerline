@@ -1271,6 +1271,8 @@ describe("a machine that may host its router's standby", () => {
     mkdirSync(p.dir, { recursive: true });
     const hosted = new Hosted({ p, say: () => {}, changed: () => {} });
     let held = () => {};
+    /** Hears that an ask is held. */
+    let holds = (_: "held") => {};
     const told: string[] = [];
     const said: string[] = [];
     const address = `127.0.0.1:${await freePort()}`;
@@ -1279,7 +1281,12 @@ describe("a machine that may host its router's standby", () => {
       addresses: async () => [],
       work: {
         next: (_: string, __: unknown, over?: AbortSignal) =>
-          over && new Promise<void>((done) => ((held = done), over.addEventListener("abort", () => done()))),
+          over &&
+          new Promise<void>((done) => {
+            held = done;
+            over.addEventListener("abort", () => done());
+            holds("held");
+          }),
         ...{ report: () => ({}), bundle: () => undefined, removed: () => {}, renamed: () => {}, limited: () => [] },
         told: (name: string) => {
           told.push(name);
@@ -1291,8 +1298,10 @@ describe("a machine that may host its router's standby", () => {
       await network.follow({ listen: address });
       const { code } = await network.add("phone");
       const { key, cert } = await joinWith(code, { ...about, version: VERSION });
-      const asks = async (hosts?: unknown, its: Partial<About> = {}) => {
+      /** What an ask is answered, or `held` once it is: with `untilAnswered`, only what it is answered. */
+      const asks = async (hosts?: unknown, its: Partial<About> = {}, untilAnswered = false) => {
         const cut = new AbortController();
+        const isHeld = new Promise<"held">((resolve) => (holds = resolve));
         const answer = fetch(`https://${address}/runner/v1/next`, {
           ...{ method: "POST", headers: { authorization: `Bearer ${key}` }, signal: cut.signal },
           body: JSON.stringify({
@@ -1300,7 +1309,7 @@ describe("a machine that may host its router's standby", () => {
           }),
           tls: { ca: cert, checkServerIdentity: () => undefined },
         }).then(async (res) => ((await res.json()) as { host?: unknown }).host);
-        const first = await Promise.race([answer, Bun.sleep(150).then(() => "held")]);
+        const first = await (untilAnswered ? answer : Promise.race([answer, isHeld]));
         cut.abort();
         await answer.catch(() => {});
         return first;
@@ -1319,7 +1328,7 @@ describe("a machine that may host its router's standby", () => {
       );
       network.change("phone", { projects: null });
 
-      const waits = asks(null);
+      const waits = asks(null, {}, true);
       await Bun.sleep(50);
       told.length = 0;
       network.host("Phone", true);

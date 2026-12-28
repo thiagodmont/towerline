@@ -161,7 +161,7 @@ describe("a target that has something of a job that ended (a box)", () => {
     expect(r.last()).toMatchObject({ job: { state: "passed" }, result: passed.result });
     expect([target.cleared, target.let]).toEqual([[id], [id]]);
     // Its log once, however often it was asked.
-    expect((readFileSync(q.get(id)?.log as string, "utf8").match(/hi/g) ?? []).length).toBe(1);
+    expect((readFileSync(q.get(id)?.log as string, "utf8").match(/^hi$/gm) ?? []).length).toBe(1);
     await q.close();
   });
 

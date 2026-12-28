@@ -57,11 +57,13 @@ or provider is built in.
 ## Capabilities and Constraints
 
 - Targets today: `local`, `github` (GitHub's machines through the dispatcher workflow `.github/workflows/towerline.yml`),
-  `instabox` and `boat` (a Linux box per job, deleted when it ends). Cloudflare and others are not built yet.
+  `machine` (the user's other machines), `instabox`, `boat` and `celesto` (a Linux box per job, deleted when it ends).
+- A standby, on Cloudflare or on another machine of the user's, takes the pushes while their computer is away, or for good. It
+  sends jobs to the targets above: Cloudflare itself runs none.
 - Slots (machine's), weights (job's), locks (port, database), sets, `--replace`, watched branches (`watch:`), history,
   stats, signals (time lost to waiting, flaky runs, reruns), CPU and memory per run.
 - Pull requests from forks get checks from GitHub's machines through the dispatcher's `pull_request` trigger.
-- Status: early (0.32.1). Words used throughout: job, target, slot, queue, lock, set, agent.
+- Status: early (0.33.0). Words used throughout: job, target, slot, queue, lock, set, agent.
 - Undecided: logo and wordmark (none exists), real usage numbers (the maintainer wants to run it longer first).
 
 ## Brand Commitments
