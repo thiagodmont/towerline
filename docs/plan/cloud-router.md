@@ -102,7 +102,8 @@ user's word.
 standby's word of it is here that one is listed in its place (`ONCE` in `src/store.ts`, by `given_as`: what the standby calls it), so no history, usual time
 or busy hour counts it twice. Not when the two say another end, as when the standby was gone in the middle of it: both are true then. The machine's own row stays, with its log and the files that it kept, which `towerline files` finds
 by either id: what comes back is another account's word, and must be able to hide nothing for good. It takes the place of one of the
-same project, name and commit alone.
+same project, name and commit alone. It ran and waited as long as it did here: the standby counts from when it gave it, so a wait for a lock here
+would be a part of how long it ran.
 
 Not kept: how things were between two breaks. An agent that starts again in the middle of one lends the pushes at once, and the work
 that wasn't taken in is what the next standby goes on from, or comes with the next break.

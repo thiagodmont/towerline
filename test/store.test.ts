@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ITS_STANDBY, type JobRequest } from "../src/model.ts";
+import { ITS_STANDBY, type Job, type JobRequest } from "../src/model.ts";
 import { type Clock, MoveRefused, Store, tablesOf } from "../src/store.ts";
 
 const request: JobRequest = {
@@ -326,6 +326,44 @@ describe("the store", () => {
     // One of another router, which has an id of its own; and one that this machine was given by an older Towerline.
     expect(here({ given: "mac", givenAs: "c" })).toEqual(both);
     expect(here({ given: ITS_STANDBY })).toEqual(both);
+  });
+
+  it("says how long a job that it ran for its standby ran and waited as it was here, once that one's word of it is here", () => {
+    const of = { ...request, commit: "a".repeat(40) };
+    const given = { given: ITS_STANDBY, givenAs: "c" };
+    const usage = { cpuP95: 0.9, cpuAvg: 0.5, peakRss: 1000 };
+    /** What the standby says: that it had the job from 2 s on, gave it at 3 s, and heard of its end at 700 s. */
+    const taken = (ran: Partial<JobRequest>, state: "passed" | "lost" = "passed", came = 2000) => {
+      const [here, there] = [fixedClock(), fixedClock()];
+      const store = new Store(":memory:", here);
+      const { id } = store.add({ ...of, ...ran });
+      // It waited ten minutes for a lock here.
+      here.at = 603_000;
+      store.start(id, "local", null, 0.7);
+      here.at = 663_000;
+      store.end(id, "passed", 0, null, usage);
+      const file = join(dir, `${crypto.randomUUID()}.db`);
+      const its = new Store(file, there);
+      there.id();
+      there.at = came;
+      its.add(of);
+      there.at = Math.max(came, 3000);
+      its.start("c", "local");
+      there.at = 700_000;
+      its.end("c", state, state === "passed" ? 0 : null);
+      its.close();
+      expect(store.takeIn(file).jobs).toEqual(["c"]);
+      const { createdAt, startedAt, endedAt, cpuP95, cpuAvg, peakRss, waitLoad } = store.get("c") as Job;
+      store.close();
+      return [createdAt, startedAt, endedAt, cpuP95, cpuAvg, peakRss, waitLoad];
+    };
+    expect(taken(given)).toEqual([2000, 603_000, 663_000, 0.9, 0.5, 1000, 0.7]);
+    // Its clock is ahead of this one's.
+    expect(taken(given, "passed", 650_000).slice(0, 3)).toEqual([603_000, 603_000, 663_000]);
+    // Another end, and a job that ran elsewhere: as it says itself.
+    const said = [2000, 3000, 700_000, undefined, undefined, undefined, undefined];
+    expect(taken(given, "lost")).toEqual(said);
+    expect(taken({})).toEqual(said);
   });
 
   it("gives the last jobs that ended of those a machine pushed", () => {

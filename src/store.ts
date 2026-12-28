@@ -1038,10 +1038,31 @@ export class Store {
   takeIn(file: string): { jobs: string[]; runs: string[] } {
     this.#db.query("attach database $file as other").run({ file });
     try {
-      return this.#db.transaction(() => ({ jobs: this.#takeAll("jobs"), runs: this.#takeAll("runs") }))();
+      return this.#db.transaction(() => {
+        const jobs = this.#takeAll("jobs");
+        this.#timedHere(jobs);
+        return { jobs, runs: this.#takeAll("runs") };
+      })();
     } finally {
       this.#db.run("detach database other");
     }
+  }
+
+  /**
+   * Those of these jobs that this machine ran for its standby (`ONCE`) ran as long as they did here: the standby counts from when it
+   * gave one, so what that waited for here (a lock, a slot) would be a part of it. None starts before it came, whatever the two
+   * clocks say.
+   */
+  #timedHere(ids: readonly string[]): void {
+    const measured = "started_at, ended_at, cpu_p95, cpu_avg, peak_rss, wait_load";
+    const from = `from jobs as ran where ${IS_ITS} and ran.ended_at is not null and ran.state = its.state`;
+    this.#db
+      .query(
+        `update jobs as its set (${measured}, created_at) =
+           (select ${measured}, min(its.created_at, coalesce(ran.started_at, ran.ended_at)) ${from} order by ran.seq desc limit 1)
+         where its.id in (select value from json_each($ids)) and exists (select 1 ${from})`,
+      )
+      .run({ ids: JSON.stringify(ids) });
   }
 
   #takeAll(table: "jobs" | "runs"): string[] {
