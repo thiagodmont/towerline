@@ -5,6 +5,7 @@ import type { AgentOptions } from "../src/agent.ts";
 import { cli } from "../src/cli.ts";
 import { readRouter } from "../src/link.ts";
 import type { Ended, Job } from "../src/model.ts";
+import type { StandsFor } from "../src/standby.ts";
 import { realSystem } from "../src/system.ts";
 import { PACE, Pair } from "./fixtures/pair.ts";
 import type { Computer, Place } from "./fixtures/place.ts";
@@ -89,9 +90,11 @@ async function both(its = files(gate)): Promise<Computer> {
   await towerline(phone, "config", "set", "standby", "on");
   await pair.knows(head);
   await until("the phone to know of the standby", () => readRouter(phone?.p.router as string)?.standby !== undefined);
-  await until("the starter to know that the phone asks", async () =>
-    (await pair.host.read("router"))?.includes('"asks"'),
-  );
+  // Not that anyone does: the router itself asks too, what goes on there.
+  await until("the starter to know that the phone asks", async () => {
+    const said = JSON.parse((await pair.host.read("router")) ?? "{}") as Partial<StandsFor>;
+    return said.machines?.some(({ asks }) => asks !== undefined);
+  });
   return phone;
 }
 
