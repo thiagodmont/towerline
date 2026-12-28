@@ -123,6 +123,9 @@ describe("a Mac's Keychain", () => {
     expect(await says(keychain("/d", mute.exec).read("boat"))).toBe(
       "the Keychain didn't give it (`security` ended with 143)",
     );
+    // Nothing is no key.
+    const blank = mac((command) => (command[1] === "find-generic-password" ? { code: 0, out: "\n" } : undefined));
+    expect(await says(keychain("/d", blank.exec).read("boat"))).toBe("the Keychain gave nothing");
     // `security -i` ends with 0 whatever it did, and may repeat what it was told.
     const full = mac((command, input) => (command[1] === "-i" ? { code: 0, out: `error: ${input}` } : undefined));
     expect(await says(keychain("/d", full.exec).keep("boat", KEY))).toBe("the Keychain didn't keep it");

@@ -81,6 +81,7 @@ export async function tryKey(
   agent: Pick<ForAgent, "env" | "version" | "dir">,
   kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
 ): Promise<string | undefined> {
+  // By this agent's own, so that it goes with that if the agent leaves meanwhile (`forgetSignIns`).
   const home = `${signInHome(paths(agent.dir).boat)}-${crypto.randomUUID()}`;
   const its: ProviderKey = { variable: "", value: key, called: "this key" };
   try {
@@ -92,6 +93,9 @@ export async function tryKey(
   }
 }
 
+/** How long the agent waits for the saved keys as it starts: with its targets' first checks, less than it has to start. */
+const READ_MS = 5000;
+
 /**
  * The providers' keys that an agent has: those saved in its folder, or in the vault, and its environment's for the others;
  * and what changes the saved ones.
@@ -99,10 +103,12 @@ export async function tryKey(
 export async function savedIn(
   agent: Pick<ForAgent, "env" | "version" | "dir">,
   vault?: Vault,
+  readMs = READ_MS,
 ): Promise<{ keyOf: (name: string) => ProviderKey; keys: Keys }> {
   const given = keysOf(agent.env, agent.dir);
   const saved = new SavedKeys(paths(agent.dir).keys, { vault });
-  await saved.load();
+  // Whoever starts the agent waits for it: a Keychain that doesn't answer keeps it from nothing else.
+  await Promise.race([saved.load(), Bun.sleep(readMs)]);
   return {
     keyOf: (name) => saved.of(name, given(name)),
     keys: new Keys({ saved, given, tries: (name, key) => tryKey(name, key, agent) }),

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { writeSecret } from "./certificate.ts";
-import { endOf, type ProviderKey, type SavedKey } from "./keys.ts";
+import { endOf, type ProviderKey, type SavedKey, unsaid } from "./keys.ts";
 import { KEY_VARS } from "./routing.ts";
 
 /*
@@ -42,9 +42,11 @@ export class SavedKeys {
     this.#now = now;
   }
 
-  /** Reads which there are, and each of them: one that can't be read says why. */
+  /**
+   * Reads which there are, at once, then each of them: one that can't be read says why. Until it was, it is one that can't be:
+   * none has another in its place meanwhile.
+   */
   async load(): Promise<void> {
-    this.#broken = undefined;
     let kept: Kept;
     try {
       kept = readKept(this.#path);
@@ -53,10 +55,20 @@ export class SavedKeys {
       this.#entries = new Map();
       return;
     }
-    const all = Object.entries(kept).map(
-      async ([name, one]): Promise<[string, Entry]> => [name, await this.#read(name, one)],
-    );
-    this.#entries = new Map(await Promise.all(all));
+    const entry = ({ at, key }: Kept[string]): Entry =>
+      key === undefined ? { at, why: "the Keychain didn't answer yet" } : { at, key };
+    this.#entries = new Map(Object.entries(kept).map(([name, one]) => [name, entry(one)]));
+    this.#broken = undefined;
+    await Promise.all(Object.keys(kept).map((name) => this.#readAgain(name)));
+  }
+
+  /** Reads one that there is no key of yet. */
+  async #readAgain(name: string): Promise<void> {
+    const its = this.#entries.get(name);
+    if (its?.why === undefined || its.at === null) return;
+    const again = await this.#read(name, { at: its.at });
+    // Unless it was saved again, or removed, meanwhile.
+    if (this.#entries.get(name) === its) this.#entries.set(name, again);
   }
 
   async #read(name: string, { at, key }: Kept[string]): Promise<Entry> {
@@ -110,13 +122,7 @@ export class SavedKeys {
 
   /** Reads again one that couldn't be, and says why it still can't. */
   async #look(name: string): Promise<string | undefined> {
-    if (this.#broken !== undefined) await this.load();
-    const its = this.#entries.get(name);
-    if (this.#broken === undefined && its?.why !== undefined && its.at !== null) {
-      const again = await this.#read(name, { at: its.at });
-      // Unless it was saved again, or removed, meanwhile.
-      if (this.#entries.get(name) === its) this.#entries.set(name, again);
-    }
+    await (this.#broken === undefined ? this.#readAgain(name) : this.load());
     const why = this.saved(name)?.why;
     return why === undefined ? undefined : cantRead(why);
   }
@@ -125,9 +131,18 @@ export class SavedKeys {
   async save(name: string, key: string): Promise<void> {
     const kept = readKept(this.#path);
     const at = this.#now();
-    await this.#vault?.keep(name, key);
-    writeKept(this.#path, { ...kept, [name]: this.#vault === undefined ? { at, key } : { at } });
+    try {
+      await this.#vault?.keep(name, key);
+      writeKept(this.#path, { ...kept, [name]: this.#vault === undefined ? { at, key } : { at } });
+    } catch (error) {
+      // Nothing is changed: the vault has the one before again, or none.
+      const before = this.#entries.get(name)?.key;
+      await (before === undefined ? this.#vault?.forget(name) : this.#vault?.keep(name, before))?.catch(() => {});
+      throw error;
+    }
     this.#entries.set(name, { at, key });
+    // The file couldn't be read before, and can be now: whatever else it has counts too.
+    if (this.#broken !== undefined) await this.load();
   }
 
   /** Forgets a provider's key. Whether there was one. */
@@ -218,7 +233,8 @@ export interface KeysView {
 export interface KeysHere {
   view(): KeysView;
   /** Each throws when it can't, with nothing changed. */
-  set(name: string, key: string): Promise<KeyView>;
+  /** With `signal`, only for as long as whoever asked is there. */
+  set(name: string, key: string, signal?: AbortSignal): Promise<KeyView>;
   /** Why no job could run now with the one saved, as its provider says; or null when one could. */
   test(name: string): Promise<{ why: string | null }>;
   remove(name: string): Promise<KeyView>;
@@ -259,11 +275,15 @@ export class Keys {
     });
   }
 
-  /** Saves one, once a job could run with it. Throws, with nothing changed, when none could. */
-  set(name: string, key: string): Promise<void> {
+  /**
+   * Saves one, once a job could run with it. Throws, with nothing changed, when none could, or when whoever asked is gone
+   * by then (`signal`): they were told that nothing was saved, or left before they knew.
+   */
+  set(name: string, key: string, signal?: AbortSignal): Promise<void> {
     return this.#inTurn(async () => {
       const why = await this.#tries(name, key);
-      if (why !== undefined) throw new Error(why.replaceAll(key, "…"));
+      if (why !== undefined) throw new Error(unsaid(why, key));
+      if (signal?.aborted) throw new Error("nobody waits for it any more");
       await this.#saved.save(name, key);
     });
   }
@@ -276,13 +296,16 @@ export class Keys {
       const why = await its.look?.();
       if (why !== undefined) return why;
       const key = its.value as string;
-      return (await this.#tries(name, key))?.replaceAll(key, "…");
+      return unsaid((await this.#tries(name, key)) ?? "", key) || undefined;
     });
   }
 
-  /** Forgets one: whether there was one. */
-  remove(name: string): Promise<boolean> {
-    return this.#inTurn(() => this.#saved.remove(name));
+  /** Forgets one: whether there was one. What `may` throws then, once it is its turn, keeps it. */
+  remove(name: string, may: () => void = () => {}): Promise<boolean> {
+    return this.#inTurn(() => {
+      may();
+      return this.#saved.remove(name);
+    });
   }
 
   #inTurn<T>(does: () => Promise<T>): Promise<T> {

@@ -1281,8 +1281,8 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
   };
   return {
     view: () => ({ schema: 1, kept: keys.kept, keys: view() }),
-    async set(name, key) {
-      await keys.set(name, key);
+    async set(name, key, signal) {
+      await keys.set(name, key, signal);
       return changed(name, "was saved here");
     },
     async test(name) {
@@ -1292,15 +1292,21 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
       return { why: why ?? null };
     },
     async remove(name) {
-      // They are asked after, and their machines deleted, with it.
-      const running = queue.list("running").filter((job) => job.target === name).length;
-      if (running > 0) {
+      // They are asked after, and their machines deleted, with it. Looked at as it goes: a change before it may take long.
+      const notInUse = () => {
+        const running = queue.list("running").filter((job) => job.target === name).length;
+        if (running === 0) return;
         const jobs = running === 1 ? "a job runs" : `${running} jobs run`;
         throw new Error(
           `${jobs} on \`${name}\` with it: wait until ${running === 1 ? "it ends" : "they end"}, or cancel ${running === 1 ? "it" : "them"}`,
         );
-      }
-      if (!(await keys.remove(name))) throw new Error(noneSaved(name));
+      };
+      const had = await keys.remove(name, notInUse).catch(async (error: Error) => {
+        // It may be used no more all the same: only the Keychain's couldn't be deleted.
+        if (view().some((key) => key.name === name && key.saved === null)) await queue.rekeyed(name);
+        throw error;
+      });
+      if (!had) throw new Error(noneSaved(name));
       return changed(name, "that was saved here was removed");
     },
   };
@@ -1448,7 +1454,9 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       if (what !== undefined) return json(200, await ctx.keys[what](name));
       const { key } = Object(await body(req)) as { key?: unknown };
       const wrong = keyProblem(key);
-      return wrong === undefined ? json(200, await ctx.keys.set(name, key as string)) : json(400, { error: wrong });
+      return wrong === undefined
+        ? json(200, await ctx.keys.set(name, key as string, req.signal))
+        : json(400, { error: wrong });
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }

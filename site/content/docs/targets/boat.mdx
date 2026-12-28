@@ -119,7 +119,7 @@ Prices and plans are Boat's own, as read on 26 December 2026.
 | `Boat couldn't be asked: …`                                                                     | What the CLI said; the agent asks again every 5 minutes |
 | `its commit isn't pushed yet`                                                                   | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
 
-The agent looks again every 5 minutes. After you add or change a key, run `towerline agent restart`.
+The agent looks again every 5 minutes. A key saved with `towerline keys set boat` counts at once; after you change one in a variable, run `towerline agent restart` where it is set.
 
 ## How it works
 

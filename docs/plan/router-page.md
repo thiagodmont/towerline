@@ -33,5 +33,5 @@ to test, replace or remove, the last once asked again. Each machine has its own 
 - **The field is no password's.** A browser offers to keep what is typed in one of those, whatever the page asks, and the owner
   wants no key kept there. So it is a text whose letters the page's style hides, with no autofill and no spelling looked up (a
   browser may send that away). What it costs: what is typed there can be copied again until it is saved.
-- **It is tried, then saved**, by the agent, as the command does (`docs/plan/targets.md` › Keys saved here). Once asked there is
-  nothing to cancel: a page that is closed meanwhile doesn't undo it.
+- **It is tried, then saved**, by the agent, as the command does (`docs/plan/targets.md` › Keys saved here): not when the page was
+  closed meanwhile.

@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -10,6 +20,7 @@ import { paths } from "../src/paths.ts";
 import { Keys, keyProblem, SavedKeys, type Vault } from "../src/savedkeys.ts";
 import { realSystem } from "../src/system.ts";
 import { savedIn } from "../src/targets.ts";
+import { until } from "./until.ts";
 
 const KEY = "bk_live_0123456789abcdef7f3a";
 const NEXT = "bk_live_fedcba98765432109e1c";
@@ -140,6 +151,71 @@ describe("the keys saved here", () => {
       expect(await looks).toBeUndefined();
       expect(boat.value).toBe(change === "save" ? NEXT : undefined);
     }
+  });
+
+  it("are never as if none were saved, while they are being read", async () => {
+    const vault = new FakeVault();
+    writeFileSync(file(), "{");
+    const saved = new SavedKeys(file(), { vault });
+    await saved.load();
+    // The file is put right, and one cloud's target looks: another's asks meanwhile, before the Keychain answers.
+    writeFileSync(file(), JSON.stringify({ boat: { at: 1000 }, celesto: { at: 1000 } }));
+    const read = Promise.withResolvers<string>();
+    vault.read = () => read.promise;
+    const celesto = saved.of("celesto", given);
+    const looks = saved.of("boat", given).look?.();
+    expect(() => celesto.value).toThrow("the key saved here can't be read: the Keychain didn't answer yet");
+    read.resolve(KEY);
+    expect(await looks).toBeUndefined();
+    expect(celesto.value).toBe(KEY);
+  });
+
+  it("hold up the agent that starts for a moment only, when the vault doesn't answer", async () => {
+    const vault = new FakeVault();
+    writeFileSync(file(), JSON.stringify({ boat: { at: 1000 } }));
+    const read = Promise.withResolvers<string>();
+    vault.read = () => read.promise;
+    const { keyOf } = await savedIn({ env: { CI_BOAT_KEY: NEXT }, version: "1", dir }, vault, 5);
+    expect(() => keyOf("boat").value).toThrow("the Keychain didn't answer yet");
+    read.resolve(KEY);
+    await Bun.sleep(0);
+    expect(keyOf("boat").value).toBe(KEY);
+  });
+
+  it("are all read again once one is saved in a file that couldn't be read, and was put right", async () => {
+    writeFileSync(file(), "{");
+    const saved = new SavedKeys(file(), { now: () => 1000 });
+    await saved.load();
+    writeFileSync(file(), JSON.stringify({ celesto: { at: 1, key: NEXT } }));
+    await saved.save("boat", KEY);
+    expect(["boat", "celesto", "instabox"].map((name) => saved.saved(name))).toEqual([
+      { at: 1000, ends: "7f3a" },
+      { at: 1, ends: "9e1c" },
+      undefined,
+    ]);
+  });
+
+  it("are in the vault as they were, when the file can't be written", async () => {
+    const vault = new FakeVault();
+    const saved = new SavedKeys(file(), { vault });
+    await saved.load();
+    const cant = async (name: string) => {
+      chmodSync(dir, 0o500);
+      try {
+        await expect(saved.save(name, NEXT)).rejects.toThrow("EACCES");
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+    };
+    await cant("boat");
+    expect(vault.keys.has("boat")).toBe(false);
+    await saved.save("boat", KEY);
+    await cant("boat");
+    expect([vault.keys.get("boat"), saved.of("boat", none).value]).toEqual([KEY, KEY]);
+    // What is said is why it wasn't saved, whatever comes of putting it back.
+    vault.keep = () => Promise.reject(new Error("no more room"));
+    vault.forget = () => Promise.reject(new Error("no such one"));
+    await expect(saved.save("celesto", NEXT)).rejects.toThrow("no more room");
   });
 
   it("are changed one at a time, and one that is refused holds up none after it", async () => {
@@ -432,6 +508,87 @@ describe("towerline keys", () => {
       "towerline keys: Boat refused this key: it is mistyped, revoked or expired\n",
     ]);
     expect((await info())?.unavailable).toStartWith("Boat refused the key saved here");
+  });
+
+  it("looks for those jobs as it removes one, not before it waited for another change", async () => {
+    const { env } = boat(KEY);
+    const vault = new FakeVault();
+    const { queue } = await serves(env, vault);
+    await keys(["set", "boat"], { typed: KEY });
+    const [keeps, kept] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    vault.keep = () => {
+      keeps.resolve();
+      return kept.promise;
+    };
+    const set = keys(["set", "boat"], { typed: KEY });
+    await keeps.promise;
+    const remove = keys(["remove", "boat"]);
+    // It is asked, and waits; then a job starts there.
+    await Bun.sleep(50);
+    const { list } = queue;
+    queue.list = () => [{ target: "boat" }] as never;
+    kept.resolve();
+    expect((await remove).err).toContain("a job runs on `boat` with it");
+    queue.list = list;
+    expect((await set).code).toBe(EXIT.ok);
+    expect((await info())?.key?.saved?.ends).toBe("7f3a");
+  });
+
+  it("goes on with what there is when the Keychain couldn't delete the one removed", async () => {
+    const { env, asked } = boat(KEY, NEXT);
+    const vault = new FakeVault();
+    await serves({ ...env, CI_BOAT_KEY: NEXT }, vault);
+    await keys(["set", "boat"], { typed: KEY });
+    vault.wrong = "it is locked";
+    expect((await keys(["remove", "boat"])).err).toStartWith(
+      "towerline keys: it isn't used any more, but it is in the Keychain still",
+    );
+    expect(asked().at(-1)).toBe(`limits ${NEXT}`);
+    expect((await info())?.key).toEqual({ variable: "CI_BOAT_KEY", set: true });
+  });
+
+  it("saves none for one who left before it was tried", async () => {
+    const { env } = boat(KEY, NEXT);
+    // The program is held until the file is there.
+    const go = join(dir, "go");
+    const program = join(dir, "bin", "boat");
+    writeFileSync(
+      program,
+      readFileSync(program, "utf8").replace("#!/bin/sh\n", `#!/bin/sh\nwhile [ ! -e '${go}' ]; do sleep 0.02; done\n`),
+    );
+    writeFileSync(go, "");
+    await serves(env);
+    await keys(["set", "boat"], { typed: KEY });
+    rmSync(go);
+    const gone = new AbortController();
+    const client = new AgentClient(paths(dir).socket);
+    const set = client.request("POST", "/v1/keys/boat", { key: NEXT }, gone.signal);
+    await until("it to be tried", () => readdirSync(paths(dir).boat).some((name) => name.includes("-")));
+    gone.abort();
+    await expect(set).rejects.toThrow();
+    // It is in line already, and is told first that nobody waits.
+    writeFileSync(go, "");
+    const removed = await client.request("POST", "/v1/keys/celesto/remove");
+    expect(removed.status).toBe(409);
+    expect((await info())?.key?.saved?.ends).toBe("7f3a");
+    expect(readFileSync(file(), "utf8")).not.toContain(NEXT);
+  });
+
+  it("says that it isn't known whether one was saved, when the agent doesn't answer", async () => {
+    const { env } = boat(KEY);
+    await serves(env);
+    const { request } = AgentClient.prototype;
+    AgentClient.prototype.request = function (method, path, ...rest) {
+      if (path === "/v1/keys/boat") return Promise.reject(new DOMException("The operation timed out", "TimeoutError"));
+      return request.call(this, method, path, ...rest);
+    };
+    try {
+      expect((await keys(["set", "boat"], { typed: KEY })).err).toEndWith(
+        "\ntowerline keys: the agent didn't answer in 3 minutes: it may save it still, and `towerline keys` says whether it did\n",
+      );
+    } finally {
+      AgentClient.prototype.request = request;
+    }
   });
 
   it("says when what it saved is for a target that isn't on, or that can run no job yet", async () => {

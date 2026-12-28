@@ -102,7 +102,15 @@ export function signedOut(provider: string, login: string, key: ProviderKey): st
   return `${provider} refused ${its}: it is mistyped, revoked or expired`;
 }
 
-/** What a program said, without a key (its value) it may have repeated. */
+/** One letter of a key, as itself or as JSON may write it: `"` is `\"` there, and any letter may be `\u0022`. */
+function asWritten(letter: string): string {
+  const hex = letter.charCodeAt(0).toString(16).padStart(4, "0");
+  const either = hex.replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
+  return `(?:\\\\?\\u${hex}|\\\\u${either})`;
+}
+
+/** What a program said, without a key (its value) it may have repeated: as it is, or as it is in the program's JSON. */
 export function unsaid(text: string, key: string | undefined): string {
-  return key === undefined ? text : text.replaceAll(key, "…");
+  if (!key) return text;
+  return text.replace(new RegExp(key.split("").map(asWritten).join(""), "g"), "…");
 }

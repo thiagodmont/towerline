@@ -54,14 +54,15 @@ export function signInHome(root: string, pid: number = process.pid): string {
 
 /**
  * Deletes the sign-ins in `root` but `keep` (the agent's own, when it has one): those of agents gone, and of one that
- * had a key before. Only the agent that serves the folder does this. With `only`, that one alone: an agent's own, as
- * it leaves (or finds another serving).
+ * had a key before. Only the agent that serves the folder does this. With `only`, that one alone, and those of the keys it was
+ * trying: an agent's own, as it leaves (or finds another serving).
  */
 export function forgetSignIns(root: string, keep?: string, only?: string): void {
   if (!existsSync(root)) return;
   for (const name of readdirSync(root)) {
     const home = join(root, name);
-    if (home !== keep && (only === undefined || home === only)) rmSync(home, { recursive: true, force: true });
+    const its = only === undefined || home === only || home.startsWith(`${only}-`);
+    if (home !== keep && its) rmSync(home, { recursive: true, force: true });
   }
 }
 
@@ -168,8 +169,9 @@ export function boatCli(
     // One at a time: whoever comes meanwhile looks again whether that was with the key there is then.
     while (signing !== undefined) await signing;
     const { value } = key;
-    // The sign-in with another key goes first: were this one's to fail, what is asked next would be asked with that.
-    if (tried !== undefined && tried !== value) {
+    // The sign-in with another key goes first, one that an agent of this number left too: were this one's to fail, what is
+    // asked next would be asked with that.
+    if (tried !== value) {
       forget();
       signed = undefined;
     }

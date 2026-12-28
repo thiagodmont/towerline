@@ -319,7 +319,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
     // From this page alone: a browser says whose page asks, and another's hasn't the key either.
     if (req.headers.get("origin") !== `http://${host}`) return text(403, "not from this page");
     if (again !== undefined) return runAgain(decoded(again), source);
-    if (keys) return changeKey(url.pathname, await req.text(), source);
+    if (keys) return changeKey(url.pathname, await req.text(), source, req.signal);
     return machines ? changeMachines(url.pathname, await req.text(), source) : change(await req.text(), source, now);
   }
   if (settings) return page(settingsOf(source, now));
@@ -625,7 +625,12 @@ function cloudsOf(source: DashboardSource): Clouds | { wrong: string } {
 const UUID = /^[0-9a-f-]{36}$/;
 
 /** Changes a cloud's key as the page asks: JSON with nothing of it, or why nothing changed, in words. */
-async function changeKey(path: string, body: string, { keys }: DashboardSource): Promise<Response> {
+async function changeKey(
+  path: string,
+  body: string,
+  { keys }: DashboardSource,
+  signal: AbortSignal,
+): Promise<Response> {
   if (keys === undefined) return text(404, "no such page");
   const [, name, what] = KEY_CHANGE.exec(path) as unknown as [string, string, "test" | "remove" | undefined];
   const said = (value: unknown) => text(200, JSON.stringify(value), "application/json");
@@ -643,7 +648,7 @@ async function changeKey(path: string, body: string, { keys }: DashboardSource):
     }
     const wrong = keyProblem(key);
     if (wrong !== undefined) return text(400, wrong);
-    await keys.set(name, key as string);
+    await keys.set(name, key as string, signal);
     return said({});
   } catch (error) {
     return text(409, (error as Error).message);

@@ -143,7 +143,7 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   longer given, of `boat` no longer turned on); its own goes when it stops.
 - **Celesto's** goes to its API alone, over https (› Celesto's computers).
 - **A key is never anyone else's**: no job is given one (a job's environment loses every key's variable, the
-  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name.
+  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name, or by its end when it is saved here.
 
 ### Keys saved here (TOW-123)
 
@@ -160,7 +160,7 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   is deleted and made again before anything else is asked. The jobs that run there are asked after with the new key: it is the
   same account's, most often, and the old one may be revoked by then. Not chosen: each job goes on with the key it started with.
 - **It is tried first**, beside the target that runs (`tryKey`; for Boat, in a home of its own): saved only when a job could run with
-  it. So one that is refused, or that can't be tried, changes nothing.
+  it. So one that is refused, that can't be tried, or whose user left meanwhile, changes nothing.
 - **Asked for on the agent's socket** (`/v1/keys`), which its user alone can open, **or on the dashboard**, behind its own key
   (`docs/plan/router-page.md` › A cloud's key). Nobody gets it back: what is told is its last 4
   characters, and none of one shorter than 16. It is typed or comes from a pipe, never an argument, which `ps` shows.

@@ -664,6 +664,15 @@ describe("the Instabox target", () => {
     answers[0]?.("the key was refused");
     await before;
     expect(instabox.unavailable()).toBeUndefined();
+    // But one that takes longer than the time between two still counts: the next hasn't answered.
+    const [slow, next] = [instabox.check(), instabox.check()];
+    await Bun.sleep(0);
+    answers[2]?.("it didn't answer in 10 minutes");
+    await slow;
+    expect(instabox.unavailable()).toBe("it didn't answer in 10 minutes");
+    answers[3]?.(undefined);
+    await next;
+    expect(instabox.unavailable()).toBeUndefined();
   });
 
   it("says whether it can make boxes, from what it checked last", async () => {

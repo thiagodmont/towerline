@@ -498,9 +498,9 @@ function showCode() {
 
 /**
  * Asks the agent to change its machines, or a cloud's key: what it answered, or why it changed nothing, said in `said`
- * (with `more` to say of that).
+ * (with `more` to say of that), or `silent`, when it didn't answer.
  */
-async function change(path, body, said, more = "") {
+async function change(path, body, said, { more = "", silent = "The agent didn't answer: try again." } = {}) {
   saves++;
   try {
     const res = await fetch(`/api/${path}`, {
@@ -514,7 +514,7 @@ async function change(path, body, said, more = "") {
     said?.replaceChildren(...quoted(`${text.charAt(0).toUpperCase()}${text.slice(1)}.${more}`));
     said?.classList.add("refused");
   } catch {
-    said?.replaceChildren("The agent didn't answer: try again.");
+    said?.replaceChildren(silent);
     said?.classList.add("refused");
   } finally {
     saves++;
@@ -704,10 +704,14 @@ async function changeKey(form, submitter) {
       showTried();
       return;
     }
-    // Once asked, it is saved if it works: there is nothing to cancel.
+    // It is saved if it works, unless this page goes: there is nothing here to cancel.
     cancel.hidden = true;
     field.readOnly = true;
-    if ((await change(path, { key: field.value.trim() }, said, " Nothing was changed.")) === undefined) {
+    const otherwise = {
+      more: " Nothing was changed.",
+      silent: "The agent didn't answer: it may be saved still. Look again in a moment.",
+    };
+    if ((await change(path, { key: field.value.trim() }, said, otherwise)) === undefined) {
       field.setAttribute("aria-invalid", "true");
       return;
     }
