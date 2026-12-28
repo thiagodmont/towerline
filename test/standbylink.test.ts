@@ -30,6 +30,8 @@ const asked: AskedJob = {
 describe("a machine that its router leaves to the standby", () => {
   let server: ReturnType<typeof Bun.serve>;
   let heard: { authorization: string | null; body: Record<string, unknown> }[];
+  /** How often another path than the standby's was asked. */
+  let elsewhere = 0;
   let says: (body: Record<string, unknown>, request: Request) => Response | Promise<Response>;
   let link: StandbyLink | undefined;
   let told: ToldStandby | undefined;
@@ -40,12 +42,16 @@ describe("a machine that its router leaves to the standby", () => {
   beforeEach(() => {
     heard = [];
     said = [];
+    elsewhere = 0;
     left = true;
     says = () => new Response(null, { status: 204 });
     server = Bun.serve({
       ...{ hostname: "127.0.0.1", port: 0 },
       fetch: async (request) => {
-        if (new URL(request.url).pathname !== "/machine") return new Response("another's\n");
+        if (new URL(request.url).pathname !== "/machine") {
+          elsewhere++;
+          return gives();
+        }
         const body = (await request.json()) as Record<string, unknown>;
         heard.push({ authorization: request.headers.get("authorization"), body });
         return says(body, request);
@@ -113,8 +119,10 @@ describe("a machine that its router leaves to the standby", () => {
     await until("what isn't a job", () => said.length > 4);
     says = () => new Response("x".repeat(3 * 1024 * 1024));
     await until("one that is too long", () => said.length > 5);
-    says = () => Response.redirect(`http://127.0.0.1:${server.port}/elsewhere`);
+    // Its key goes to that address alone, also when it leads to another.
+    says = () => new Response(null, { status: 307, headers: { location: "/elsewhere" } });
     await until("one that leads elsewhere", () => said.length > 6);
+    expect(elsewhere).toBe(0);
     expect(said).toEqual([
       `connected to the standby, at ${told?.address}`,
       "not connected to the standby: it answers 503: it broke",

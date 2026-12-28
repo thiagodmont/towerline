@@ -29,7 +29,7 @@ import {
   ownName,
   parseAbout,
 } from "../src/machines.ts";
-import { Network, networkText, type PushedThere } from "../src/network.ts";
+import { type AsksStandby, Network, networkText, type PushedThere } from "../src/network.ts";
 import { routerPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { MACHINE_NAME } from "../src/routing.ts";
@@ -1203,6 +1203,80 @@ describe("a runner that asks its router's standby too", () => {
     } finally {
       held.resolve();
       await link.stop();
+      await mac.stop(true);
+    }
+  });
+});
+
+describe("a machine that has jobs of its router and of that one's standby", () => {
+  it("asks that one only as its user and its router say, and counts both for its slots and as busy", async () => {
+    const p = paths(join(root, "phone"));
+    mkdirSync(p.dir, { recursive: true });
+    const free: unknown[] = [];
+    let says: object = {};
+    const { cert, key } = makeCertificate();
+    const mac = Bun.serve({
+      ...{ hostname: "127.0.0.1", port: 0, tls: { cert, key } },
+      fetch: async (req) => {
+        free.push(((await req.json()) as { free: number }).free);
+        await Bun.sleep(5);
+        return Response.json({
+          name: "phone",
+          router: { name: "mac", about },
+          mayPush: false,
+          labels: ["gpu"],
+          ...says,
+        });
+      },
+    });
+    const address = `https://127.0.0.1:${mac.port}`;
+    const standby = {
+      id: "1".repeat(32),
+      address: "https://standby.example",
+      machine: "a".repeat(32),
+      key: "b".repeat(64),
+    };
+    const kept = { address, name: "phone", cert, key: "c".repeat(64), standby: { ...standby, repositories: [] } };
+    writeFileSync(p.router, JSON.stringify(kept));
+    const has = (jobs: string[], weight: number, weightOver: number) => ({
+      ...{ jobs, weight, weightOver, take: () => {}, stop: async () => {} },
+    });
+    const work = has([], 2, 1);
+    let its: AsksStandby | undefined;
+    const network = new Network({
+      ...{ paths: p, name: "phone", about: () => about, say: () => {}, retryMs: 10 },
+      free: ({ weight, weightOver }: { weight: number; weightOver: number }) => 100 - 10 * weight - weightOver,
+      worker: () => has([], 3, 4),
+      asking: (options: AsksStandby) => {
+        its = options;
+        return { ...asksNone, work };
+      },
+    } as never);
+    const left = async (now: boolean, answer: object) => {
+      says = answer;
+      await until(`it to be left to the standby: ${now}`, () => its?.isLeft() === now);
+    };
+    try {
+      await network.follow({ router: address, standby: true });
+      // As it connects still, nothing is known of its router.
+      expect([its?.isLeft(), its?.name(), its?.told()?.id]).toEqual([false, "phone", standby.id]);
+      await left(true, { lent: true });
+      expect([its?.free(), free.at(-1), its?.labels()]).toEqual([45, 45, ["gpu"]]);
+      await left(false, { lent: true, paused: true });
+      await left(true, { lent: true });
+      await left(false, {});
+      expect(network.busy).toBe(false);
+      work.jobs.push("j1");
+      expect(network.busy).toBe(true);
+      work.jobs.length = 0;
+      await mac.stop(true);
+      await left(true, {});
+      expect(its?.told()?.id).toBe(standby.id);
+      // Its user has it ask none any more.
+      await network.follow({ router: address });
+      expect(its?.told()).toBeUndefined();
+    } finally {
+      await network.stop();
       await mac.stop(true);
     }
   });

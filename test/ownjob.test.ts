@@ -10,6 +10,7 @@ import {
   arePlain,
   bringCommit,
   isPlain,
+  type OwnWork,
   ownSide,
   parseAsked,
   recipeOf,
@@ -339,7 +340,7 @@ describe("a commit that a standby names", () => {
   const told = (more: Partial<ToldRepository> = {}): ToldRepository[] => [
     { project: "web", repo: host, watch: { main: "all", "wip/*": false }, ...more },
   ];
-  const bring = async (more: Partial<AskedJob> = {}, of = told()) => {
+  const bring = async (more: Partial<AskedJob> = {}, of = told(), by?: OwnWork["by"]) => {
     const into = join(root, "into");
     mkdirSync(into, { recursive: true });
     const commits = mirrorCommits(join(root, "mirrors"), gitWith(env));
@@ -347,12 +348,18 @@ describe("a commit that a standby names", () => {
       told: of,
       git: gitWith(env),
       commits,
+      ...(by === undefined ? {} : { by }),
     });
     return Bun.spawnSync(["git", "bundle", "list-heads", join(into, "job.bundle")]).stdout.toString();
   };
 
   it("comes from its code host, as the head of a branch that its router watches", async () => {
     expect(await bring()).toContain(`${head} refs/towerline/job/j1`);
+  });
+
+  it("is read by another of its addresses where this machine reads it by that one", async () => {
+    const [repo, by] = ["git@git.example:acme/web.git", (one: string) => (one === repo ? host : one)];
+    expect(await bring({ repo }, told({ repo }), by)).toContain(`${head} refs/towerline/job/j1`);
   });
 
   it("isn't asked for anywhere else, nor for a branch that nobody watches", async () => {

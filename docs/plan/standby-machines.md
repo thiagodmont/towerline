@@ -69,7 +69,8 @@ it says how to turn it on.
 
 - **Its own way to the repository.** A public one needs none. For a private one the machine has a git sign-in of its own, best one that
   only reads. It asks each code host itself (`Reads`, `git ls-remote`), GitHub over HTTPS first: an address for ssh is its
-  router's way there, and a phone may have no key for it. That it can holds for an hour, and that it can't for half of one.
+  router's way there, and a phone may have no key for it. Neither
+  git nor ssh asks anyone there, as an agent may run in an open terminal. That it can holds for an hour, and that it can't for half of one.
 - **A folder for the standby's jobs of their own** (`standby-runs`), so that one that was cut off is never told to the router as one of
   its.
 
@@ -102,7 +103,8 @@ goes there still: the standby takes no new push meanwhile, waits for it as for a
 one that waited there still is started by the router.
 
 It is the same when the router says otherwise as it is back: once it has removed the machine, the starter lets it in no more, and
-its job ends there after 10 minutes with no answer. One that was paused, or may no longer have the repository, ends what it has.
+its job ends there after 10 minutes with no answer. One that is paused meanwhile, or may not have the repository any more, goes on with
+what it runs, as it does for its router (docs/plan/limits.md): what is said then holds for what comes next.
 
 ## The machines, in order
 

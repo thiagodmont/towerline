@@ -10,8 +10,9 @@ import type { System } from "./system.ts";
 
 /*
  * What whoever keeps a standby runs beside its agent (docs/plan/standby.md › Three parts), with JSON on stdin and stdout:
- * `towerline standby load` fills its folder before the agent starts, and `towerline standby look` asks the agent for its
- * copies. Not for people to run.
+ * `towerline standby load` fills its folder before the agent starts, `towerline standby look` asks the agent for its
+ * copies, and `towerline standby machine` gives it what a machine of the router's asks (docs/plan/standby-machines.md). Not for
+ * people to run.
  */
 
 /** What a folder is filled with: whom its agent stands in for, and the last copy there is of the one before it. */

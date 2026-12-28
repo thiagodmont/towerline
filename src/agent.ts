@@ -543,7 +543,8 @@ export function startAgent({
       }),
       worker: (router, name) => works({ runs: p.runs, router, name }),
       asking: ({ name, labels, ...its }) => {
-        const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
+        // Neither git nor ssh asks anyone: an agent may run in an open terminal.
+        const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
         const here = () => {
           const { system, arch } = about();
           return { system, arch, labels: labels() };
