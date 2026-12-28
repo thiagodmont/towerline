@@ -314,6 +314,7 @@ export const routed: RouterView = {
     ...{ lent: null, lends: true, stands: null, owes: false, tokenEnds: lsAt + 200 * 24 * 3600_000 },
     prepared: { version: "0.32.0", sent: "4be01c77d2f9", why: null },
   },
+  keys: null,
   hears: [
     { project: "web", repo: "https://github.com/acme/web.git" },
     { project: "api", repo: "https://github.com/acme/api.git" },

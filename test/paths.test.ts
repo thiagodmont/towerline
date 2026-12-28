@@ -51,6 +51,7 @@ describe("Towerline's folder", () => {
       told: "/d/told.json",
       back: "/d/back.json",
       cloudflare: "/d/cloudflare.json",
+      cloudflareLock: "/d/cloudflare.lock",
       gitconfig: "/d/gitconfig",
       runs: "/d/runs",
       upgrades: "/d/upgrades",

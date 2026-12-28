@@ -16,6 +16,7 @@ import { dirname, join } from "node:path";
 import type { RouterView, StandbyView } from "../src/beats.ts";
 import { hashOfKey } from "../src/celesto.ts";
 import { EXIT } from "../src/cli.ts";
+import { sentKeys } from "../src/cloudflare/made.ts";
 import { paths } from "../src/paths.ts";
 import { router } from "../src/router.ts";
 import { hashOf } from "../src/starterapi.ts";
@@ -53,7 +54,7 @@ beforeEach(() => {
   mkdirSync(join(dir, "bin"));
   writeFileSync(join(dir, "bin", "wrangler"), "#!/bin/sh\n", { mode: 0o755 });
   account = new Account();
-  view = { schema: 1, takes: true, standby: null, hears: [{ project: "web", repo: REPO }], missing: [] };
+  view = { schema: 1, takes: true, standby: null, keys: null, hears: [{ project: "web", repo: REPO }], missing: [] };
   targets = ["local", "instabox"];
   standbys = [{ prepared: { why: null } }];
   looks = [];
@@ -81,7 +82,7 @@ beforeEach(() => {
       const prepared = its?.prepared && { version: VERSION, sent: sentLast(), ...its.prepared };
       const standby =
         at === undefined ? null : { ...quiet, ...at, key: undefined, ...its, ...(prepared && { prepared }) };
-      return Response.json({ ...view, standby });
+      return Response.json({ ...view, standby, keys: sentKeys(paths(dir).cloudflare) });
     },
   });
 });
@@ -143,7 +144,12 @@ describe("towerline router add cloudflare", () => {
     expect([address, paused]).toEqual([`https://${name}.acme.workers.dev`, false]);
     expect(key).toMatch(/^[\w-]{43}$/);
     expect(secrets).toEqual({ KEY_HASH: await hashOf(key), GH_TOKEN: "gh-key", CI_INSTABOX_KEY: "ibk-key" });
-    expect(read(p().cloudflare)).toEqual({ account: ACCOUNT, worker: name, version: VERSION });
+    // Keys so short have no end that could be said.
+    const keys = {
+      GH_TOKEN: { ends: null, at: expect.any(Number) },
+      CI_INSTABOX_KEY: { ends: null, at: expect.any(Number) },
+    };
+    expect(read(p().cloudflare)).toEqual({ account: ACCOUNT, worker: name, version: VERSION, keys });
     for (const file of [p().starter, p().cloudflare]) expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.parse(files["wrangler.json"] as string)).toEqual({
       ...{ name, account_id: ACCOUNT, main: "src/cloudflare/worker.ts", compatibility_date: "2026-12-20" },
@@ -594,7 +600,12 @@ describe("towerline router add cloudflare", () => {
       ...{ KEY_HASH: await hashOf(before.key), GH_TOKEN: "gh-key", CI_INSTABOX_KEY: "new-key" },
     });
     expect(read(p().starter)).toEqual({ ...before, paused: true });
-    expect(read(p().cloudflare)).toEqual({ account: ACCOUNT, worker: name, version: VERSION, application: "app-9" });
+    expect(read(p().cloudflare)).toMatchObject({
+      account: ACCOUNT,
+      worker: name,
+      version: VERSION,
+      application: "app-9",
+    });
     // One that has the pushes, as was asked for, has them still, also when that was asked for as this one was sent.
     writeFileSync(p().starter, JSON.stringify({ ...before, lent: 5 }));
     expect((await add()).err).toContain("It has your new pushes still, as you asked");
@@ -874,6 +885,126 @@ describe("towerline router remove cloudflare", () => {
   });
 });
 
+describe("towerline router keys", () => {
+  const TOKEN = "github_pat_of-the-standby-7f3a";
+  const [first, second] = ["ibk_the-first-one-000009e1c", "ibk_the-second-one-00002b2b"];
+  const keys = () => sentKeys(p().cloudflare)?.map(({ cloud, ends, at }) => [cloud, ends, at !== null]);
+
+  beforeEach(() => {
+    targets.push("boat");
+    Object.assign(env, { CI_GITHUB_KEY: TOKEN, CI_INSTABOX_KEY: first, CI_BOAT_KEY: "bk_one-of-its-own-00000d4d4" });
+  });
+
+  it("says each that the standby has by its end, as it was sent, and never more", async () => {
+    expect(await asks("keys")).toEqual({
+      ...{ code: EXIT.error, out: "", err: "towerline router: this machine has set up no standby on Cloudflare\n" },
+    });
+    await add();
+    const all = [
+      ["github", "7f3a", true],
+      ["instabox", "9e1c", true],
+      ["boat", "d4d4", true],
+    ];
+    expect(keys()).toEqual(all);
+    const { code, out } = await asks("keys");
+    expect([code, out]).toEqual([
+      EXIT.ok,
+      expect.stringMatching(
+        /^github {4}a token that ends in 7f3a, sent \d s ago\ninstabox {2}a key that ends in 9e1c, .*\nboat .* d4d4, .*\n$/,
+      ),
+    ]);
+    expect(JSON.parse((await asks("status", "--json")).out).keys).toHaveLength(3);
+    for (const key of [TOKEN, first, env.CI_BOAT_KEY as string])
+      expect(readFileSync(p().cloudflare, "utf8")).not.toContain(key.slice(0, -4));
+
+    // One that is replaced, and the others as they were. One whose sending failed may be either of the two.
+    const before = read(p().cloudflare).keys;
+    env = { PATH: env.PATH as string, CI_INSTABOX_KEY: second };
+    account.failures.set("deploy", { message: "no" });
+    expect((await add()).code).toBe(EXIT.error);
+    expect(read(p().cloudflare).keys).toEqual({ ...before, CI_INSTABOX_KEY: { ends: null, at: null } });
+    expect((await asks("keys")).out).toContain("instabox  a key, whose end isn't known here\n");
+    account.failures.clear();
+    await add();
+    expect(read(p().cloudflare).keys).toEqual({ ...before, CI_INSTABOX_KEY: { ends: "2b2b", at: expect.any(Number) } });
+    // A cloud that is off has none there any more.
+    targets = ["instabox"];
+    await add();
+    expect(keys()?.map(([cloud]) => cloud)).toEqual(["github", "instabox"]);
+  });
+
+  it("knows of those that a Towerline before this sent that they are there, once this one sent it anew", async () => {
+    await add();
+    const { keys: _, ...before } = read(p().cloudflare);
+    writeFileSync(p().cloudflare, JSON.stringify(before));
+    expect(keys()).toBeUndefined();
+    expect((await asks("keys")).out).toStartWith("not known: a Towerline before 0.33.0 sent them (");
+    env = { PATH: env.PATH as string, CI_BOAT_KEY: "bk_one-of-its-own-00000e5e5" };
+    await add();
+    expect(keys()).toEqual([
+      ["github", null, false],
+      ["instabox", null, false],
+      ["boat", "e5e5", true],
+    ]);
+    // Written by another, it says nothing that isn't as it says.
+    writeFileSync(p().cloudflare, JSON.stringify({ ...before, keys: { GH_TOKEN: { ends: 5 } } }));
+    expect([keys(), (await asks("keys")).err]).toEqual([undefined, expect.stringContaining("doesn't say what is on")]);
+  });
+
+  it("deletes one there, but the GitHub token and the last that a job could run with", async () => {
+    expect((await asks("keys", "remove", "boat")).err).toContain("this machine has set up no standby on Cloudflare");
+    await add();
+    const { code, err } = await asks("keys", "remove", "boat");
+    expect([code, err]).toEqual([
+      EXIT.ok,
+      "✓ The key of boat is deleted there. A push with a job that runs only on boat waits for this machine now\n" +
+        "The key itself still works: revoke it if you made it for the standby\n",
+    ]);
+    expect(Object.keys(theWorker().secrets).sort()).toEqual(["CI_INSTABOX_KEY", "GH_TOKEN", "KEY_HASH"]);
+    expect(keys()?.map(([cloud]) => cloud)).toEqual(["github", "instabox"]);
+    expect(await asks("keys", "remove", "boat")).toMatchObject({
+      ...{ code: EXIT.ok, err: "The standby has no key of boat\n" },
+    });
+    const fails = async (cloud: string) => (await asks("keys", "remove", cloud)).err;
+    expect(await fails("github")).toContain("a standby is nothing without its GitHub token");
+    // Boat is on still, but has no key there; and a key of a cloud that is off runs nothing.
+    expect(await fails("instabox")).toContain("the only key for a cloud that the standby has");
+    (account.workers.get(theWorker().name) as { secrets: object }).secrets = {
+      ...theWorker().secrets,
+      CI_CELESTO_KEY: "x",
+    };
+    expect(await fails("instabox")).toContain("the only key for a cloud that the standby has");
+    expect(theWorker().secrets).toHaveProperty("CI_INSTABOX_KEY");
+    // GitHub's machines are a cloud too.
+    targets.push("github");
+    expect((await asks("keys", "remove", "instabox")).code).toBe(EXIT.ok);
+    expect(keys()).toEqual([
+      ["github", "7f3a", true],
+      ["celesto", null, false],
+    ] as unknown as ReturnType<typeof keys>);
+    expect(left()).toEqual([]);
+  });
+
+  it("changes nothing while another changes it", async () => {
+    let meanwhile: Awaited<ReturnType<typeof asks>>[] = [];
+    account.before = async (args) => {
+      if (args[0] !== "deploy") return;
+      account.before = () => {};
+      meanwhile = [await add(), await remove(), await asks("keys", "remove", "boat"), await asks("keys")];
+    };
+    expect((await add()).code).toBe(EXIT.ok);
+    const err =
+      "towerline router: the standby is being set up or changed already, in another terminal or on the dashboard\n";
+    expect(meanwhile.slice(0, 3)).toEqual(Array(3).fill({ code: EXIT.error, out: "", err }));
+    expect(meanwhile[3]?.code).toBe(EXIT.ok);
+    expect((await remove()).code).toBe(EXIT.ok);
+    writeFileSync(p().cloudflareLock, "no lock");
+    expect((await add()).err).toMatch(
+      /can't take the standby's lock `.*` \(remove it if nothing sets one up or deletes it\)/,
+    );
+  });
+});
+
 describe("what `towerline router` takes", () => {
   it("is where and how, or the usage", async () => {
     for (const args of [
@@ -887,6 +1018,10 @@ describe("what `towerline router` takes", () => {
       ["remove", "cloudflare", "--yes"],
       ["pause", "cloudflare"],
       ["status", "cloudflare"],
+      ["keys", "--json"],
+      ["keys", "remove"],
+      ["keys", "remove", "local"],
+      ["keys", "remove", "boat", "now"],
     ])
       expect(await asks(...args)).toMatchObject({ code: EXIT.usage, err: expect.stringContaining("usage: ") });
     writeFileSync(p().cloudflare, "{}");

@@ -5,16 +5,17 @@ import { hashOfKey } from "../celesto.ts";
 import { writeSecret } from "../certificate.ts";
 import { readConfig } from "../config.ts";
 import { githubRepo, httpApi, REFUSED, tryToken } from "../githubtoken.ts";
-import { keyVarsOf } from "../keys.ts";
+import { endOf, keyVarsOf } from "../keys.ts";
+import { takeLock } from "../lock.ts";
 import { ownName } from "../machines.ts";
-import type { Paths } from "../paths.ts";
+import { ownFolder, type Paths } from "../paths.ts";
 import { printable } from "../printable.ts";
 import { CELESTO, CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
 import { hashOf } from "../starterapi.ts";
 import type { System } from "../system.ts";
 import { VERSION } from "../version.ts";
 import { KEYS } from "./host.ts";
-import { type Made, readMade } from "./made.ts";
+import { type Made, readMade, type Sent } from "./made.ts";
 import { filesOf } from "./sources.ts";
 import { type Account, Wrangler } from "./wrangler.ts";
 
@@ -52,6 +53,19 @@ export interface Here {
   /** Has the agent look now whether there is a standby. One that can't be asked does within a beat. */
   looks: () => Promise<void>;
   options: SetUpOptions;
+}
+
+/** Does `work` while nobody else on this machine changes what is there: what is kept of it here has one writer. */
+export async function alone<T>(p: Paths, work: () => Promise<T>): Promise<T> {
+  ownFolder(p);
+  const lock = takeLock(p.cloudflareLock, 0, "the standby's", "nothing sets one up or deletes it");
+  if (lock === undefined)
+    throw new Error("the standby is being set up or changed already, in another terminal or on the dashboard");
+  try {
+    return await work();
+  } finally {
+    lock.close();
+  }
 }
 
 /** Works with Cloudflare's command line, and leaves nothing of it here. */
@@ -206,10 +220,15 @@ export async function send(
   const theirs = given[CELESTO_KEY];
   const sentKeys = [...new Set([...(made?.celesto ?? []), ...(theirs === undefined ? [] : [hashOfKey(theirs)])])];
   const celesto = sentKeys.length === 0 ? undefined : sentKeys;
+  // Until it is there, nobody knows which of the two a key that is replaced is.
+  const keys = (names: readonly string[], sent: (name: string) => Sent | undefined) =>
+    Object.fromEntries(names.map((name) => [name, sent(name) ?? made?.keys?.[name] ?? UNKNOWN]));
   const its = { ...made, account: account.id, worker, celesto };
+  const all = [...there, ...Object.keys(given).filter((name) => !there.includes(name))].filter(isKey);
   const at = readStarter(p.starter);
   if (at !== undefined) writeSecret(p.starter, `${JSON.stringify({ ...at, celesto })}\n`);
-  writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: made?.version ?? VERSION })}\n`);
+  const before = keys(all, (name) => (name in given ? UNKNOWN : undefined));
+  writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: made?.version ?? VERSION, keys: before })}\n`);
   const key = at?.key ?? randomBytes(32).toString("base64url");
   say("Sending it to Cloudflare…");
   const secrets = { KEY_HASH: await hashOf(key), ...given };
@@ -220,9 +239,20 @@ export async function send(
     ...(starts ? { STARTS: "1" } : {}),
   };
   const address = await wrangler.deploy(filesOf(worker, account.id, vars), secrets);
-  writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: VERSION })}\n`);
-  const over = there.filter((name) => (KEYS as readonly string[]).includes(name) && !names.includes(name));
-  await wrangler.deleteSecrets(worker, over);
+  const now = Date.now();
+  const keep = (names: readonly string[]) => {
+    const kept = keys(names, (name) => {
+      const value = given[name];
+      return value === undefined ? undefined : { ends: endOf(value), at: now };
+    });
+    writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: VERSION, keys: kept })}\n`);
+  };
+  keep(all);
+  const over = all.filter((name) => !names.includes(name));
+  if (over.length > 0) {
+    await wrangler.deleteSecrets(worker, over);
+    keep(names);
+  }
   // As they are now: what was asked for as it was sent counts too.
   const { paused = false, lent } = readStarter(p.starter) ?? {};
   writeSecret(p.starter, `${JSON.stringify({ address, key, paused, lent, celesto })}\n`);
@@ -245,6 +275,9 @@ export async function send(
     say(`It doesn't hear those of ${printable(project)}: ${printable(why)}`);
   return last !== undefined && last.hears.length > 0;
 }
+
+const UNKNOWN: Sent = { ends: null, at: null };
+const isKey = (name: string) => (KEYS as readonly string[]).includes(name);
 
 const isIn = (all: RouterView["missing"], { project }: { project: string }) =>
   all.some((one) => one.project === project);
@@ -315,6 +348,35 @@ export async function removeAll(here: Here, force: boolean): Promise<void> {
     if (application !== undefined) await wrangler.deleteSnapshots(application);
     rmSync(p.cloudflare, { force: true });
     say("✓ Nothing of it is left on Cloudflare. The keys that it had still work: revoke those you made for it");
+  });
+}
+
+/**
+ * Deletes the key of a cloud there. What the standby runs with it goes on: the container that is there has it until it goes.
+ * Whether there was one.
+ */
+export async function removeKey(here: Here, cloud: string): Promise<boolean> {
+  const { p } = here;
+  const made = readMade(p.cloudflare);
+  if (made === undefined) throw new Error("this machine has set up no standby on Cloudflare");
+  if (cloud === GITHUB)
+    throw new Error(
+      "a standby is nothing without its GitHub token: `towerline router add cloudflare` takes another in its place",
+    );
+  const name = KEY_VARS[cloud] as string;
+  const on = await here.targets();
+  return withWrangler(here, async (wrangler) => {
+    accountOf(await wrangler.accounts(), made.account);
+    wrangler.account = made.account;
+    const there = (await wrangler.secrets(made.worker)).filter(isKey);
+    const isLeft = (its: string) => on.includes(its) && its !== cloud && there.includes(KEY_VARS[its] ?? TOKEN);
+    if (there.includes(name) && !CLOUD_NAMES.some(isLeft))
+      throw new Error(`it is the only key for a cloud that the standby has: it could run nothing without it`);
+    if (there.includes(name)) await wrangler.deleteSecrets(made.worker, [name]);
+    const left = there.filter((one) => one !== name);
+    const keys = Object.fromEntries(left.map((one) => [one, made.keys?.[one] ?? UNKNOWN]));
+    writeSecret(p.cloudflare, `${JSON.stringify({ ...made, keys })}\n`);
+    return there.includes(name);
   });
 }
 

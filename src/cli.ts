@@ -161,6 +161,8 @@ Usage:
                                                         there while this machine is away, that runs what is pushed
                                                         meanwhile on your clouds (again: send it anew)
   towerline router remove cloudflare                    delete it, once what it did is here
+  towerline router keys                                 which keys it has there, by the end of each; \`keys
+                                                        remove <cloud>\` deletes one
   towerline agent                                       run the agent here until stopped (the CLI starts it
                                                         when it's needed)
   towerline agent status [--json]                       whether the agent runs (exit code 1 when it doesn't)

@@ -8,6 +8,7 @@ import { lookNow, routerView } from "../routerview.ts";
 import { GITHUB } from "../routing.ts";
 import type { System } from "../system.ts";
 import {
+  alone,
   type Heard,
   type Here,
   heardWith,
@@ -16,6 +17,7 @@ import {
   keysWith,
   lookAt,
   removeAll,
+  removeKey,
   type SetUpOptions,
   send,
   slugOf,
@@ -40,13 +42,14 @@ async function here<T>(io: Io, sys: System, options: SetUpOptions, work: (its: H
   const unheard = sys.onSignal(() => stopping.abort(new Error("stopped")));
   const { signal } = stopping;
   try {
-    return await work({
+    const its: Here = {
       ...{ p, sys, signal, options },
       say: (line) => io.err(`${line}\n`),
       router: (ask) => routerView(dir, sys, ask),
       targets: async () => ((await new AgentClient(p.socket).info())?.targets ?? []).map(({ name }) => name),
       looks: () => lookNow(dir, signal),
-    });
+    };
+    return await alone(p, () => work(its));
   } finally {
     unheard();
   }
@@ -93,6 +96,19 @@ export interface RemoveOptions extends SetUpOptions {
 /** Deletes all that `addCloudflare` made, once nothing of what the standby did is there only. */
 export function removeCloudflare(io: Io, sys: System, { force, ...options }: RemoveOptions): Promise<void> {
   return here(io, sys, options, (its) => removeAll(its, force === true));
+}
+
+/** Deletes the key of a cloud that the standby has there. */
+export function removeCloudflareKey(io: Io, sys: System, cloud: string, options: SetUpOptions): Promise<void> {
+  return here(io, sys, options, async (its) => {
+    const was = await removeKey(its, cloud);
+    its.say(
+      was
+        ? `✓ The key of ${cloud} is deleted there. A push with a job that runs only on ${cloud} waits for this machine now`
+        : `The standby has no key of ${cloud}`,
+    );
+    if (was) its.say("The key itself still works: revoke it if you made it for the standby");
+  });
 }
 
 /** How long a token made with the link below lives, in days: the longest that GitHub has, but for ever. */

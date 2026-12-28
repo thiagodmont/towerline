@@ -475,6 +475,8 @@ towerline router pause
 towerline router resume
 towerline router add cloudflare [--account <id>] [--yes]
 towerline router remove cloudflare [--force]
+towerline router keys
+towerline router keys remove <github|instabox|boat|celesto>
 ```
 
 `status` says whose the pushes are now, how the standby is (ready, being prepared, there for how long, or why it doesn't work), when its starter answered last, which projects' pushes it doesn't hear, with the reason, and when its GitHub token ends.
@@ -493,6 +495,8 @@ The keys are kept as secrets of the Worker in your account. Cloudflare shows the
 Run `add cloudflare` again after an upgrade, or to change a key: what you don't give stays as it is, but for the key of a cloud target that is off now, which is deleted: give it again once that target is on. The key that your machine and the standby know each other by stays too: `remove cloudflare`, then `add cloudflare`, makes a new one.
 
 `remove cloudflare` waits until the standby has ended its jobs and given back what it did, then deletes all that `add` made: the Worker, its containers and their snapshots. `--force` doesn't wait, and what wasn't given back is lost. If something can't be deleted it says so, and running it again goes on from there.
+
+`keys` lists the keys that the standby has there: which cloud each is for, its last 4 characters and when it was sent, never more. `keys remove` deletes one there; what the standby runs with it goes on, and a push with a job that runs only on that cloud waits for this machine from then on. It doesn't delete the GitHub token, nor the only key that a job of the standby could run with. To put another in its place, run `add cloudflare` with that one alone. Since 0.33.0.
 
 All of them start the agent when none runs. With no standby set up, `status` says so, and the others but `add` exit 1.
 

@@ -1,12 +1,13 @@
 import { lends, pauses, type RouterView, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
-import { addCloudflare, removeCloudflare } from "./cloudflare/command.ts";
-import { type Made, readMade } from "./cloudflare/made.ts";
+import { addCloudflare, removeCloudflare, removeCloudflareKey } from "./cloudflare/command.ts";
+import { type Made, readMade, type SentKey } from "./cloudflare/made.ts";
 import type { SetUpOptions } from "./cloudflare/setup.ts";
 import { ago } from "./history.ts";
 import { folder, paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { routerView } from "./routerview.ts";
+import { CLOUD_NAMES, GITHUB } from "./routing.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 import { jobsThere, tokenText } from "./views.ts";
@@ -19,12 +20,14 @@ import { jobsThere, tokenText } from "./views.ts";
 const USAGE = [
   "usage: towerline router [status] [--json] | router hand-over | router take-back | router pause | router resume",
   "router add cloudflare [--account <id>] [--yes] | router remove cloudflare [--force]",
+  `router keys | router keys remove <${CLOUD_NAMES.join("|")}>`,
 ].join(" | ");
 
 /** What was asked, or nothing when it isn't one of these. */
 type Asked =
   | { what: "status"; json: boolean }
   | { what: "pause" | "resume" | "hand-over" | "take-back" }
+  | { what: "keys"; remove?: string }
   | { what: "add"; account?: string; yes: boolean }
   | { what: "remove"; force: boolean };
 
@@ -37,6 +40,13 @@ function parse(args: readonly string[]): Asked | undefined {
   if (what === "status" && isOnly("--json")) return { what, json: flags.length === 1 };
   if (what === "pause" || what === "resume" || what === "hand-over" || what === "take-back")
     return flags.length === 0 ? { what } : undefined;
+  if (what === "keys") {
+    const [remove, cloud = "", ...more] = rest;
+    if (remove === undefined) return { what };
+    return remove === "remove" && CLOUD_NAMES.includes(cloud) && more.length === 0
+      ? { what, remove: cloud }
+      : undefined;
+  }
   if (what === "remove" && isOnly("--force")) return { what, force: flags.length === 1 };
   if (what !== "add") return undefined;
   const at = flags.indexOf("--account");
@@ -61,7 +71,12 @@ export async function router(
   try {
     if (asked.what === "add") return (await addCloudflare(io, sys, { ...asked, ...options })) ? EXIT.ok : EXIT.error;
     if (asked.what === "remove") await removeCloudflare(io, sys, { ...asked, ...options });
-    else if (asked.what === "status") {
+    else if (asked.what === "keys") {
+      if (asked.remove !== undefined) await removeCloudflareKey(io, sys, asked.remove, options);
+      else if (readMade(paths(dir).cloudflare) === undefined)
+        throw new Error("this machine has set up no standby on Cloudflare");
+      else io.out(keysText((await routerView(dir, sys)).keys ?? null, now()));
+    } else if (asked.what === "status") {
       let view = await routerView(dir, sys);
       // It may have been set up a moment ago, or the agent has just started: it hasn't heard of it yet.
       const { standby } = view;
@@ -123,6 +138,18 @@ async function lending(on: boolean, dir: string, sys: System, now: () => number)
     ...left.map(({ project, why }) => `  So do the pushes of ${printable(project)}: ${printable(why)}`),
     "",
   ].join("\n");
+}
+
+/** The keys that the standby has there, a line each: never more of one than its end. */
+export function keysText(keys: SentKey[] | null, now: number): string {
+  if (keys === null)
+    return "not known: a Towerline before 0.33.0 sent them (`towerline router add cloudflare` again keeps them, and says it)\n";
+  const lines = keys.map(({ cloud, ends, at }) => {
+    const is = cloud === GITHUB ? "a token" : "a key";
+    const which = ends === null ? (at === null ? ", whose end isn't known here" : "") : ` that ends in ${ends}`;
+    return `${cloud.padEnd(9)} ${is}${which}${at === null ? "" : `, sent ${ago(now - at)} ago`}\n`;
+  });
+  return lines.join("");
 }
 
 /** Whose the pushes are now, how the standby is, and which projects it doesn't hear. */
