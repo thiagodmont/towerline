@@ -256,14 +256,10 @@ export class Keys {
    * by then (`signal`): they were told that nothing was saved, or left before they knew.
    */
   set(name: string, key: string, signal?: AbortSignal): Promise<void> {
-    const wanted = () => {
-      if (signal?.aborted) throw new Error("nobody waits for it any more");
-    };
     return this.#inTurn(async () => {
-      wanted();
       const why = await this.#tries(name, key);
       if (why !== undefined) throw new Error(unsaid(why, key));
-      wanted();
+      if (signal?.aborted) throw new Error("nobody waits for it any more");
       await this.#saved.save(name, key);
     });
   }

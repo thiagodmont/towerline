@@ -212,6 +212,10 @@ describe("the keys saved here", () => {
     await saved.save("boat", KEY);
     await cant("boat");
     expect([vault.keys.get("boat"), saved.of("boat", none).value]).toEqual([KEY, KEY]);
+    // What is said is why it wasn't saved, whatever comes of putting it back.
+    vault.keep = () => Promise.reject(new Error("no more room"));
+    vault.forget = () => Promise.reject(new Error("no such one"));
+    await expect(saved.save("celesto", NEXT)).rejects.toThrow("no more room");
   });
 
   it("are changed one at a time, and one that is refused holds up none after it", async () => {
