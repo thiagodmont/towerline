@@ -6,6 +6,7 @@
     "paused": false,
     "lent": null,
     "lends": true,
+    "works": false,
     "heard": 1798370000000,
     "wrong": null,
     "stands": null,

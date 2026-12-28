@@ -311,7 +311,7 @@ export const routed: RouterView = {
   ...{ schema: 1, takes: true },
   standby: {
     ...{ address: "https://towerline-mac-4f9c.acme.workers.dev", paused: false, heard: lsAt - 12_000, wrong: null },
-    ...{ lent: null, lends: true, stands: null, owes: false, tokenEnds: lsAt + 200 * 24 * 3600_000 },
+    ...{ lent: null, lends: true, works: false, stands: null, owes: false, tokenEnds: lsAt + 200 * 24 * 3600_000 },
     prepared: { version: "0.32.0", sent: "4be01c77d2f9", why: null },
   },
   keys: null,

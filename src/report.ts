@@ -11,13 +11,13 @@ import type { Store } from "./store.ts";
  * name, and a job's target is known only once it has a slot, so a name with it would leave its pending status behind.
  * `goesOn`: its run was cut short, and is to be finished (`Unfinished`). `away`: the machines it waits for, on a standby.
  */
-export function statusOf(job: Job, goesOn = false, away: readonly string[] = []): CommitStatus {
+export function statusOf(job: Job, goesOn = false, away: readonly string[] = [], hands = false): CommitStatus {
   const context = `towerline/${job.name}`.slice(0, 200);
   const took = job.startedAt === null || job.endedAt === null ? "" : ` in ${duration(job.endedAt - job.startedAt)}`;
   const on = job.target === null ? "" : ` on ${machineOf(job) ?? job.target}`;
   // One that its target is asked to start waits still: refused, it goes back in the queue, and its status with it.
   const waits = job.state === "running" && job.remote?.waits === true;
-  const starting = waits || (job.state === "running" && job.target !== LOCAL && job.remote === undefined);
+  const starting = waits || (job.state === "running" && (job.target !== LOCAL || hands) && job.remote === undefined);
   const [state, description]: [CommitStatus["state"], string] = (() => {
     switch (starting ? "queued" : job.state) {
       case "queued":
@@ -88,6 +88,8 @@ export interface ReporterOptions {
   saved?: () => Promise<void>;
   /** The user's machines that a queued job waits for, none of them there: said where they don't come and go (a standby). */
   away?: (job: Job) => readonly string[] | undefined;
+  /** Whether a job of `local` is handed to another machine, as on a standby: it runs once that one has it, and not before. */
+  hands?: boolean;
 }
 
 /**
@@ -108,6 +110,7 @@ export class Reporter {
   readonly #say: (text: string) => void;
   readonly #saved: (() => Promise<void>) | undefined;
   readonly #away: (job: Job) => readonly string[] | undefined;
+  readonly #hands: boolean;
   /** The jobs being posted: a change meanwhile is posted by the same loop. */
   readonly #posting = new Map<string, Promise<void>>();
   /** The jobs that changed while being posted. */
@@ -133,7 +136,9 @@ export class Reporter {
     say = (text) => console.error(`towerline agent: ${text}`),
     saved,
     away = () => undefined,
+    hands = false,
   }: ReporterOptions) {
+    this.#hands = hands;
     this.#saved = saved;
     this.#away = away;
     this.#store = store;
@@ -148,7 +153,8 @@ export class Reporter {
 
   /** Its status, which is no end for one that is to be queued again. */
   #statusOf(job: Job): CommitStatus {
-    return statusOf(job, job.cut === true && job.run !== undefined && this.#store.isOpen(job.run), this.#away(job));
+    const goesOn = job.cut === true && job.run !== undefined && this.#store.isOpen(job.run);
+    return statusOf(job, goesOn, this.#away(job), this.#hands);
   }
 
   /** A job changed: its status is posted, when it asked for that. */

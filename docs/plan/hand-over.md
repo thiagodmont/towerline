@@ -19,7 +19,8 @@ Decided on 2026-12-27:
   container ready while one is there, so it says so and doesn't wait.
 - **What runs on the computer goes on there**, and so does what a hook or a terminal starts. Only what the watcher hears changes hands.
 - **What the standby can't do waits**, as when the computer is away: a job for the user's own machines, and the pushes of a
-  project that it doesn't hear. The command and the page say which before it is done.
+  project that it doesn't hear. The command and the page say which before it is done. With `--keep-working` the computer is given
+  those that are for it (docs/plan/cloud-router.md).
 
 ### Who says what
 

@@ -1183,6 +1183,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
     "paused": false,
     "lent": null,
     "lends": true,
+    "works": false,
     "heard": 1798370000000,
     "wrong": null,
     "stands": null,
@@ -1207,6 +1208,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
 | `standby.paused` | boolean | Whether it takes over no more (`towerline router pause`). |
 | `standby.lent` | number or `null` | Since when you handed the pushes over to it (`towerline router hand-over`), or `null` when you didn't. Since 0.33.0. |
 | `standby.lends` | boolean | Whether its starter knows of that: one that was set up before 0.33.0 doesn't. Since 0.33.0. |
+| `standby.works` | boolean | Whether this machine goes on running jobs meanwhile, which its standby gives it (`hand-over --keep-working`). Since 0.33.0. |
 | `standby.heard` | number or `null` | When the starter answered last. `null`: not since this agent started. |
 | `standby.wrong` | string or `null` | Why the starter didn't answer, when it didn't the last time. |
 | `standby.stands` | object or `null` | When a standby is there: `since` when, `why` it doesn't work, or `null`, and `jobs`: how many of its own are `running` and `waiting`, or `null` when it didn't say (since 0.33.0). |

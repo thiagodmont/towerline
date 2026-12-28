@@ -455,9 +455,9 @@ describe("a standby's machines", () => {
     ]);
     // Heard for the first time by a report: what it is, isn't known.
     const report = { ask: "report", id: "j0", at: 3, log: "" };
-    expect(await its.hear(word(report), work, signal)).toEqual({ received: 0, stop: false, ended: false });
+    expect(await its.hear(word(report), () => work, signal)).toEqual({ received: 0, stop: false, ended: false });
     expect(its.views()).toEqual(away);
-    expect(await its.hear(word(next), work, signal)).toEqual({ version: VERSION });
+    expect(await its.hear(word(next), () => work, signal)).toEqual({ version: VERSION });
     expect(asks).toEqual([
       ["phone", "j0", 3],
       // No more slots than it has.
@@ -482,35 +482,73 @@ describe("a standby's machines", () => {
       its.gives("nas", { repo: WEB }),
     ]).toEqual([true, true, false, false, false, false]);
     // One with another Towerline is there, and gets no job.
-    await its.hear(word({ ...next, about: { ...about, version: "0.1.0" } }), work, signal);
+    await its.hear(word({ ...next, about: { ...about, version: "0.1.0" } }), () => work, signal);
     expect([its.views()[0]?.connected, its.gives("phone", { repo: WEB })]).toEqual([true, false]);
     const { needs, ...rest } = asked;
     const spec = { needs, file: "ci.yml", command: "x" };
     job = { ...rest, project: "web", spec, container: { image: "x" } as never };
-    expect(await its.hear(word(next), work, signal)).toEqual({ version: VERSION, job: asked });
+    expect(await its.hear(word(next), () => work, signal)).toEqual({ version: VERSION, job: asked });
     // A report says too that it is there.
     for (let i = 0; i < 4; i++) {
       await Bun.sleep(100);
-      await its.hear(word(report), work, signal);
+      await its.hear(word(report), () => work, signal);
     }
     expect([its.views()[0]?.connected, gone]).toEqual([true, 0]);
     await until("it to be gone", () => gone === 1);
     expect(its.views()).toEqual(away);
     expect(its.gives("phone", { repo: WEB })).toBe(false);
-    await its.hear(word(next), work, signal);
+    await its.hear(word(next), () => work, signal);
     its.stop();
     await Bun.sleep(300);
     expect(gone).toBe(1);
+  });
+
+  it("are with their router itself when it asks too, which has work of its own", async () => {
+    const own = "f".repeat(32);
+    const both = { ...standsFor, router: { ...standsFor.router, asks: own } };
+    const its = new StandbyMachines({ standsFor: both, onGone: () => {}, now: () => 7, holdMs: 20 });
+    expect(its.router().map(({ name, connected, projects }) => [name, connected, projects])).toEqual([
+      ["mac", false, null],
+    ]);
+    expect(new StandbyMachines({ standsFor, onGone: () => {} }).router()).toEqual([]);
+    const asks: unknown[] = [];
+    const given: GivenJob = { ...asked, project: "web", spec: { needs: asked.needs }, locks: ["db"] } as never;
+    const workOf = (isRouter: boolean): Pick<RunnersWork, "next" | "report"> => ({
+      next: async (name) => {
+        asks.push([name, isRouter]);
+        return isRouter ? given : undefined;
+      },
+      report: () => ({ received: 0, stop: false, ended: false }),
+    });
+    // With the locks that it holds there: its own jobs wait for them too.
+    expect(await its.hear(word(next, own), workOf, signal)).toEqual({
+      version: VERSION,
+      job: { ...asked, locks: ["db"] },
+    });
+    expect(await its.hear(word(next), workOf, signal)).toEqual({ version: VERSION });
+    expect(asks).toEqual([
+      ["mac", true],
+      ["phone", false],
+    ]);
+    expect(its.router()).toMatchObject([{ name: "mac", connected: true, slots: 2, projects: null }]);
+    expect(its.views().map(({ name, connected }) => [name, connected])).toEqual([
+      ["phone", true],
+      ["nas", false],
+    ]);
+    expect(its.gives("mac", { repo: WEB })).toBe(true);
+    its.stop();
   });
 
   it("are none but those that their router said ask, and say nothing else than one does", async () => {
     const its = new StandbyMachines({ standsFor, onGone: () => {} });
     const work = { next: async () => undefined, report: () => ({}) } as never;
     const why = (value: unknown) =>
-      its.hear(value, work, signal).then(
-        () => "",
-        (error: Error) => error.message,
-      );
+      its
+        .hear(value, () => work, signal)
+        .then(
+          () => "",
+          (error: Error) => error.message,
+        );
     for (const [value, said] of [
       ...[undefined, {}, { machine: PHONE }, word(next, "f".repeat(32)), word(next, "nas")].map((value) => [
         value,

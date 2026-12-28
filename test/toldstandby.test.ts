@@ -19,7 +19,15 @@ import { type Host, MOST_ASKS, MOST_ASKS_WAIT, Starter } from "../src/starter.ts
 import { hashOf, machineKey, machineOf, starterApi } from "../src/starterapi.ts";
 import { Strangers } from "../src/strangers.ts";
 import { realSystem } from "../src/system.ts";
-import { parseTold, type StandbyThere, type ToldStandby, toldTo } from "../src/toldstandby.ts";
+import {
+  ownId,
+  parseTold,
+  type StandbyThere,
+  type There,
+  ToldSelf,
+  type ToldStandby,
+  toldTo,
+} from "../src/toldstandby.ts";
 import { Told } from "./fixtures/told.ts";
 import { freePort } from "./port.ts";
 import { until } from "./until.ts";
@@ -115,6 +123,9 @@ describe("a starter that is asked by a machine", () => {
     expect(await starter.machine(PHONE, '{"free":1}')).toBe("said");
     // Longer than a job is waited for there.
     expect(ran).toEqual([["standby machine", { machine: PHONE, asked: '{"free":1}' }, 45_000]]);
+    // The router itself, when it asks too.
+    texts.router = JSON.stringify({ router: { name: "mac", asks: ownId(KEY) }, machines: [] });
+    expect([await starter.machine(ownId(KEY), "{}"), await starter.machine(PHONE, "{}")]).toEqual(["said", undefined]);
     // One from a router before this says none.
     texts.router = "{}";
     expect(await starter.machine(PHONE, "{}")).toBeUndefined();
@@ -229,6 +240,34 @@ describe("what a router tells its machines of its standby", () => {
     expect(new Set(all).size).toBe(6);
     expect(await id({})).toBe(all[0] as string);
     expect(await id({ repositories: there.repositories.toReversed() })).toBe(all[0] as string);
+  });
+
+  it("is the same for the router itself, by an id that its key makes, until anything of it is another", async () => {
+    let now: There = "unknown";
+    const its = new ToldSelf(() => now);
+    expect(its.told).toBeUndefined();
+    now = undefined;
+    expect(its.told).toBeUndefined();
+    now = { ...there, lent: true };
+    await until("it to be worked out", () => its.told !== undefined);
+    const told = its.told as ToldStandby;
+    expect(told).toEqual(await toldTo(there, ownId(KEY), () => true));
+    expect([told.machine, told.repositories.length]).toEqual([expect.stringMatching(/^[0-9a-f]{32}$/), 2]);
+    // It says nothing of the key, nor of what the starter has of it.
+    expect([HASH.startsWith(ownId(KEY)), ownId("x") === ownId(KEY)]).toEqual([false, false]);
+    now = { ...there, lent: false };
+    expect(its.told).toBe(told);
+    now = { ...there, repositories: [], lent: true };
+    expect(its.told).toBeUndefined();
+    await until("it to be another", () => its.told?.repositories.length === 0);
+    // One that was worked out for what isn't so any more is nobody's.
+    now = { ...there, key: "x".repeat(43), lent: true };
+    expect(its.told).toBeUndefined();
+    now = { ...there, lent: true };
+    expect(its.told).toBeUndefined();
+    let first = its.told;
+    for (; first === undefined; first = its.told) await new Promise(setImmediate);
+    expect(first).toEqual(told);
   });
 
   it("is nothing when it isn't what this Towerline knows, and a key goes nowhere that others can read", async () => {

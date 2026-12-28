@@ -47,6 +47,8 @@ export interface StandbyMachinesOptions {
 export class StandbyMachines {
   readonly #o: Required<StandbyMachinesOptions>;
   readonly #away: readonly MachineView[];
+  /** The router itself, when it asks too: what only that one may run is given to it then. */
+  readonly #router: readonly MachineView[];
   /** Each one's name, by what the starter knows it by: a machine never says its own. */
   readonly #names: ReadonlyMap<string, string>;
   readonly #there = new Map<string, There>();
@@ -54,13 +56,25 @@ export class StandbyMachines {
   constructor(options: StandbyMachinesOptions) {
     this.#o = { now: Date.now, thereMs: THERE_MS, holdMs: HELD_MS, ...options };
     const { standsFor } = options;
-    this.#away = machinesAway(standsFor, VERSION);
-    this.#names = new Map(standsFor.machines.flatMap(({ asks, name }) => (asks === undefined ? [] : [[asks, name]])));
+    const { router, machines } = standsFor;
+    this.#away = machinesAway(machines, VERSION);
+    this.#router = router.asks === undefined ? [] : machinesAway([{ ...router, projects: null }], VERSION);
+    const all = [router, ...machines];
+    this.#names = new Map(all.flatMap(({ asks, name }) => (asks === undefined ? [] : [[asks, name]])));
   }
 
   /** The router's machines as it said them; and of those that are there, what they said of themselves since. */
   views(): MachineView[] {
-    return this.#away.map((machine) => {
+    return this.#seen(this.#away);
+  }
+
+  /** The same for the router itself: none, unless it asks too. */
+  router(): MachineView[] {
+    return this.#seen(this.#router);
+  }
+
+  #seen(machines: readonly MachineView[]): MachineView[] {
+    return machines.map((machine) => {
       const its = this.#there.get(machine.name);
       if (its === undefined) return machine;
       const { version, system, arch, slots, used, containers = false } = its.about;
@@ -83,11 +97,19 @@ export class StandbyMachines {
     );
   }
 
-  /** What a machine asked by way of the starter, which says which it is. Throws, saying why, when it isn't what one asks. */
-  async hear(value: unknown, work: Pick<RunnersWork, "next" | "report">, over: AbortSignal): Promise<object> {
+  /**
+   * What a machine asked by way of the starter, which says which it is. `workOf`: what gives the router itself its jobs, or the
+   * others theirs. Throws, saying why, when it isn't what one asks.
+   */
+  async hear(
+    value: unknown,
+    workOf: (isRouter: boolean) => Pick<RunnersWork, "next" | "report">,
+    over: AbortSignal,
+  ): Promise<object> {
     const { machine, asked } = Object(value) as Record<string, unknown>;
     const name = this.#names.get(String(machine));
     if (name === undefined || typeof asked !== "string") throw new Error("no machine of its router's asks so");
+    const work = workOf(machine === this.#o.standsFor.router.asks);
     const said: unknown = JSON.parse(asked);
     if (!isObject(said)) throw new Error("a machine says an object");
     const { ask, id } = said;
@@ -137,7 +159,8 @@ export class StandbyMachines {
 const needsOf = (spec: GivenJob["spec"] = {}): Needs => (spec.needs ?? {}) as Needs;
 
 /** A job as a machine is told of it: which it is, and no more. */
-const askedOf = ({ id, name, weight, commit, branch = "", repo, spec }: GivenJob): AskedJob => ({
+const askedOf = ({ id, name, weight, commit, branch = "", repo, spec, locks }: GivenJob): AskedJob => ({
   ...{ id, name, weight, commit, branch, repo },
   needs: needsOf(spec),
+  ...(locks === undefined ? {} : { locks }),
 });

@@ -16,6 +16,7 @@ import {
   type Steps,
   type Usage,
 } from "./model.ts";
+import { LOCAL } from "./routing.ts";
 
 /** The columns there were when the table was made again (below). */
 const KEPT =
@@ -910,8 +911,8 @@ export class Store {
 
   /**
    * Has it be of these repositories alone, by their address, each under its project's name, and forgets what only the machines
-   * around the one it came from knew: who pushed a job or gave it, and what a run takes its job back with. How many jobs it
-   * left out.
+   * around the one it came from knew: who pushed a job or gave it, what a run takes its job back with, and that one of `local` was
+   * given to this machine, which is `local` here. How many jobs it left out.
    */
   keepOnly(repositories: ReadonlyMap<string, string>): number {
     const its = JSON.stringify([...repositories].map(([repo, project]) => ({ repo, project })));
@@ -928,6 +929,7 @@ export class Store {
           .run({ its });
       }
       this.#db.run("update jobs set given = null, token = null");
+      this.#db.query("update jobs set remote = null where target = $local").run({ local: LOCAL });
       return left;
     })();
   }

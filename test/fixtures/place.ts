@@ -146,6 +146,8 @@ export class Place {
   readonly cloud = new LastingTarget("instabox", 5);
   /** The last status of each job of each commit. */
   readonly statuses = new Map<string, Map<string, CommitStatus>>();
+  /** What each status said that was posted, in order. */
+  readonly posted: string[] = [];
   /** The commits whose statuses were asked for. */
   readonly asked: string[] = [];
   /** Whether the login of whoever asks may push to the project's repository. */
@@ -272,6 +274,7 @@ export class Place {
       if (!this.posts) await new Promise(() => {});
       const its = this.statuses.get(commit) ?? new Map<string, CommitStatus>();
       this.statuses.set(commit, its.set(status.context.replace("towerline/ci/", ""), status));
+      this.posted.push(status.description);
       return "posted";
     },
   } as unknown as CodeHost;

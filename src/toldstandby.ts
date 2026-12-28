@@ -44,6 +44,35 @@ export async function toldTo(
   return { id: createHash("sha256").update(JSON.stringify(its)).digest("hex").slice(0, 32), ...its };
 }
 
+/** What a starter knows the router itself by, when that asks its standby for jobs too: from the key that both have. */
+export const ownId = (key: string): string => createHash("sha256").update(`own ${key}`).digest("hex").slice(0, 32);
+
+/** The same as it is told the others, for the router itself: once it was worked out, and until `there` says anything else. */
+export class ToldSelf {
+  readonly #there: () => There;
+  #of: string | undefined;
+  #told: ToldStandby | undefined;
+
+  constructor(there: () => There) {
+    this.#there = there;
+  }
+
+  get told(): ToldStandby | undefined {
+    const there = this.#there();
+    if (there === undefined || there === "unknown") return undefined;
+    const { address, key, repositories } = there;
+    const of = JSON.stringify([address, key, repositories]);
+    if (of !== this.#of) {
+      this.#of = of;
+      this.#told = undefined;
+      void toldTo(there, ownId(key), () => true).then((told) => {
+        if (this.#of === of) this.#told = told;
+      });
+    }
+    return this.#told;
+  }
+}
+
 const HEX = (length: number) => new RegExp(`^[0-9a-f]{${length}}$`);
 
 /** What a router told of its standby, or nothing when it isn't what this Towerline knows. */
