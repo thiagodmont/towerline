@@ -211,10 +211,10 @@ export class Place {
   }
 
   /** A new container: an empty folder, filled with what the router said and what was kept, and its agent. */
-  standby(its: Load, options: Partial<AgentOptions> = {}): Computer {
+  standby(its: Load, options: Partial<AgentOptions> = {}, watch?: Watch): Computer {
     const dir = mkdtempSync(join(this.root, "container-"));
     load(paths(dir), its);
-    return this.#computer(dir, options);
+    return this.#computer(dir, options, watch);
   }
 
   /** Towerline's folder on the user's computer, which ran the project's jobs before. */

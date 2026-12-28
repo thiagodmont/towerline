@@ -82,7 +82,7 @@ Since 0.31.0, the menu also says:
 - **That the agent doesn't answer**, and for how long, with `towerline agent status` to copy: jobs may be running all the same.
 - **A folder that macOS doesn't let Towerline open**, by its projects, whose branches aren't watched meanwhile. One line opens the system's settings where you allow it.
 
-Since 0.32.0, on a machine that has a [standby](/docs/reference/cli#router), the menu says whose your pushes are: this Mac's, or the standby's while the Mac was away or since you [handed them over](/docs/guides/standby#hand-your-pushes-over). Under it is how the standby is: ready, paused, why it can't start, or when its GitHub token ends. From there you pause it, have it take over again, or open its part of the dashboard. For an hour after the Mac is back, **While this Mac was away** lists what the standby ran, what didn't pass first.
+Since 0.32.0, on a machine that has a [standby](/docs/reference/cli#router), the menu says whose your pushes are: this Mac's, or the standby's while the Mac was away. Since 0.33.0 they are the standby's too once you [hand them over](/docs/guides/standby#hand-your-pushes-over). Under it is how the standby is: ready, paused, why it can't start, or when its GitHub token ends. From there you pause it, have it take over again, or open its part of the dashboard. For an hour after the Mac is back, **While this Mac was away** lists what the standby ran, what didn't pass first.
 
 The icon only draws what `towerline ls --json` says. It asks again when Towerline's state changes, when you open the menu, and every 15 s. It never starts an agent: with none, it says so and waits.
 

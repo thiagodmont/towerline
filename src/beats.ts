@@ -376,6 +376,8 @@ export class Beats {
   readonly #lying = new Lying();
   /** While the pushes are lent: what was being started then. */
   #lending: Settling | undefined;
+  /** The lending that this router ended itself (`StarterAt.lent`). */
+  #ended: number | undefined;
   /** How often in a row the starter had it otherwise. */
   #misheard = 0;
   #adopting = false;
@@ -453,17 +455,21 @@ export class Beats {
   /** What there is to say of its standby: none, when none was set up. */
   view(): StandbyView | null {
     if (this.#holding === undefined) return null;
-    const { standby, parcel, prepared, yours } = this.#last ?? {};
+    const { standby, parcel, prepared, yours, lent } = this.#last ?? {};
     return {
       address: this.#at?.address ?? null,
       paused: this.#at?.paused === true,
-      lent: this.#at?.lent ?? null,
+      lent: this.#lent ?? null,
       lends: this.#last?.turn !== undefined,
       heard: this.#heard ?? null,
       wrong: this.#wrong ?? null,
       stands:
         standby === undefined ? null : { since: standby.since, why: standby.why ?? null, jobs: standby.jobs ?? null },
-      owes: yours === false || standby !== undefined || (parcel !== undefined && parcel.id !== this.#took),
+      // Lent the pushes a moment ago, it did nothing yet.
+      owes:
+        (yours === false && lent !== true) ||
+        standby !== undefined ||
+        (parcel !== undefined && parcel.id !== this.#took),
       prepared:
         prepared === undefined ? null : { version: prepared.version, sent: prepared.sent, why: prepared.why ?? null },
       tokenEnds: prepared?.keys?.ends ?? null,
@@ -507,7 +513,13 @@ export class Beats {
     }
     if (at === undefined) this.#holding = undefined;
     this.#at = at;
-    this.#lends(at?.lent !== undefined && !at.paused);
+    this.#lends(this.#lent !== undefined && at?.paused !== true);
+  }
+
+  /** Since when the pushes are lent, as the file says it: not once that was over here, though it couldn't be written there. */
+  get #lent(): number | undefined {
+    const lent = this.#at?.lent;
+    return lent === this.#ended ? undefined : lent;
   }
 
   /** The pushes are lent to its standby, or not: from here on no other is started here while they are. */
@@ -592,6 +604,7 @@ export class Beats {
   /** What was lent is this router's again, though its user asked for it: nothing would run it. How long until the next beat. */
   #endsLending(why: string): number {
     const line = `the watched branches aren't lent to its standby any more: ${printable(why)}`;
+    this.#ended = this.#at?.lent;
     try {
       lends(this.#o.file, undefined);
       this.#o.say(line);

@@ -605,16 +605,21 @@ for (const hand of ["pointer", "keyboard"] as const) {
         // Where the keyboard was.
         expect(await at()).toContain("Hand over now…");
         await page.use(asks);
+        await page.sees("Hand over now?", ".standby");
         // One that can't be says why, through a refresh, and the question stays.
-        const its = JSON.parse(readFileSync(file, "utf8")) as object;
-        writeFileSync(file, JSON.stringify({ ...its, paused: true }), { mode: 0o600 });
+        const pause = (on: boolean) =>
+          page.js(`change("machines/standby", { paused: ${on} }, document.createElement("p")).then(showDropped)`);
+        await pause(true);
         await page.use(".standby [name='lend']");
         const why = "The standby is paused: towerline router resume first.";
         await page.sees(why, "#lend-said");
-        writeFileSync(file, JSON.stringify(its), { mode: 0o600 });
         const before = await page.text("#updated");
         await until("a refresh", async () => (await page.text("#updated")) !== before);
-        expect(await page.text("#lend-said")).toContain(why);
+        expect([await page.text("#lend-said"), await at()]).toEqual([
+          ...[expect.stringContaining(why), expect.stringContaining("Hand over")],
+        ]);
+        await pause(false);
+        await until("it to be said no more", async () => (await page.text("#lend-said")) === "");
         await page.use(".standby [name='lend']");
         await page.sees("It has your new pushes for ", ".standby");
         await page.sees("as you asked: 1 job runs there, 2 wait.", ".standby");
@@ -625,6 +630,17 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.use("button[data-machines='take-back']");
         await page.sees("ready with Towerline 9.9.9", ".standby");
         expect([await at(), kept(), lent]).toEqual([expect.stringContaining("Hand over now…"), undefined, false]);
+        // Handed over elsewhere while the question was open here: taken back, it isn't asked again.
+        await page.use(asks);
+        await page.sees("Hand over now?", ".standby");
+        await page.js(`change("machines/standby", { lent: true }, document.createElement("p")).then(showDropped)`);
+        await page.sees("Take them back", ".standby");
+        await page.use("button[data-machines='take-back']");
+        await page.sees("ready with Towerline 9.9.9", ".standby");
+        expect([await page.address(), await page.text(".standby")]).toEqual([
+          ...["/#/router", expect.not.stringContaining("Hand over now?")],
+        ]);
+        expect(await at()).toContain("Hand over now…");
       } finally {
         await starter.server.stop(true);
       }

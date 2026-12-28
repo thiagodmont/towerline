@@ -11,6 +11,7 @@ import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 import { routerText } from "../src/router.ts";
+import type { Answer, Beat } from "../src/starter.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
@@ -307,6 +308,21 @@ describe("towerline router", () => {
       { on: false, turn: 1 },
       false,
     ]);
+    // One that stops answering just then hears of it later: that it holds here is said, and how it is undone.
+    const [answers] = told.answers;
+    told.answers = [
+      (beat) => {
+        if (beat.lend?.on === true) throw new Error("no room");
+        return (answers as (beat: Beat) => Partial<Answer>)(beat);
+      },
+    ];
+    expect(await router("hand-over")).toEqual({
+      ...{ code: EXIT.error, out: "" },
+      err: "towerline router: your new pushes are handed over (`towerline router take-back` undoes it), but the standby's starter doesn't know yet, and is told once it answers: it answers 500\n",
+    });
+    expect(readFileSync(file(), "utf8")).toContain('"lent"');
+    expect((await router("take-back")).code).toBe(EXIT.ok);
+    told.answers = [answers as (typeof told.answers)[number]];
     // A pause takes them back too, and one that is paused gets none.
     await router("hand-over");
     await router("pause");
@@ -323,7 +339,9 @@ describe("towerline router", () => {
     const { code, err } = await router("pause");
     expect([code, err]).toEqual([
       EXIT.error,
-      expect.stringContaining("its starter doesn't know yet, and is told once"),
+      expect.stringContaining(
+        "it is paused here, but the standby's starter doesn't know yet, and is told once it answers: ",
+      ),
     ]);
     expect(JSON.parse(readFileSync(file(), "utf8")).paused).toBe(true);
     // The next beat says it.
@@ -355,6 +373,11 @@ describe("towerline router", () => {
     await says("no room");
     answer = () => Response.json({}, { status: 500 });
     await says("the agent answered 500");
+    // What was chosen is kept by then, whatever the agent can say of it.
+    setUp();
+    expect((await router("resume")).err).toBe(
+      "towerline router: it is resumed here, but the standby's starter doesn't know yet, and is told once it answers: the agent answered 500\n",
+    );
   });
 });
 

@@ -43,8 +43,14 @@ one that took the pushes back, changes nothing. When the answer isn't what the r
   So the first status of a push is up to half a minute later than when the computer is away.
 - **The router takes pushes only when no starter answers it for a minute**, as always, and lets each lie first, for longer than the
   standby does (`LET_LIE_MS`). It may be heard and hear nothing, and then the standby lets each lie too. So the standby has decided on a head
-  before the router alone does (`test/starter.test.ts`, "fit into each other"). What is left is what is accepted without lending too: a
-  first status that takes much longer than usual to be there.
+  before the router alone does (`test/starter.test.ts`, "fit into each other"). What is left is as rare
+  without lending: a computer that hears no starter, sleeps for a minute with a new push seen, and wakes in the seconds in which the
+  standby takes that push. In the world, with three of four answers lost, that is one run of 2,800, lent or not.
+- **What is set on the computer meanwhile counts there too**: a project that is watched now, a cloud's limit, another version of
+  Towerline. While its router is away nothing of that can change; here it can, for days. The starter counts how often it was another
+  (`goesBy`: not the heads, nor whether a machine makes containers just now). With another count than its container's it asks that
+  one for its work, not waiting for the jobs that run on a cloud (`Look.goesOn`): only until none is being started. The next
+  container goes on from it, as from one that was gone, and follows those jobs. No push is taken for a few seconds.
 - **It ends by itself when no standby works** for 10 minutes, or the starter turns out to be older: the pushes would wait for
   nobody otherwise. The agent's log says so, and `lent` goes from the file.
 - **The standby says how many of its jobs run and wait** (`Looked.jobs`), and the answer to a beat passes it on: for a person to

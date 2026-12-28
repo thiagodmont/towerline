@@ -276,7 +276,8 @@ export function lsStandby(standby: StandbyView, takes: boolean, short: number): 
               ? ["broken", prepared.why]
               : ["ready", null];
   const on = placeOf(address);
-  const there = { since: stands?.since ?? null, why, jobs: stands?.jobs ?? null };
+  // What it said last of its jobs says nothing once it doesn't work.
+  const there = { since: stands?.since ?? null, why, jobs: why === null ? (stands?.jobs ?? null) : null };
   return { on, takes, paused, lent, is, ...there, short, tokenEnds };
 }
 

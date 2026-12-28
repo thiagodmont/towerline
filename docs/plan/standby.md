@@ -75,7 +75,8 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
   already: the other started it, then. A push that is in its own queue is its own, whatever status it has. This is for when
   the two can't hear each other, and for a push that the router took in the seconds before it slept.
 - **While both may take a push, the router lets it lie for 75 seconds first**, and runs it only if it still has no status: the
-  two look every 30 seconds, and in the trial they looked half a second apart, so both ran it. The standby starts at once. A
+  two look every 30 seconds, and in the trial they looked half a second apart, so both ran it. The standby starts at once, or at
+  its second look when it was lent the pushes (docs/plan/hand-over.md › While it is lent). A
   push still runs twice when its first status takes longer than that to be there: that is accepted, and said in the docs.
 - **Locks and limits are each one's own**: while the last jobs of a standby run, the router may start one with the same lock.
 - **What is run on the computer itself** (`towerline run`, a pre-push hook) is always its own: someone sits there.

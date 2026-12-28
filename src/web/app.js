@@ -752,7 +752,7 @@ async function lend(button, on) {
   delete part.dataset.saving;
   button.setAttribute("aria-disabled", "false");
   if (done === undefined) keepTried(said, hash);
-  else if (on && location.hash === hash) {
+  else if (location.hash === hash && (on || hash === "#/router?do=hand-over")) {
     location.hash = "/router";
     return;
   }
@@ -796,7 +796,8 @@ function showTried() {
   if (tried === undefined) return;
   const said = document.getElementById(tried.at);
   const another = tried.from !== undefined && tried.from !== said?.closest("form").dataset.from;
-  if (tried.hash !== location.hash || another) tried = undefined;
+  // What the page itself says there is so for as long as it says it.
+  if (tried.hash !== location.hash || another || said?.dataset.own !== undefined) tried = undefined;
   if (said === null || tried === undefined || said.textContent !== "") return;
   said.replaceChildren(...tried.words);
   said.classList.toggle("refused", tried.refused);

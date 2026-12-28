@@ -7,6 +7,7 @@ import { type Looked, parseLook } from "../src/look.ts";
 import type { Ended, Job } from "../src/model.ts";
 import { cloneOf } from "../src/pushes.ts";
 import type { StandsFor } from "../src/standby.ts";
+import { startCommand } from "../src/watch.ts";
 import { Keeper } from "./fixtures/keeper.ts";
 import { type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
@@ -166,6 +167,49 @@ describe("a standby", () => {
     const before = last(commit);
     await Bun.sleep(100);
     expect([last(commit), last(later), place.cloud.started.length]).toEqual([before, {}, 1]);
+  });
+
+  it("gives its work while a cloud's jobs go on, to whoever goes on from it, once nothing is being started", async () => {
+    const goes = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const reached = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const holds = async (at: number) => {
+      reached[at]?.resolve();
+      await goes[at]?.promise;
+    };
+    const { start: starts } = place.cloud;
+    place.cloud.start = async (...its) => {
+      await holds(1);
+      return starts.apply(place.cloud, its);
+    };
+    const env = () => ({ ...process.env, GIT_CONFIG_GLOBAL: place.gitconfig, TOWERLINE_HOME: container.p.dir });
+    const run = async (command: readonly string[], cwd: string) => {
+      await holds(0);
+      return startCommand(command, cwd, { ...env(), TOWERLINE_NOTIFY: "0", TOWERLINE_JOB: "" });
+    };
+    container = place.standby({ standsFor: standsFor({ main: push() }) }, {}, { start: run });
+    keeper.start();
+    push();
+    const asks = async () => (await keeper.once({ take: false, hand: true, goesOn: true })).handed;
+    // The push's run is being started, and then its job is, on its cloud.
+    for (const at of [0, 1]) {
+      await reached[at]?.promise;
+      // What it says of it is kept: that isn't what it waits for.
+      await Bun.sleep(300);
+      await keeper.stop();
+      expect([at, await asks(), await asks()]).toEqual([at, undefined, undefined]);
+      keeper.start();
+      goes[at]?.resolve();
+    }
+    const build = await start("ci/build");
+    await keeper.stop();
+    const handed = await until("it to be given", async () => (await asks()) && keeper.last);
+    expect([handed.quiet, container.agent.queue.get(build.id)?.state]).toEqual([false, "running"]);
+    // One that goes on from it has the job, and how it ends.
+    boot(standsFor({ main: "0".repeat(40) }));
+    keeper.start();
+    place.cloud.end(build.id, passed({ word: "yes" }), "built\n");
+    await start("ci/test");
+    expect(place.cloud.started).toHaveLength(2);
   });
 
   it("has a job's log kept before what the job has on a cloud goes", async () => {

@@ -600,7 +600,6 @@ describe("towerline router add cloudflare", () => {
     expect((await add()).err).toContain("It has your new pushes still, as you asked");
     expect(read(p().starter)).toEqual({ ...before, lent: 5 });
     writeFileSync(p().starter, JSON.stringify({ ...before, paused: true }));
-    account.asked.length = 0;
     // The token that is there was looked at as it was given.
     expect(account.asked).toEqual([]);
     expect((await asks()).out).not.toContain("its starter is");

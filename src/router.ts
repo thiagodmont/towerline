@@ -72,7 +72,7 @@ export async function router(
     } else {
       const paused = asked.what === "pause";
       pauses(paths(dir).starter, paused);
-      const { standby } = await told(dir, sys);
+      const { standby } = await told(dir, sys, paused ? "it is paused here" : "it is resumed here");
       const coming = standby?.owes === true ? ", and what it did comes back once none of its jobs runs" : "";
       io.err(
         paused
@@ -87,11 +87,14 @@ export async function router(
   }
 }
 
-/** How it is once its starter was told what changed. */
-async function told(dir: string, sys: System): Promise<RouterView> {
-  const view = await routerView(dir, sys, true);
-  if (view.standby !== null && view.standby.wrong !== null)
-    throw new Error(`its starter doesn't know yet, and is told once it answers: ${printable(view.standby.wrong)}`);
+/** How it is once its starter was told what changed. `kept`: what holds here already, when it can't be told now. */
+async function told(dir: string, sys: System, kept: string): Promise<RouterView> {
+  const later = (why: string) =>
+    new Error(`${kept}, but the standby's starter doesn't know yet, and is told once it answers: ${printable(why)}`);
+  const view = await routerView(dir, sys, true).catch((error: Error) => {
+    throw later(error.message);
+  });
+  if (view.standby !== null && view.standby.wrong !== null) throw later(view.standby.wrong);
   return view;
 }
 
@@ -103,14 +106,14 @@ async function lending(on: boolean, dir: string, sys: System, now: () => number)
   if (!on) {
     lends(file, undefined);
     if (lent === null) return "✓ New pushes aren't handed over\n";
-    await told(dir, sys);
+    await told(dir, sys, "your new pushes are taken back here");
     return "✓ New pushes are this machine's again in a minute. What the standby did is here once none of its jobs runs\n";
   }
   if (lent !== null) return `✓ New pushes are the standby's already, for ${ago(now() - lent)}\n`;
   const why = whyNotLent({ standby, hears });
   if (why !== undefined) throw new Error(printable(why));
   lends(file, now());
-  await told(dir, sys);
+  await told(dir, sys, "your new pushes are handed over (`towerline router take-back` undoes it)");
   const left = missing.filter(({ why }) => why !== WATCHES_NONE);
   return [
     "✓ New pushes are the standby's from now on, until `towerline router take-back`",

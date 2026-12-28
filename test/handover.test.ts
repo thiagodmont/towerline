@@ -408,19 +408,31 @@ watch: { "*": all }
     await said("not run: another Towerline has its jobs already");
     expect(place.cloud.started).toHaveLength(2);
 
+    // What is set here meanwhile counts there: another container goes by it, and goes on with what runs.
+    const settings = ONLY_CLOUD[".towerline/towerline.yml"].replace("{ main: all }", "{ main: all, dev: all }");
+    place.push({ ...ONLY_CLOUD, ".towerline/towerline.yml": settings }, "dev");
+    writeFileSync(join(place.root, "web", ".towerline", "towerline.yml"), settings);
+    await until("another container", () => standbys.length === 2);
+    await said("watching web dev from");
+    const more = place.push({ "x.txt": "3" }, "dev");
+    await until("it to run there", () => place.cloud.started.some(({ commit }) => commit === more));
+    expect((standbys[1] as Computer).jobs().map(({ commit, state }) => [commit, state])).toEqual([
+      [second, "running"],
+      [more, "running"],
+    ]);
+    place.cloud.end((place.cloud.started.find(({ commit }) => commit === second) as { id: string }).id, passed());
+    await until("its status", () => place.last(second).build === "success");
+
     // Taken back, all that ran there is here too, once it ended.
     lends(its.p.starter, undefined);
     await until("it to take them again", async () => (await its.router()).takes);
     const last = place.push({ "x.txt": "4" });
     await until("it to run here", () => its.jobs().some(({ commit }) => commit === last));
     for (const { id } of place.cloud.started) place.cloud.end(id, passed());
-    await until("all of it to be here", () => its.jobs().filter(({ state }) => state === "passed").length === 3);
-    expect(place.cloud.started.map(({ commit }) => commit)).toEqual([
-      ...place.cloud.started.slice(0, 2).map(({ commit }) => commit),
-      last,
-    ]);
+    await until("all of it to be here", () => its.jobs().filter(({ state }) => state === "passed").length === 4);
+    expect(place.cloud.started.map(({ commit }) => commit).sort()).toEqual([first, second, more, last].sort());
     await until("no container", () => host.container === undefined);
-    expect(standbys).toHaveLength(1);
+    expect(standbys).toHaveLength(2);
   });
 
   it("are the router alone when no starter answers", async () => {

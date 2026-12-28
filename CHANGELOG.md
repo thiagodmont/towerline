@@ -28,6 +28,8 @@ Each release's notes are its section here; the release workflow publishes them.
   dashboard's Router page, until `take-back`. Good for trying a standby without closing the lid. What runs here goes on to its end.
   Run `towerline router add cloudflare` again after the upgrade.
   [Hand your pushes over](https://towerline.dev/docs/guides/standby#hand-your-pushes-over)
+- **A computer whose standby can't be reached waits a little longer before it runs a push itself**, 75 seconds instead of 45, so that the two
+  don't both run it.
 
 ## 0.32.1
 

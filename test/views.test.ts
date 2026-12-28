@@ -142,31 +142,32 @@ describe("ls", () => {
     const { standby } = routed;
     type Its = NonNullable<typeof standby>;
     const is = (more: Partial<Its>, takes = true) => {
-      const { on, is, since, why, paused } = lsStandby({ ...(standby as Its), ...more }, takes, 0);
-      return [on, is, since, why, paused];
+      const { on, is, since, why, paused, jobs } = lsStandby({ ...(standby as Its), ...more }, takes, 0);
+      return [on, is, since, why, paused, jobs];
     };
     const prepared = { version: "0.32.0", sent: "x", why: "npm has none" };
+    const jobs = { running: 1, waiting: 0 };
     expect([
       is({}),
       is({ paused: true }),
       is({ prepared: null }),
       is({ prepared }),
-      is({ stands: { since: 5, why: null, jobs: null } }, false),
-      is({ stands: { since: 5, why: "no room", jobs: null }, paused: true }),
+      is({ stands: { since: 5, why: null, jobs } }, false),
+      is({ stands: { since: 5, why: "no room", jobs }, paused: true }),
       // That it can't be asked is all that is known.
-      is({ wrong: "no network", stands: { since: 5, why: null, jobs: null }, prepared }),
+      is({ wrong: "no network", stands: { since: 5, why: null, jobs }, prepared }),
       is({ address: "https://its.example" }),
       is({ address: null }),
     ]).toEqual([
-      ["Cloudflare", "ready", null, null, false],
-      ["Cloudflare", "paused", null, null, true],
-      ["Cloudflare", "preparing", null, null, false],
-      ["Cloudflare", "broken", null, "npm has none", false],
-      ["Cloudflare", "there", 5, null, false],
-      ["Cloudflare", "there", 5, "no room", true],
-      ["Cloudflare", "silent", 5, "no network", false],
-      [null, "ready", null, null, false],
-      [null, "ready", null, null, false],
+      ["Cloudflare", "ready", null, null, false, null],
+      ["Cloudflare", "paused", null, null, true, null],
+      ["Cloudflare", "preparing", null, null, false, null],
+      ["Cloudflare", "broken", null, "npm has none", false, null],
+      ["Cloudflare", "there", 5, null, false, jobs],
+      ["Cloudflare", "there", 5, "no room", true, null],
+      ["Cloudflare", "silent", 5, "no network", false, null],
+      [null, "ready", null, null, false, null],
+      [null, "ready", null, null, false, null],
     ]);
     // With none set up, nothing is said of one.
     expect(Object.keys(lsView(info, [], {}, lsAt))).not.toContain("standby");

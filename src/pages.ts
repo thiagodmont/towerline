@@ -1457,7 +1457,7 @@ function mapPart(
   const more = projects.length - named.length;
   const standby = its?.standby == null ? undefined : lsStandby(its.standby, its.takes, 0);
   const away = standby?.is === "there" && !standby.takes;
-  const isLent = standby?.takes === false && standby.lent !== null;
+  const isLent = standby?.takes === false && standby.lent !== null && standby.is !== "silent";
   // One that had the pushes, and doesn't answer now, has them until it is sure to have stopped.
   const rests = away || (standby?.is === "silent" && !standby.takes);
   const [is, on] =
@@ -1675,10 +1675,10 @@ function lendButton(router: RouterView, asked: RouterAsked, isAsked: boolean): H
   return html`<span class="right"><a class="b" href="${route(ROUTER, { do: HAND_OVER })}">Hand over now…</a></span>`;
 }
 
-/** Whether that was pressed, and the page asks for sure. */
+/** Whether that was pressed, and the page asks for sure: also when it can't be any more, which it says then. */
 function asksToLend(router: RouterView, { pauses, change, machine, cloud }: RouterAsked): boolean {
   if (pauses !== true || change !== HAND_OVER || machine !== undefined || cloud !== undefined) return false;
-  return router.standby?.lent === null && whyNotLent(router) === undefined;
+  return router.standby?.lent === null;
 }
 
 /** What comes of handing the new pushes over, before it is done. */
@@ -1722,6 +1722,7 @@ function standbyPart(asked: RouterAsked, here: string, now: number, clock: Clock
   ];
   const isFine = its.is === "ready" && its.lent === null && hears.length > 0;
   const isAsked = asksToLend(router, asked);
+  const whyNot = isAsked ? whyNotLent(router) : undefined;
   return html`<section class="routing standby" data-part="standby" aria-labelledby="standby-title"><div class="bar"><h2 id="standby-title">${its.on ?? "Standby"} <span>${[
     its.on === null ? "" : "your standby",
     isFine ? `ready with Towerline ${prepared?.version}` : "",
@@ -1729,7 +1730,9 @@ function standbyPart(asked: RouterAsked, here: string, now: number, clock: Clock
     .filter((text) => text !== "")
     .join(", ")}</span></h2>${lendButton(router, asked, isAsked)}</div>${
     isFine ? "" : html`<p class="is">${standbyWords(its, now, hears.length === 0, here)}</p>`
-  }${isAsked ? lendPanel(router, its.on ?? "The standby", here) : ""}<p class="said" id="lend-said" role="status"></p><dl>${rows
+  }${isAsked ? lendPanel(router, its.on ?? "The standby", here) : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
+    whyNot === undefined ? "" : quoted(`${capital(whyNot)}.`)
+  }</p><dl>${rows
     .filter(([, values]) => values.length > 0)
     .map(([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`)}</dl></section>`;
 }

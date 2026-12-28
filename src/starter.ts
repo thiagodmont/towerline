@@ -173,6 +173,8 @@ interface Standing extends Work {
   /** How many of those were looks at the container that it has. */
   missed: number;
   jobs?: Looked["jobs"];
+  /** What its container goes by (`Kept.says`). */
+  says?: number;
 }
 
 /** What the starter keeps of its own: all else is in texts that this names. */
@@ -201,6 +203,8 @@ interface Kept {
   names: number;
   /** The addresses of the router's repositories. */
   repositories: string[];
+  /** How often what a standby goes by was another (`goesBy`). */
+  says?: number;
   prepared?: Prepared;
 }
 
@@ -277,9 +281,12 @@ export class Starter {
       kept.awake = now - kept.heard >= GAP_MS ? now : (kept.awake ?? kept.since);
       lending(kept, beat, now);
       const repositories = beat.standsFor.repositories.map(({ repo }) => String(repo));
-      Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const said = JSON.stringify(beat.standsFor);
-      if ((await this.#host.read(ROUTER)) !== said) await this.#host.write(ROUTER, said);
+      const last = await this.#host.read(ROUTER);
+      if (last !== said) await this.#host.write(ROUTER, said);
+      if (kept.version !== beat.version || (last !== said && last !== undefined && goesBy(last) !== goesBy(said)))
+        kept.says = (kept.says ?? 0) + 1;
+      Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const { standing } = kept;
       const back = now - kept.since;
       const isLent = kept.lent !== undefined;
@@ -480,6 +487,7 @@ export class Starter {
     await host.run(["standby", "load"], JSON.stringify(load), LOAD_MS);
     await host.serve();
     await this.#change((_, standing) => {
+      standing.says = kept.says ?? 0;
       standing.up = true;
       standing.missed = 0;
       delete standing.has;
@@ -487,18 +495,21 @@ export class Starter {
   }
 
   /** Asks the standby for what is new, and keeps it. */
-  async #look(kept: Kept, { has, takes }: Standing): Promise<void> {
+  async #look(kept: Kept, { has, takes, says = 0 }: Standing): Promise<void> {
     const host = this.#host;
     const away = isAway(kept, host.now());
     // Until its router is back, and not only awake for a moment. That one is told that the pushes are its own once this one said
     // that it takes no more.
     const isBack = kept.heard - (kept.awake ?? kept.since) >= BACK_MS || kept.heard - kept.since >= WAKES_MS;
     const goesOn = kept.stand && (away || (takes && !isBack));
+    // Its router is there, and what is set there is another: the next container goes by that, from where this one is.
+    const isOld = goesOn && kept.lent !== undefined && says !== (kept.says ?? 0);
     const ask: Look = {
       ...(has === undefined ? {} : { has }),
-      ...(goesOn ? { take: kept.round } : {}),
+      ...(goesOn && !isOld ? { take: kept.round } : {}),
       ...(kept.lent !== undefined && host.now() - kept.heard < THERE_MS ? { lies: true as const } : {}),
-      hand: !goesOn,
+      hand: !goesOn || isOld,
+      ...(isOld ? { goesOn: true as const } : {}),
     };
     const looked = lookedOf(await host.run(["standby", "look"], JSON.stringify(ask), LOOK_MS));
     const { copy, logs, handed } = looked;
@@ -579,6 +590,15 @@ export class Starter {
     this.#doing = mine;
     return mine;
   }
+}
+
+/**
+ * What a standby goes by, of what its router said: with another, the one there is isn't what a new one would be. The heads aren't
+ * in it, nor whether a machine makes containers, which changes as a program there starts and stops.
+ */
+function goesBy(said: string): string {
+  const without = (key: string, value: unknown) => (key === "heads" || key === "containers" ? undefined : value);
+  return JSON.stringify(JSON.parse(said), without);
 }
 
 /** Whether a standby is to have the router's pushes: that one is silent, or lends them. */

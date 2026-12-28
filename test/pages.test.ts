@@ -1135,16 +1135,25 @@ describe("the Router page", () => {
     const link = '<a class="b" href="#/router?do=hand-over">Hand over now…</a>';
     expect(section({})).toContain(link);
     // Only where it can be: here, and to one that works and hears something.
-    expect(section({}, {}, { pauses: false })).not.toContain("hand-over");
-    for (const [more, router] of [
-      [{ paused: true }],
-      [{ prepared: null }],
-      [{ lends: false }],
-      [{ wrong: "no network" }],
-      [{}, { hears: [] }],
-    ] as [Partial<Its>, Partial<typeof routed>?][])
-      expect(section(more, router, { change: "hand-over" })).not.toMatch(/hand-over|data-machines="lend"/);
+    expect(section({}, {}, { pauses: false, change: "hand-over" })).not.toMatch(/hand-over|data-machines="lend"/);
+    for (const [why, more, router] of [
+      ["The standby is paused: <code>towerline router resume</code> first.", { paused: true }],
+      ["The standby isn&#39;t ready yet: it is being prepared.", { prepared: null }],
+      [
+        "Its starter is from before this: <code>towerline router add cloudflare</code> sends this one&#39;s.",
+        { lends: false },
+      ],
+      ["Its starter doesn&#39;t answer: no &lt;network&gt;.", { wrong: "no <network>" }],
+      ["The standby hears no push: <code>towerline router</code> says why.", {}, { hears: [] }],
+    ] as [string, Partial<Its>, Partial<typeof routed>?][]) {
+      expect(section(more, router)).not.toContain("hand-over");
+      // Asked already, it stays, and says why it can't be.
+      const text = section(more, router, { change: "hand-over" });
+      expect(text).toContain('<form class="panel" data-machines="lend"');
+      expect(text).toContain(`<p class="said refused" id="lend-said" data-own role="status">${why}</p>`);
+    }
     const asks = section({}, {}, { change: "hand-over" });
+    expect(asks).toContain('<p class="said" id="lend-said" role="status"></p>');
     expect(asks).not.toContain(link);
     expect(asks).toContain(
       '<form class="panel" data-machines="lend" aria-labelledby="lend-title"><h2 id="lend-title" data-first tabindex="-1">Hand over now?</h2>',
@@ -1187,6 +1196,7 @@ describe("the Router page", () => {
     };
     expect(map({ stands })).toEqual(["Handed its new pushes over", "Has your pushes now"]);
     expect(map({})).toEqual(["Handed its new pushes over", "Is starting"]);
+    expect(map({ wrong: "no network" })).toEqual(["Routes again in a minute", "Doesn't answer"]);
     expect(map({ wrong: "no network" }, true)).toEqual(["Routes now", "Doesn't answer"]);
   });
 

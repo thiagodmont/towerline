@@ -28,7 +28,8 @@ doesn't ask. What it does: docs/plan/hand-over.md.
 
 - **The words are "It has your new pushes … 4 jobs run there, 2 wait"**, not the mockup's "It routes now … 2 wait for this Mac":
   the queue is still this computer's, and a job there may wait for a cloud too.
-- **One that is refused says why, and the question stays**, through a refresh. The keyboard goes to what took the button's place.
+- **One that is refused says why, and the question stays**, through a refresh, also once the page knows that it can't be: it says why
+  itself then, for as long as that is so. The keyboard goes to what took the button's place.
 
 ## A machine's row (TOW-126)
 

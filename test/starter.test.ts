@@ -18,6 +18,7 @@ import { WATCH_MS } from "../src/watch.ts";
 import { REPO, World } from "./fixtures/world.ts";
 
 const MINUTE = 60_000;
+const API = "https://github.com/acme/api.git";
 
 /** What a starter says of what a container starts from, once that is there. */
 const KEYS = { keys: { lacks: {} } };
@@ -416,7 +417,6 @@ describe("what a container starts from", () => {
   it("is no standby's for what its keys aren't enough for, as they were tried last", async () => {
     const its = await world();
     const { host, router } = its;
-    const API = "https://github.com/acme/api.git";
     const told: string[][] = [];
     const { run } = host;
     host.run = (args, input, ms) => {
@@ -481,7 +481,6 @@ describe("what a container starts from", () => {
   it("is tried again in an hour when its keys couldn't be, with what was known of them until then", async () => {
     const its = await world();
     const { host, router } = its;
-    const API = "https://github.com/acme/api.git";
     const lacks = { [REPO]: "it is expired" };
     host.keys = { lacks };
     await its.time.pass(25 * 60 * MINUTE);
@@ -889,6 +888,36 @@ describe("pushes that a router lends to its standby", () => {
     other.router.lends(true);
     await other.time.pass(ANYWAY_MS + MINUTE);
     expect([other.router.overs, other.host.started]).toEqual([1, 0]);
+  });
+
+  it("are run by what is set on the router now, though that changes meanwhile, and what runs goes on", async () => {
+    const its = await world();
+    its.router.lends(true);
+    const first = its.push();
+    while (!its.outside.started.has(first)) await its.time.pass(1000);
+    its.outside.ends.set(first, its.time.now + 20 * MINUTE);
+    const { boot } = its.host.container as NonNullable<typeof its.host.container>;
+    // What says nothing of what is to run is no reason.
+    its.router.heads.other = "a head";
+    await its.time.pass(2 * MINUTE);
+    expect([its.host.started, its.host.container?.boot]).toEqual([1, boot]);
+    its.router.also.push(API);
+    await its.time.pass(2 * MINUTE);
+    expect([its.host.started, its.host.container?.hears]).toEqual([2, [REPO, API]]);
+    // Another Towerline there is one here too.
+    its.router.version = "1.1.0";
+    const second = its.push();
+    await its.time.pass(2 * MINUTE);
+    expect(its.host.versions).toEqual(["1.0.0", "1.0.0", "1.1.0"]);
+    expect([...its.outside.started]).toEqual([
+      [first, ["standby"]],
+      [second, ["standby"]],
+    ]);
+    expect(its.router.overs).toBe(0);
+    await its.time.pass(ANYWAY_MS);
+    its.router.lends(false);
+    await its.time.pass(30 * MINUTE);
+    expect([its.router.jobs, its.host.started]).toEqual([{ [first]: "passed", [second]: "passed" }, 3]);
   });
 
   it("are the standby's still while the router is heard and hears nothing, whenever they come", async () => {

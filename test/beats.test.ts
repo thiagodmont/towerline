@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -335,6 +335,8 @@ describe("a router's beats", () => {
     const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", sent: "s1", why } });
     const ready = { version: "1.2.3", sent: "s1" };
     expect(broken).toEqual({ ...heard, stands: { ...stands, why }, owes: true, prepared: { ...ready, why } });
+    // Lent the pushes a moment ago, a standby did nothing yet.
+    expect(await view({ yours: false, lent: true, turn: 1 })).toEqual({ ...heard, lends: true });
     const jobs = { running: 4, waiting: 2 };
     expect(await view({ yours: false, lent: true, turn: 1, standby: { since: 5, jobs } })).toEqual({
       ...{ ...heard, lends: true, stands: { ...stands, jobs }, owes: true },
@@ -509,6 +511,27 @@ describe("a router's beats", () => {
     expect(said.at(-1)).toBe(
       `${line}its starter is from before this (and that couldn't be kept: no standby is set up from this machine)`,
     );
+    its.stop();
+  });
+
+  it("are lent no more once that was over, though it couldn't be written, until it is asked for anew", async () => {
+    at({ lent: 5 });
+    told.answers = [{}];
+    chmodSync(dir, 0o500);
+    try {
+      const its = starts({ pace: 1 });
+      await until("it to say so", () => said.some((line) => line.includes("couldn't be kept: ")));
+      told.answers = [{ turn: 3 }];
+      await its.asks();
+      await until("its pushes to be its own", () => its.takes);
+      expect([readStarter(file())?.lent, its.view()?.lent, told.beats.at(-1)?.lend?.on]).toEqual([5, null, false]);
+      chmodSync(dir, 0o700);
+      lends(file(), 6);
+      await its.asks();
+      expect([its.takes, its.view()?.lent, told.beats.at(-1)?.lend?.on]).toEqual([false, 6, true]);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
   });
 
   it("have it go on without a starter that keeps the pushes for too long, and say each thing once", async () => {

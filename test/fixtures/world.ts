@@ -117,7 +117,11 @@ class Container {
     this.boot = boot;
   }
 
+  /** The repositories that it was told of. */
+  hears: string[] = [];
+
   load({ standsFor, copy }: { standsFor: StandsFor; copy?: KeptCopy }): void {
+    this.hears = standsFor.repositories.map(({ repo }) => repo);
     this.#told = this.#world.host.told;
     this.heads = { ...(standsFor.repositories[0]?.heads ?? {}) };
     this.jobs = copy === undefined ? {} : (JSON.parse(copy.state) as Jobs);
@@ -151,7 +155,7 @@ class Container {
     if (JSON.stringify(this.jobs) !== before) this.#at++;
   }
 
-  async look({ has, take, lies, hand }: Look): Promise<Looked> {
+  async look({ has, take, lies, hand, goesOn }: Look): Promise<Looked> {
     const { time, outside, random } = this.#world;
     const known = has?.boot === this.boot;
     if (has !== undefined && known) {
@@ -168,13 +172,14 @@ class Container {
     if (this.takes && !this.#handed) this.#took = take;
     this.goOn();
     const isQuiet = () => !Object.values(this.jobs).some((state) => state === "starting" || state === "running");
-    for (let waited = 0; known && this.#at <= this.#kept && !(hand && isQuiet()) && waited < 20_000; waited += 1000) {
+    const isDone = () => isQuiet() || (goesOn === true && !Object.values(this.jobs).includes("starting"));
+    for (let waited = 0; known && this.#at <= this.#kept && !(hand && isDone()) && waited < 20_000; waited += 1000) {
       await time.sleep(1000);
       if (this.gone) throw new Error("the container is gone");
       this.goOn();
     }
     const quiet = isQuiet();
-    if (hand && quiet) this.#handed = true;
+    if (hand && isDone()) this.#handed = true;
     const state = JSON.stringify(this.jobs);
     const ended = Object.entries(this.jobs).filter(([, how]) => how === "passed");
     return {
