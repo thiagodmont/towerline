@@ -484,6 +484,9 @@ export function tokenPage({ all: { hears }, starts }: Wanted): TokenPage {
 /** A repository as GitHub names it. */
 export const slugOf = (repo: string): string => githubRepo(repo) ?? printable(repo);
 
+/** What Cloudflare charges for a container: no amount is said here, as it depends on how long one is there, and is theirs to change. */
+export const PRICES = "https://developers.cloudflare.com/containers/platform/pricing/";
+
 /** Where the keys go, said before any is asked for. */
 export const KEPT =
   "The keys that the standby needs are kept as secrets of a Worker in your Cloudflare account. Cloudflare shows them to nobody, " +

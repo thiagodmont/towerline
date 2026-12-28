@@ -26,7 +26,7 @@ import {
   USUAL_MS,
   usualTimes,
 } from "./history.ts";
-import { type Clock, itself } from "./html.ts";
+import type { Clock } from "./html.ts";
 import { keyOf } from "./jobs.ts";
 import { labelsProblem } from "./labels.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
@@ -618,7 +618,7 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
   const cloudflare = source.cloudflare?.();
   if (cloudflare !== undefined && router !== undefined && change === SET_UP) {
     cloudflare.opened();
-    return setUpPage(cloudflare.view(), router, itself(view.machines.find((m) => m.here)), cloud).text;
+    return setUpPage(cloudflare.view(), router, cloud).text;
   }
   const edited = machine === undefined ? undefined : view.machines.find((m) => m.name === machine);
   // Asked for again and again while the page waits: the wait by name stays open while it is.

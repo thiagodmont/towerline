@@ -6,7 +6,9 @@
   split, and `test/plan.test.ts` says so, as it does of a section named in the code or the docs that isn't there.
 - Towerline is open source and general-purpose. Nothing in it is specific to one project, language, test runner or
   CI provider: a project's jobs come from its own configuration, and providers and code hosts are behind one
-  interface each (`docs/PLAN.md` › What stays out of the core).
+  interface each (`docs/PLAN.md` › What stays out of the core). Nor is it to one person's set-up: the main
+  machine may be a Mac, a Linux box or a phone, so what a user
+  reads says its own name, or "this machine", and "Mac" only of what a Mac alone has.
 - TypeScript on Bun (`pnpm install` installs Bun; run it as `pnpm start`, or `./node_modules/.bin/bun`). Strict
   types, Biome for lint and format, `bun test` with at least 95% coverage.
 - The menu bar helper is Swift, in `menubar/`, and only draws `towerline ls --json`: `menubar/build.sh --check`

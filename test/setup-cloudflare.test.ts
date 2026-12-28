@@ -169,7 +169,7 @@ describe("towerline router add cloudflare", () => {
       `To be made in your Cloudflare account Acme:\n  the Worker \`${name}\``,
       "as its secrets: GH_TOKEN, CI_INSTABOX_KEY\nIt hears the pushes of acme/web\n",
       "This machine believes how the standby's jobs ended and what they gave",
-      "($5 a month)",
+      "It needs Cloudflare's Workers Paid plan. Beyond what that includes, they charge for the time",
       "✓ It is ready",
     ])
       expect(err).toContain(said);

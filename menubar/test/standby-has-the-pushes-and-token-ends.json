@@ -23,6 +23,7 @@
     "version": "0.1.0"
   },
   "standby": {
+    "of": "mac",
     "on": "Cloudflare",
     "takes": false,
     "paused": false,
