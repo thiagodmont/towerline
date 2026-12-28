@@ -620,7 +620,7 @@ export function keysHere(
     if (t.unavailable === undefined || t.key === undefined || t.key.set || !env[t.key.variable]?.trim()) return t;
     const how =
       service !== undefined
-        ? `${service} starts the agent, without it`
+        ? `${service} starts the agent, without it: \`towerline keys set ${t.name}\` saves it here`
         : "the agent started without it: `towerline agent restart` gives it";
     return { ...t, unavailable: `${t.unavailable} (\`${t.key.variable}\` is set here, but ${how})` };
   });

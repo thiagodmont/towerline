@@ -138,7 +138,7 @@ There are four cases, and Towerline says each one.
 **The target can't run jobs now.** A cloud target is checked as the agent starts and every 5 minutes: its CLI is missing, nobody is signed in, or its key was refused. A run whose job lists that target, while another of its targets can take the job, prints one warning and goes on:
 
 ```text
-warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`
+warning: `boat` is passed over: it can't run jobs now: it isn't signed in: save its API key with `towerline keys set boat`, set `CI_BOAT_KEY` to it where the agent starts, or run `boat login`
 ```
 
 `towerline jobs` says the same beside the job. A job that only unavailable targets could take is refused before anything is queued, saying why.

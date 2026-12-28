@@ -4,10 +4,11 @@ import { CELESTO_SYSTEMS, celestoTarget } from "./celesto.ts";
 import { GITHUB_SYSTEMS, GitHubTarget } from "./github.ts";
 import { githubApi } from "./githubapi.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
-import type { ProviderKey } from "./keys.ts";
+import { keysOf, type ProviderKey } from "./keys.ts";
 import type { Target } from "./model.ts";
 import { paths } from "./paths.ts";
 import { BOAT, CELESTO, GITHUB, INSTABOX } from "./routing.ts";
+import { Keys, SavedKeys, type Vault } from "./savedkeys.ts";
 
 /** What an agent makes its targets for: its environment, its version, and Towerline's folder. */
 export interface ForAgent {
@@ -89,4 +90,21 @@ export async function tryKey(
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+}
+
+/**
+ * The providers' keys that an agent has: those saved in its folder, or in the vault, and its environment's for the others;
+ * and what changes the saved ones.
+ */
+export async function savedIn(
+  agent: Pick<ForAgent, "env" | "version" | "dir">,
+  vault?: Vault,
+): Promise<{ keyOf: (name: string) => ProviderKey; keys: Keys }> {
+  const given = keysOf(agent.env, agent.dir);
+  const saved = new SavedKeys(paths(agent.dir).keys, { vault });
+  await saved.load();
+  return {
+    keyOf: (name) => saved.of(name, given(name)),
+    keys: new Keys({ saved, given, tries: (name, key) => tryKey(name, key, agent) }),
+  };
 }

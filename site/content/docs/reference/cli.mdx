@@ -379,6 +379,28 @@ towerline config remove targets <name>
 towerline config set slots 3
 ```
 
+## keys
+
+The API keys this machine's agent keeps for its cloud targets: one for each of `instabox`, `boat` and `celesto`. GitHub's token isn't one of them (`gh auth login`). It starts the agent when none runs. Since 0.33.0. [API keys](/docs/targets/keys) says where they are kept.
+
+```sh
+towerline keys [--json]
+towerline keys set <provider>
+towerline keys remove <provider>
+```
+
+With nothing, or `--json`, it says where each provider's key is: saved here, with its last 4 characters; in its variable; or in neither, and then the CLI's own sign-in is used. A key under 16 characters shows none of them.
+
+`set` asks for the key without showing it, or reads it from a pipe. It never takes it as an argument. The agent tries the key with the provider first: when no job could run with it (refused, no answer, its CLI missing, an account that can't start a machine), it says why, saves nothing and exits 1. Otherwise the key replaces the one before and is used at once.
+
+`remove` forgets the key here. It is refused while a job runs there with it. It doesn't revoke the key: do that at the provider.
+
+```text
+instabox  saved here, which ends in 7f3a
+boat      in `CI_BOAT_KEY`
+celesto   none: its CLI's own sign-in is used, when there is one (`towerline keys set celesto` saves one); not turned on
+```
+
 ## machines
 
 Every machine that shares this one's queue: which is the router, and for each whether it is connected, its slots, and what it runs now. One of another version than the router gets no job, and the list says which to upgrade, or that it is upgrading itself (`config set upgrade router`, since 0.30.0). One that isn't connected stays in the list, with for how long. On a runner, the list is its router and itself. `--json` has each one's role, system, processor and version too. Since 0.18.0.
@@ -445,7 +467,7 @@ towerline router remove cloudflare [--force]
 `add cloudflare` sets the standby up through [`wrangler`](https://developers.cloudflare.com/workers/wrangler/), Cloudflare's command line (4.177.0 or later, signed in with `wrangler login`). It says what it makes and what that costs, and asks before it makes anything; `--yes` answers for you. With several accounts, `--account` says which. It needs:
 
 - A GitHub token for the standby alone, in `CI_GITHUB_KEY`, or typed when it asks: a [fine-grained one](https://github.com/settings/personal-access-tokens/new) for the repositories you watch, with Contents (read) and Commit statuses (read and write), and Actions (read and write) when the `github` target is on. When it asks, it gives the link to GitHub's page with all of that filled in, but for the repositories, which you choose there. The standby runs only what is pushed to a repository that you may push to. `add` tries the token at once with each repository, and goes on with those it is enough for: it says which it leaves out, and why. One that you typed and that is enough for none is asked for again. See [the standby's GitHub token](#the-standbys-github-token).
-- An API key for each cloud target that is on, in [the variable this machine reads it from](/docs/targets/keys), or typed. Without one, a push with a job that runs only there waits for this machine. One of them needs its key, unless `github` is on, which has the token.
+- An API key for each cloud target that is on, in [the variable this machine reads it from](/docs/targets/keys#give-a-key-as-a-variable), or typed. One saved here with [`towerline keys`](#keys) isn't sent: the standby should have its own. Without one, a push with a job that runs only there waits for this machine. One of them needs its key, unless `github` is on, which has the token.
 
 The keys are kept as secrets of the Worker in your account. Cloudflare shows them to nobody, but whoever may change Workers in that account can get them, and so can the programs in the standby's container: Towerline, and your providers' command lines. So give it keys of its own, which you can revoke. Your machine also believes what comes back of the standby's jobs, how each ended and what it gave, and goes on with it: let nobody change what runs in that account whom you wouldn't let run a job on your machine.
 

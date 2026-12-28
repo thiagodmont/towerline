@@ -104,7 +104,7 @@ describe("a target that can't run jobs", () => {
       "it isn't signed in (`CI_BOAT_KEY` is set here, but the agent started without it: `towerline agent restart` gives it)",
     );
     expect(keysHere([unset], env, "launchd")[0]?.unavailable).toBe(
-      "it isn't signed in (`CI_BOAT_KEY` is set here, but launchd starts the agent, without it)",
+      "it isn't signed in (`CI_BOAT_KEY` is set here, but launchd starts the agent, without it: `towerline keys set boat` saves it here)",
     );
     // Nothing to add: not set here, the agent's already, a target with no key, or one that is ready.
     const same: [KnownTarget, Record<string, string>][] = [

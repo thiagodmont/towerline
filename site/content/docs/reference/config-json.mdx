@@ -123,6 +123,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
     <File name="state.mark" />
     <File name="detached.log" />
     <File name="watched.json" />
+    <File name="keys.json" />
     <File name="certificate.pem" />
     <File name="machines.json" />
     <File name="router.json" />
@@ -154,6 +155,7 @@ The folder must be yours alone: Towerline creates it with mode `700`, refuses on
 | `checkouts/` | The checkouts `--detach` runs use, by project (`<project>-<hash>/1`, `2`…): git worktrees of the repository. They show in `git worktree list`. The agent deletes those of a folder you deleted. |
 | `detached.log` | What the background runs of `towerline run --detach` say. |
 | `watched.json` | The heads of watched branches the agent has seen (`watch:`). |
+| `keys.json` | The API keys saved with [`towerline keys`](/docs/reference/cli#keys): when each was saved, and on Linux the key itself. On a Mac the key is in your Keychain. Only your user can read the file. Since 0.33.0. |
 | `mirrors/` | Bare repositories a job's commit is sent from (`instabox`, `boat`, `celesto`, `machine`), one per repository URL. |
 | `runs/` | On a runner (`router`): a folder for each job it runs for its router, deleted when the job ends. |
 | `pushed/` | On a router: its own clones, with no files checked out, of the repositories your other machines push (`machines add --may-push`), one per repository URL. |

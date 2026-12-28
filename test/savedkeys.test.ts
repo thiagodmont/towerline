@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
 import { cli, cloudTargets, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
-import { keysOf, type ProviderKey } from "../src/keys.ts";
+import type { ProviderKey } from "../src/keys.ts";
 import { paths } from "../src/paths.ts";
-import { Keys, keyProblem, SavedKeys, type Vault } from "../src/savedkeys.ts";
+import { keyProblem, SavedKeys, type Vault } from "../src/savedkeys.ts";
 import { realSystem } from "../src/system.ts";
-import { tryKey } from "../src/targets.ts";
+import { savedIn } from "../src/targets.ts";
 
 const KEY = "bk_live_0123456789abcdef7f3a";
 const NEXT = "bk_live_fedcba98765432109e1c";
@@ -206,13 +206,9 @@ const io = { out: () => {}, err: () => {} };
 
 /** An agent with Boat on, and what its keys are saved in. */
 async function serves(env: Record<string, string>, vault?: Vault, targets = "boat") {
-  const saved = new SavedKeys(file(), { vault });
-  await saved.load();
-  const its = keysOf(env, dir);
-  const keyOf = (name: string) => saved.of(name, its(name));
+  const { keyOf, keys } = await savedIn({ env, version: "1", dir }, vault);
   const on = await cloudTargets({ ...env, TOWERLINE_TARGETS: targets }, io, dir, { keyOf });
-  const tries = (name: string, key: string) => tryKey(name, key, { env, version: "1", dir });
-  agent = startAgent({ dir, targets: on, keys: new Keys({ saved, given: its, tries }) });
+  agent = startAgent({ dir, targets: on, keys });
   return agent;
 }
 

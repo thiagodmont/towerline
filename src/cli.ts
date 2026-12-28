@@ -25,7 +25,6 @@ import { roleOf, roleText } from "./role.ts";
 import { router } from "./router.ts";
 import { CLOUD_NAMES, cloudTargetNames, fullText, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
-import { Keys, SavedKeys } from "./savedkeys.ts";
 import { Saving } from "./saving.ts";
 import {
   asksAgain,
@@ -43,7 +42,7 @@ import {
 } from "./service.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
-import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind, tryKey } from "./targets.ts";
+import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind, savedIn } from "./targets.ts";
 import { VERSION } from "./version.ts";
 import { wait } from "./wait.ts";
 
@@ -306,19 +305,14 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
   // Boat's sign-in with a key, this process's alone: kept while it serves, deleted when it leaves.
   const signIn = signInHome(paths(dir).boat);
   try {
-    const given = keysOf(sys.env, dir);
-    // A standby has what its Worker gives it, and a folder that is lost whenever it stops.
-    const saved = stands
-      ? undefined
-      : new SavedKeys(paths(dir).keys, { vault: sys.platform === "darwin" ? keychain(dir) : undefined });
-    await saved?.load();
-    const keyOf = saved === undefined ? given : (name: string) => saved.of(name, given(name));
-    const targets = await cloudTargets(sys.env, io, dir, { saving, keyOf });
     const agentOf = { env: sys.env, version: VERSION, dir };
+    // A standby has what its Worker gives it, and a folder that is lost whenever it stops.
+    const its = stands ? undefined : await savedIn(agentOf, sys.platform === "darwin" ? keychain(dir) : undefined);
+    const targets = await cloudTargets(sys.env, io, dir, { saving, keyOf: its?.keyOf });
     running = startAgent({
       dir,
       targets,
-      keys: saved && new Keys({ saved, given, tries: (name, key) => tryKey(name, key, agentOf) }),
+      keys: its?.keys,
       targetsFrom: targetsFrom(sys.env, dir),
       saving,
       self: sys.self,
