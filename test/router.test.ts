@@ -105,7 +105,7 @@ describe("towerline router", () => {
     expect(await pause(true)).toEqual([200, "{}"]);
     expect(await says()).toEqual({ ...ready, ...rest, paused: true, is: "paused" });
     expect(told.beats.at(-1)?.stand).toBe(false);
-    const page = await (await fetch(`${origin}/api/machines`, { headers: { authorization } })).text();
+    const page = await (await fetch(`${origin}/api/router`, { headers: { authorization } })).text();
     expect(page).toContain("<b>Paused.</b>");
     expect(await pause(false)).toEqual([200, "{}"]);
     expect((await says())?.is).toBe("ready");
