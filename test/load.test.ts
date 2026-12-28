@@ -251,10 +251,10 @@ describe("a standby's cloud targets", () => {
       },
     };
     const io = { out: () => {}, err: () => {} };
-    await cloudTargets({ TOWERLINE_TARGETS: "cloud" }, io, root, { cloud: kind }, saving);
+    await cloudTargets({ TOWERLINE_TARGETS: "cloud" }, io, root, { kinds: { cloud: kind }, saving });
     saving.close();
     await expect(its?.saved?.()).rejects.toThrow("this standby stops");
-    await cloudTargets({ TOWERLINE_TARGETS: "cloud" }, io, root, { cloud: kind });
+    await cloudTargets({ TOWERLINE_TARGETS: "cloud" }, io, root, { kinds: { cloud: kind } });
     expect(its?.saved).toBeUndefined();
   });
 });

@@ -18,14 +18,13 @@ description: Set up Celesto with Towerline, step by step. Get its key, turn it o
 
 ### Give Towerline your key
 
-Copy the key from [Celesto's API key page](https://celesto.ai/api-key). Then either save it with Celesto's CLI, which asks for it:
+Copy the key from [Celesto's API key page](https://celesto.ai/api-key), then paste it when this asks for it:
 
 ```sh
-pip install celesto
-celesto auth login
+towerline keys set celesto
 ```
 
-or set it as `CI_CELESTO_KEY` where the agent starts. Towerline needs no CLI for that: it asks Celesto's API itself. [Keys on a machine without a browser](/docs/targets/keys) says how the agent gets a variable.
+It is tried first, and kept on this machine only. Towerline needs no CLI of Celesto's: it asks its API itself. Since 0.33.0. Before, save it with Celesto's own CLI (`pip install celesto`, then `celesto auth login`), or set it as `CI_CELESTO_KEY` where the agent starts: both still work. [API keys](/docs/targets/keys) says more.
 
 </Step>
 <Step>
@@ -49,7 +48,7 @@ towerline agent status
 ```
 
 ```text
-target celesto: ready, with the key in `CI_CELESTO_KEY`, at most 10 at a time
+target celesto: ready, with the key saved here, which ends in 7f3a, at most 10 at a time
 ```
 
 Anything else, and the line says what to do. See [when it fails](#when-it-fails).
@@ -110,8 +109,9 @@ Prices and limits are Celesto's own, as read on 26 December 2026.
 
 | Message | What to do |
 | --- | --- |
-| `` it isn't signed in: set `CI_CELESTO_KEY` to its API key where the agent starts, or run `celesto auth login` `` | Give the agent a key, or sign the CLI in |
+| `` it isn't signed in: save its API key with `towerline keys set celesto`, set `CI_CELESTO_KEY` to it where the agent starts, or run `celesto auth login` `` | Give the agent a key, or sign the CLI in |
 | `` Celesto refused the key in `CI_CELESTO_KEY`: it is mistyped, revoked or expired `` | Copy it again from [the key page](https://celesto.ai/api-key) |
+| `` Celesto refused the key saved here, which ends in 7f3a: it is mistyped, revoked or expired `` (since 0.33.0) | Save another: `towerline keys set celesto` |
 | `` Celesto refused the key its CLI has: run `celesto auth login` again `` | Sign in again |
 | `Celesto made no computer: …` | It says why. The job goes to [its next target](/docs/targets#when-a-target-cant-take-a-job). With no other: it waits when there are too many at once, and fails when no credit is left. Add credit, then run it again |
 | `Celesto's computer took over 3 minutes to start` | Run the job again. Most start in 5 seconds; we saw some take over a minute |
@@ -120,7 +120,7 @@ Prices and limits are Celesto's own, as read on 26 December 2026.
 | `… is a copy of another agent's, whose machines it says, and can't be removed` | You copied Towerline's folder. The agent doesn't start before the copy's `celesto/` can be removed: it would delete the first one's computers |
 | `its commit isn't pushed yet` | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
 
-The agent looks again every 5 minutes. After you add or change a key, run `towerline agent restart`.
+The agent looks again every 5 minutes. A key saved with `towerline keys set celesto` counts at once; after you change one in a variable, run `towerline agent restart` where it is set.
 
 ## How it works
 

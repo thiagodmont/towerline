@@ -9,6 +9,11 @@ Each release's notes are its section here; the release workflow publishes them.
   gets no job. Below it are who routes and whether your standby takes over, the standby itself with what it did last, your
   machines with all that the page could do before, and your clouds: how each is, how many of its jobs run, and where its key is.
   `towerline dashboard router` opens it, and `machines` still does.
+- **Towerline keeps your clouds' API keys.** `towerline keys set instabox` (or `boat`, `celesto`) asks for the key without showing it, tries
+  it with the provider, and saves it only when a job could run with it: in your Keychain on a Mac, else in a file only your user
+  can read. The agent uses it at once, with no restart, also when a service starts it. `towerline keys` says where each key is and
+  shows its last 4 characters, never more, and `keys remove` forgets one. A saved key comes before the variable (`CI_INSTABOX_KEY`…) and the
+  CLI's own sign-in, which both work as before. [API keys](https://towerline.dev/docs/targets/keys)
 
 ## 0.32.1
 

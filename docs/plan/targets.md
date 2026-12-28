@@ -127,14 +127,14 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
 | `boat`     | `CI_BOAT_KEY`              | `boat login`         | `boat api-key create NAME` (sandboxes: make, run, files, extend, delete, list, limits) |
 | `celesto`  | `CI_CELESTO_KEY`           | `celesto auth login` | https://celesto.ai/api-key                                                             |
 
-- **A key that is set comes first**; with none, the CLI's own sign-in is used, as on one's own computer. A blank one
-  isn't set. `config.json` names another variable: `{"keys": {"boat": "MY_BOAT_KEY"}}`. Its value is a variable's
+- **One saved here comes first** (`towerline keys`, below), then its variable's; with neither, the CLI's own sign-in is used, as
+  on one's own computer. A blank variable isn't set. `config.json` names another variable: `{"keys": {"boat": "MY_BOAT_KEY"}}`. Its value is a variable's
   name (capitals, digits and `_`), never the key itself, which a config file would keep in the open: one that looks
   like a key is refused, without repeating it.
-- **The key is the agent's**: it reads it as it starts. An agent under a service manager of the user's own has the
+- **A variable's is the agent's**: it reads it as it starts. An agent under a service manager of the user's own has the
   variables that one gives it. One the CLI starts on demand is given only a short list of
   its caller's variables (not the secrets a hook was given), and the keys' variables by name; one its service starts has
-  none, so a Mac signs the CLIs in instead, and on Linux the user may give the service a file of them. A key set in a shell after the agent started reaches it with `towerline
+  none, so there one is saved, or the CLIs are signed in, and on Linux the user may give the service a file of them. A key set in a shell after the agent started reaches it with `towerline
   agent restart`; the CLI says so when it sees a key the agent lacks.
 - **Instabox's** goes to its CLI in its own variable (`INSTABOX_API_KEY`). **Boat's** goes over stdin to `boat login
   --key-stdin` (boat reads none from the environment), run in a home of the agent process's own (`boat/<pid>` in
@@ -143,15 +143,41 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   longer given, of `boat` no longer turned on); its own goes when it stops.
 - **Celesto's** goes to its API alone, over https (› Celesto's computers).
 - **A key is never anyone else's**: no job is given one (a job's environment loses every key's variable, the
-  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name.
+  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name, or by its end when it is saved here.
 
-What a user is told, so that a target that can't run jobs is never a surprise:
+### Keys saved here (TOW-123)
+
+`towerline keys set boat` has the agent keep one: a service has no variables, and a person who has a key wants to paste it once.
+
+- **Where** (`src/savedkeys.ts`, `src/keychain.ts`): on a Mac in the user's Keychain, elsewhere in `keys.json`, which its user alone
+  can read; on a Mac that file says only which there are. Never in `config.json`, which people copy. A standby keeps none: its
+  folder is lost whenever it stops, and its keys are its Worker's (`docs/plan/cloudflare.md`). Neither place keeps it from the user's own programs,
+  and so from a job on this machine; the guide says so.
+- **It comes before the variable**: what was saved last on purpose is what counts, and removing it goes back. While there is one that
+  can't be read, asking for it throws (`ProviderKey.value`): with the variable's in its place, or the CLI's sign-in, the jobs that
+  run there would be looked for in another account, and be `lost`.
+- **The key is asked for at each use**, so one that is saved, replaced or removed counts with no restart. Boat's CLI keeps a sign-in: it
+  is deleted and made again before anything else is asked. The jobs that run there are asked after with the new key: it is the
+  same account's, most often, and the old one may be revoked by then. Not chosen: each job goes on with the key it started with.
+- **It is tried first**, beside the target that runs (`tryKey`; for Boat, in a home of its own): saved only when a job could run with
+  it. So one that is refused, that can't be tried, or whose user left meanwhile, changes nothing.
+- **Asked for on the agent's socket only** (`/v1/keys`), which its user alone can open. Nobody gets it back: what is told is its last 4
+  characters, and none of one shorter than 16. It is typed or comes from a pipe, never an argument, which `ps` shows.
+- **The Keychain is asked through `/usr/bin/security`**, over stdin: an item is given without a question to the program that made it, and
+  Towerline's own binary is another one after each upgrade. On a locked keychain, whatever it is asked opens a window for the user's
+  password, which stays there after `security` is stopped: so whether it is locked is asked first, of `SecKeychainGetStatus` through
+  `osascript`, which opens none.
+- **Removed only while no job runs there**: they are asked after, and their machines deleted, with it.
+
+### What a user is told
+
+So that a target that can't run jobs is never a surprise:
 
 - **`towerline agent status`** lists each cloud target: `ready`, with its key or its CLI's own sign-in and how many it
   runs at once, or `can't run jobs now` and why, with what to do. Then those this machine didn't turn on.
 - **A run** whose job lists a target that can't run jobs now, while another takes it, says a warning once (`` `boat`
   is passed over: … ``), and so does `towerline jobs` beside the job. A job only that target can take is refused,
   saying why.
-- **Why**, in the same words everywhere: its CLI isn't installed (and where to get it); it isn't signed in (the
-  variable to set, or the command to run); the provider refused the key in its variable (mistyped, revoked or
-  expired); or what the CLI said when it couldn't be asked.
+- **Why**, in the same words everywhere: its CLI isn't installed (and where to get it); it isn't signed in (how to save a key, the
+  variable to set, or the command to run); the provider refused the key in its variable, or the one saved here (mistyped,
+  revoked or expired); the one saved can't be read; or what the CLI said when it couldn't be asked.

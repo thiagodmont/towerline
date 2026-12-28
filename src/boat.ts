@@ -54,14 +54,15 @@ export function signInHome(root: string, pid: number = process.pid): string {
 
 /**
  * Deletes the sign-ins in `root` but `keep` (the agent's own, when it has one): those of agents gone, and of one that
- * had a key before. Only the agent that serves the folder does this. With `only`, that one alone: an agent's own, as
- * it leaves (or finds another serving).
+ * had a key before. Only the agent that serves the folder does this. With `only`, that one alone, and those of the keys it was
+ * trying: an agent's own, as it leaves (or finds another serving).
  */
 export function forgetSignIns(root: string, keep?: string, only?: string): void {
   if (!existsSync(root)) return;
   for (const name of readdirSync(root)) {
     const home = join(root, name);
-    if (home !== keep && (only === undefined || home === only)) rmSync(home, { recursive: true, force: true });
+    const its = only === undefined || home === only || home.startsWith(`${only}-`);
+    if (home !== keep && its) rmSync(home, { recursive: true, force: true });
   }
 }
 
@@ -145,18 +146,57 @@ function labels(box: unknown): Record<string, unknown> {
  * repository. A box is made with none of its user's stored secrets or snapshots (`--no-env --no-snapshots`), labeled
  * with its job, and lives only as long as it is kept (`--ttl`, `extend`): when that runs out it is erased.
  *
- * With a `key` from the environment, it signs in with that first, over stdin: `boat` reads no variable for it, and keeps
- * its sign-in under the home it runs in (`boatTarget` gives it one of its own).
+ * With a `key`, it signs in with that first, over stdin: `boat` reads no variable for it, and keeps its sign-in under the
+ * home it runs in (`boatTarget` gives it one of its own). When the key is another, or there is none any more, that sign-in
+ * is deleted (`forget`), and it signs in again before anything else is asked.
  */
-export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boat as string, {})): Boxes {
+export function boatCli(
+  given: Exec,
+  key: ProviderKey = providerKey(KEY_VARS.boat as string, {}),
+  forget: () => void = () => {},
+): Boxes {
   const exec: Exec = async (command, input, signal) => {
+    const { value } = key;
     const said = await given(command, input, signal);
-    return { ...said, out: unsaid(said.out, key) };
+    return { ...said, out: unsaid(said.out, value) };
   };
-  let signed = key.value === undefined;
+  /** The key it is signed in with, and the last one it tried to. */
+  let signed: string | undefined;
+  let tried: string | undefined;
+  let signing: Promise<string | undefined> | undefined;
+  /** Signs in with the key there is now, unless it is, and says why it can't. */
+  const signIn = async (): Promise<string | undefined> => {
+    // One at a time: whoever comes meanwhile looks again whether that was with the key there is then.
+    while (signing !== undefined) await signing;
+    const { value } = key;
+    // The sign-in with another key goes first, one that an agent of this number left too: were this one's to fail, what is
+    // asked next would be asked with that.
+    if (tried !== value) {
+      forget();
+      signed = undefined;
+    }
+    tried = value;
+    if (value === undefined || value === signed) return undefined;
+    signing = (async () => {
+      const said = await exec(["boat", "login", "--key-stdin", "--json"], `${value}\n`);
+      if (said.code === 127) return NOT_INSTALLED;
+      if (said.code !== 0) return failure("login", said).message;
+      signed = value;
+      return undefined;
+    })().finally(() => {
+      signing = undefined;
+    });
+    return signing;
+  };
   /** Whether a command said nobody is signed in, or the key isn't taken. */
   const refused = (said: { out: string }) => last(said.out)?.code === "unauthorized";
   const cli = async (args: string[], signal?: AbortSignal) => {
+    // Another key since: with the sign-in of the one before, it would look in what may be another account. One that was
+    // refused is tried again by `ready` alone.
+    while (signing !== undefined || key.value !== tried) {
+      const why = await (signing ?? signIn());
+      if (why !== undefined) throw new Error(why);
+    }
     // `--json` is boat's own: before a command's `--`, which ends boat's flags.
     const end = args.includes("--") ? args.indexOf("--") : args.length;
     const said = await exec(["boat", ...args.slice(0, end), "--json", ...args.slice(end)], undefined, signal);
@@ -166,7 +206,7 @@ export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boa
   /** What a failed command said (`{"error": "…"}`), or its exit code. */
   const failure = (what: string, said: { code: number; out: string }) => {
     if (refused(said)) {
-      signed = key.value === undefined;
+      signed = undefined;
       return new Error(signedOut("Boat", "boat login", key));
     }
     const error = last(said.out)?.error;
@@ -184,12 +224,8 @@ export function boatCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.boa
   };
   return {
     async ready() {
-      if (!signed) {
-        const said = await exec(["boat", "login", "--key-stdin", "--json"], `${key.value}\n`);
-        if (said.code === 127) return NOT_INSTALLED;
-        if (said.code !== 0) return failure("login", said).message;
-        signed = true;
-      }
+      const why = await signIn();
+      if (why !== undefined) return why;
       const said = await exec(["boat", "limits", "--json"]);
       if (said.code === 127) return NOT_INSTALLED;
       return said.code === 0 ? blocked(last(said.out)) : failure("limits", said).message;
@@ -314,10 +350,16 @@ export function boatTarget({
   home: string;
   key: ProviderKey;
 }): BoatTarget {
-  if (key.value !== undefined) mkdirSync(home, { recursive: true, mode: 0o700 });
-  const own = key.value === undefined ? {} : { HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
-  const exec = execWith(boatPath(env), CLI_MS, { BOAT_NO_UPDATE: "1", ...own }, CLI_MOST);
+  const more = () => {
+    if (key.value === undefined) return { BOAT_NO_UPDATE: "1" };
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    return { BOAT_NO_UPDATE: "1", HOME: home, XDG_CONFIG_HOME: join(home, ".config") };
+  };
+  const exec = execWith(boatPath(env), CLI_MS, more, CLI_MOST);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
-  const [boxes, commits] = [boatCli(exec, key), mirrorCommits(mirrors, git)];
+  const [boxes, commits] = [
+    boatCli(exec, key, () => rmSync(home, { recursive: true, force: true })),
+    mirrorCommits(mirrors, git),
+  ];
   return new BoatTarget({ boxes, commits, version, files, key });
 }

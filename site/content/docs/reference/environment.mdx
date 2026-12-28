@@ -25,7 +25,7 @@ This page lists every environment variable Towerline reads or sets, and where ea
 | `TOWERLINE_LINUX` | `towerline run`, for a job in a [container](/docs/guides/containers) | The path to a Towerline built for Linux, when this one runs from its source. A released one needs none. Since 0.25.0. |
 | `PATH` | CLI, agent | Where a run's command, `git`, `gh`, `instabox` and `boat` are looked for. The agent also looks in `~/.local/bin` (from `HOME`) for `instabox` and `boat`. |
 
-A blank key variable counts as not set. A key is never given to a job: every key's variable is removed from a job's environment.
+A key saved with [`towerline keys`](/docs/reference/cli#keys) comes before its variable. A blank key variable counts as not set. A key is never given to a job: every key's variable is removed from a job's environment.
 
 <Callout type="warn" title="The agent reads its environment once, when it starts">
 `TOWERLINE_TARGETS`, the GitHub token and the provider keys are read by the agent, not by each run. A variable you set in a shell after the agent started reaches it only after `towerline agent restart`. `towerline agent status` says when it sees a key in your shell that the agent lacks.
@@ -39,7 +39,7 @@ How the agent was started decides which variables it has.
 | ---------- | ------- |
 | You, with `towerline agent`, or a service manager of yours | Its whole environment. |
 | The CLI, on demand (any `run`, `history`, `dashboard`…) | Only `HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`, `DOCKER_HOST`, `DOCKER_CONTEXT`, `TOWERLINE_HOME`, `TOWERLINE_LINUX`, and the provider key variables (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`, `CI_CELESTO_KEY`, or those `keys` names) by name. Not the secrets a hook was given for its command, and not `TOWERLINE_TARGETS` or `GH_TOKEN`. |
-| Its service (`towerline agent install`: launchd on macOS, systemd on Linux) | The service manager's own environment, with the `PATH` of the shell it was installed from, plus `TOWERLINE_HOME`, the folder it was installed for. No keys: sign the providers' CLIs in instead (`gh auth login`, `instabox login`, `boat login`, `celesto auth login`), or on Linux [give the service a file of them](/docs/targets/keys#how-the-agent-gets-the-key). |
+| Its service (`towerline agent install`: launchd on macOS, systemd on Linux) | The service manager's own environment, with the `PATH` of the shell it was installed from, plus `TOWERLINE_HOME`, the folder it was installed for. No keys: [save them](/docs/targets/keys#save-a-key) (`towerline keys set`, since 0.33.0), sign the providers' CLIs in (`gh auth login`, `instabox login`, `boat login`, `celesto auth login`), or on Linux [give the service a file of them](/docs/targets/keys#how-the-agent-gets-the-key). |
 
 For a lasting setting that every agent gets, use [config.json](/docs/reference/config-json) (`targets`, `keys`) rather than `TOWERLINE_TARGETS`. The jobs of a [watched branch](/docs/guides/watched-branches) run with the agent's environment, not a shell's: what they need goes in `env:` in towerline.yml.
 

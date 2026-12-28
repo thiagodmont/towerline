@@ -11,9 +11,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatTarget, forgetSignIns, signInHome } from "../src/boat.ts";
+import { boatCli, boatTarget, forgetSignIns, signInHome } from "../src/boat.ts";
 import { instaboxTarget } from "../src/instabox.ts";
-import { keysIn, keyVars, keyVarsOf, providerKey, signedOut, unsaid, withoutKeys } from "../src/keys.ts";
+import {
+  keysIn,
+  keyVars,
+  keyVarsOf,
+  type ProviderKey,
+  providerKey,
+  signedOut,
+  unsaid,
+  withoutKeys,
+} from "../src/keys.ts";
 import { paths } from "../src/paths.ts";
 import { awayNotes, type KnownTarget, keysHere } from "../src/routing.ts";
 
@@ -67,13 +76,17 @@ describe("the providers' keys", () => {
 
   it("say what to do without one, name the variable of one refused, and are never repeated", () => {
     expect(signedOut("Boat", "boat login", { variable: "CI_BOAT_KEY" })).toBe(
-      "it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`",
+      "it isn't signed in: save its API key with `towerline keys set boat`, set `CI_BOAT_KEY` to it where the agent starts, or run `boat login`",
     );
     expect(signedOut("Boat", "boat login", { variable: "CI_BOAT_KEY", value: "k3y" })).toBe(
       "Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired",
     );
-    expect(unsaid("bad token k3y (k3y)", { variable: "K", value: "k3y" })).toBe("bad token … (…)");
-    expect(unsaid("bad token", { variable: "K" })).toBe("bad token");
+    const saved = { at: 1, ends: null };
+    expect(signedOut("Boat", "boat login", { variable: "CI_BOAT_KEY", value: "k3y", saved })).toBe(
+      "Boat refused the key saved here: it is mistyped, revoked or expired",
+    );
+    expect(unsaid("bad token k3y (k3y)", "k3y")).toBe("bad token … (…)");
+    expect(unsaid("bad token", undefined)).toBe("bad token");
   });
 });
 
@@ -91,7 +104,7 @@ describe("a target that can't run jobs", () => {
       "it isn't signed in (`CI_BOAT_KEY` is set here, but the agent started without it: `towerline agent restart` gives it)",
     );
     expect(keysHere([unset], env, "launchd")[0]?.unavailable).toBe(
-      "it isn't signed in (`CI_BOAT_KEY` is set here, but launchd starts the agent, without it)",
+      "it isn't signed in (`CI_BOAT_KEY` is set here, but launchd starts the agent, without it: `towerline keys set boat` saves it here)",
     );
     // Nothing to add: not set here, the agent's already, a target with no key, or one that is ready.
     const same: [KnownTarget, Record<string, string>][] = [
@@ -165,13 +178,83 @@ describe("a provider's CLI", () => {
     expect(signInHome(root, 42)).toBe(join(root, "42"));
     forgetSignIns(root);
     const [mine, gone, other] = [7, 8, 9].map((pid) => signInHome(root, pid)) as [string, string, string];
-    for (const home of [mine, gone, other]) mkdirSync(home, { recursive: true });
+    // And of a key that the last was trying.
+    for (const home of [mine, gone, other, `${other}-a1`]) mkdirSync(home, { recursive: true });
     // One that leaves (or finds another agent serving): its own only.
     forgetSignIns(root, undefined, other);
     expect(readdirSync(root).sort()).toEqual(["7", "8"]);
     // The one serving: all but its own.
     forgetSignIns(root, mine);
     expect(readdirSync(root)).toEqual(["7"]);
+  });
+
+  it("signs in to Boat once, however much is asked of it at once, and never again with a key it was refused", async () => {
+    const asked: string[] = [];
+    let key: { variable: string; value?: string } = { variable: "K", value: "one" };
+    const its: ProviderKey = {
+      variable: "K",
+      get value() {
+        return key.value;
+      },
+    };
+    const cli = boatCli(
+      async (command, input) => {
+        asked.push(command[1] === "login" ? `login ${input?.trim()}` : (command[1] as string));
+        await Bun.sleep(1);
+        const no = { code: 1, out: '{"code":"unauthorized","error":"no"}' };
+        if (command[1] === "login") {
+          asked.push("in");
+          return input === "bad\n" ? no : { code: 0, out: "{}" };
+        }
+        return key.value === "bad" ? no : { code: 0, out: '{"sandboxes":[]}' };
+      },
+      its,
+      () => asked.push("forget"),
+    );
+    await Promise.all([cli.tagged("a"), cli.tagged("b"), cli.tagged("c")]);
+    // What an agent of the same number left there goes first.
+    expect(asked).toEqual(["forget", "login one", "in", "list", "list", "list"]);
+    key = { variable: "K", value: "two" };
+    asked.length = 0;
+    await Promise.all([cli.tagged("a"), cli.tagged("b")]);
+    // Before anything else is asked, and with nothing left of the one before.
+    expect(asked).toEqual(["forget", "login two", "in", "list", "list"]);
+    // Refused: what looks after the jobs doesn't try it at each of its asks, only a check of the target does.
+    key = { variable: "K", value: "bad" };
+    asked.length = 0;
+    const why = "Boat refused the key in `K`: it is mistyped, revoked or expired";
+    for (let i = 0; i < 3; i++) await expect(cli.tagged("a")).rejects.toThrow(why);
+    expect(asked.filter((what) => what.startsWith("login"))).toHaveLength(1);
+    expect(await cli.ready()).toBe(why);
+    expect(asked.filter((what) => what.startsWith("login"))).toHaveLength(2);
+    // None any more: its sign-in goes, once, before the user's own is used.
+    key = { variable: "K" };
+    asked.length = 0;
+    await cli.tagged("a");
+    await cli.ready();
+    expect(asked).toEqual(["forget", "list", "limits"]);
+  });
+
+  it("never has its key repeated, however its JSON writes it", () => {
+    const key = 'ab"c\\d/e&f+K';
+    const all = JSON.stringify({ error: `no such key: ${key}!` });
+    const ways = [
+      all,
+      all.replace("/", "\\/"),
+      all.replace("&", "\\u0026").replace("+", "\\u002B"),
+      `${key}!`,
+      `"${key}!"`,
+    ];
+    ways.push(`"${[...key].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join("")}!"`);
+    for (const said of ways) {
+      const without = unsaid(said, key);
+      expect(without).toContain("…!");
+      expect(without).not.toContain("ab");
+      if (said.startsWith("{")) expect(JSON.parse(without)).toEqual({ error: "no such key: …!" });
+    }
+    // Another isn't one, whatever signs a key has.
+    expect(unsaid("a.c abc", "a.c")).toBe("… abc");
+    expect([unsaid("abc", undefined), unsaid("abc", "")]).toEqual(["abc", "abc"]);
   });
 
   it("gets Instabox's key in the variable its CLI reads", async () => {

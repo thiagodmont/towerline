@@ -1,9 +1,43 @@
 ---
-title: Keys on a machine without a browser
-description: Give the agent API keys for Instabox, Boat and Celesto on a server or CI runner, rename their variables, and check which cloud targets are ready and why not.
+title: API keys
+description: Save the API keys of Instabox, Boat and Celesto on this machine, or give them to the agent as variables on a server, and check which cloud targets are ready and why not.
 ---
 
-A machine with no browser, such as a server or a CI runner, can't sign a provider's CLI in. Give the agent an API key instead. This page says where each key goes, how the agent gets it, and how to check that a target is ready. Since 0.13.0.
+With an API key, the agent uses a cloud without its CLI's sign-in: on a server with no browser, or on a computer where you want Towerline to have a key of its own. This page says how to save one, where it is kept, how to give it as a variable instead, and how to check that a target is ready.
+
+## Save a key
+
+Copy the key from the provider ([where to make one](#each-targets-key)), then run:
+
+```sh
+towerline keys set instabox
+```
+
+It asks for the key and doesn't show it as you paste it. Then it tries the key with the provider. When a job could run with it, the agent keeps it and uses it at once, with no restart:
+
+```text
+The API key of instabox. It isn't shown as you type or paste it:
+Trying it with instabox…
+✓ instabox takes it, and it is saved here (it ends in 7f3a)
+```
+
+When the provider refuses it, or can't be asked, nothing is saved and what was there before stays. Since 0.33.0.
+
+- **See what there is**: `towerline keys` says where each provider's key is, and shows its last 4 characters. No command shows more of it.
+- **Replace one**: run `keys set` again. Jobs that run there go on with the new key when it is of the same account. With a key of another account, Towerline can't find them any more, and they are `lost`: wait until they end first.
+- **Remove one**: `towerline keys remove instabox`, once no job runs there. Then the key in the variable is used again, or the CLI's own sign-in. The key itself goes on working until you revoke it at the provider.
+- **From a script**: the key may come from a pipe, never as an argument, which other programs on the machine could read: `pass show instabox | towerline keys set instabox`.
+
+A saved key comes before the variable and before the CLI's sign-in. If it can't be read, the target can't run jobs and says why; nothing else is used in its place, as it could be another account's.
+
+### Where it is kept
+
+- **On a Mac**: in your Keychain, as `Towerline: the API key of instabox`. While your keychain is locked, the agent doesn't ask for it, so no window for your password opens; it looks again every 5 minutes.
+- **On Linux**: in `keys.json` in [Towerline's folder](/docs/reference/config-json#whats-in-towerlines-folder), which only your user can read. It isn't encrypted there.
+
+Both keep it from other users, not from what you run yourself: a job on this machine runs as you, so it could read the key, as it could your CLIs' own sign-ins. Run a project you don't trust [in a container](/docs/guides/containers), which has none of this.
+
+A [standby](/docs/guides/standby) keeps keys of its own in your Cloudflare account: replacing one here doesn't change it there. `towerline router add cloudflare` does.
 
 ## Each target's key
 
@@ -14,9 +48,13 @@ A machine with no browser, such as a server or a CI runner, can't sign a provide
 | `boat`     | `CI_BOAT_KEY`              | `boat login`      | `boat api-key create NAME`, with the sandbox permissions make, run, files, extend, delete, list and limits |
 | `celesto`  | `CI_CELESTO_KEY`           | `celesto auth login` | [Celesto's API key page](https://celesto.ai/api-key) (since 0.31.0) |
 
-A key that is set comes first. With none, the agent uses the CLI's own sign-in, as on your own computer. A blank value isn't set.
+A key you saved comes first, then the variable, then the CLI's own sign-in, as on your own computer. A blank variable isn't set. GitHub's token isn't saved with `towerline keys`: `gh auth login` keeps it.
 
-## Name another variable
+## Give a key as a variable
+
+On a server you set up with a script, or in CI, a variable may be easier than a saved key. Since 0.13.0.
+
+### Name another variable
 
 When the key is in a variable of another name, say which in this machine's [config.json](/docs/reference/config-json), by hand or with `towerline config set keys.boat MY_BOAT_KEY`:
 
@@ -26,13 +64,13 @@ When the key is in a variable of another name, say which in this machine's [conf
 
 The value is a variable's name (capital letters, digits and `_`), never the key itself: a config file would keep a key in the open. A value that isn't a variable's name is refused, and the error doesn't repeat it. `keys` takes `instabox`, `boat` and `celesto`; GitHub's token is always in `GH_TOKEN` or `GITHUB_TOKEN`.
 
-## How the agent gets the key
+### How the agent gets the key
 
-The agent reads its keys as it starts. Which variables it has depends on how it was started:
+The agent reads the variables as it starts. Which variables it has depends on how it was started:
 
 - **Under a service manager of your own** (`towerline agent`, in the foreground): it has the variables that one gives it, the keys among them.
 - **Started on demand by the CLI**: it gets a short list of the caller's variables (`HOME`, `USER`, `LOGNAME`, `PATH`, `LANG`, `LC_ALL`, `TMPDIR`, `XDG_STATE_HOME`, `DOCKER_HOST`, `DOCKER_CONTEXT`) and the keys' variables by name. It never gets the other secrets a hook or a shell was given, and not `GH_TOKEN`.
-- **Started by its service** (`towerline agent install`): of your shell's variables it has `PATH` only, as it was when you installed it. On a Mac, sign the CLIs in instead. On Linux, give the service an environment file of your own, readable by you alone:
+- **Started by its service** (`towerline agent install`): of your shell's variables it has `PATH` only, as it was when you installed it. [Save the key](#save-a-key) instead, or sign the CLIs in. On Linux, you can also give the service an environment file of your own, readable by you alone:
 
   ```sh
   mkdir -p ~/.config/systemd/user/towerline-agent.service.d
@@ -60,7 +98,7 @@ The CLI tells you when it sees a key the agent lacks: for a target that can't ru
 A key is never anyone else's:
 
 - **No job gets one.** A job run here loses the providers' key variables from its environment: the defaults' (`CI_INSTABOX_KEY`, `CI_BOAT_KEY`, `CI_CELESTO_KEY`) and those `"keys"` names. A job on a cloud target gets none of this machine's environment at all. `GH_TOKEN` and `GITHUB_TOKEN` are not in that list: a local job started from a shell that has them sees them.
-- **No message repeats one.** What a provider's CLI says is shown with the key replaced by `…`. A key that is refused is named by its variable.
+- **No message repeats one.** What a provider's CLI says is shown with the key replaced by `…`. A key that is refused is named by its variable, or by its last 4 characters when it is saved here.
 
 ## Check which targets are ready
 
@@ -72,8 +110,8 @@ It lists each cloud target this machine has: `ready`, with its key or its CLI's 
 
 ```text
 target github: ready, at most 20 at a time
-target instabox: ready, with the key in `CI_INSTABOX_KEY`, at most 1 at a time
-target boat: can't run jobs now: it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`
+target instabox: ready, with the key saved here, which ends in 7f3a, at most 1 at a time
+target boat: can't run jobs now: it isn't signed in: save its API key with `towerline keys set boat`, set `CI_BOAT_KEY` to it where the agent starts, or run `boat login`
 ```
 
 `towerline agent status --json` gives the same as JSON.
@@ -83,7 +121,7 @@ target boat: can't run jobs now: it isn't signed in: set `CI_BOAT_KEY` to its AP
 A run whose job lists a target that can't run jobs now, while another of its targets can take the job, prints one warning and goes on:
 
 ```text
-warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`
+warning: `boat` is passed over: it can't run jobs now: it isn't signed in: save its API key with `towerline keys set boat`, set `CI_BOAT_KEY` to it where the agent starts, or run `boat login`
 ```
 
 `towerline jobs` says the same beside the job. A job that only that target could take is refused, saying why. A target this machine didn't turn on is skipped without a warning: it was never to run there.
@@ -93,11 +131,12 @@ warning: `boat` is passed over: it can't run jobs now: it isn't signed in: set `
 The reason is said in the same words everywhere:
 
 - **Its CLI isn't installed**, and where to get it: `` its CLI, `boat`, isn't installed (https://boat.dev) ``.
-- **It isn't signed in**: the variable to set, or the command to run.
-- **The provider refused the key in its variable**: `` Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired ``.
+- **It isn't signed in**: how to save a key, the variable to set, or the command to run.
+- **The provider refused the key**: `` Boat refused the key saved here, which ends in 7f3a: it is mistyped, revoked or expired ``.
+- **The saved key can't be read**: `the key saved here can't be read: this Mac's keychain is locked: …`.
 - **The CLI couldn't be asked**: what it said.
 
-The agent checks each target as it starts and every 5 minutes, so a target you fix is picked up without a restart. A key you add is not: restart the agent for that.
+The agent checks each target as it starts and every 5 minutes, so a target you fix is picked up without a restart. A key you save counts at once. One you set as a variable doesn't: restart the agent for that.
 
 ## Read more
 

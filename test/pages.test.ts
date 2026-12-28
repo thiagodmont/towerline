@@ -1159,6 +1159,13 @@ describe("the Router page", () => {
       ["Boat", "Can't run jobs now:", "sign in:", "boat login", "0", "5", "Its CLI's own sign-in"],
       ["Celesto", "Off", "-", "-", "-"],
     ]);
+    // One saved here is told by its end, and by none when it has none to show.
+    const saved = (ends: string | null) => {
+      const key = { variable: "CI_BOAT_KEY", set: true, saved: { at: 1, ends } };
+      return rows(cloudsOf(["boat"], [{ name: "boat", key }]))?.[2]?.slice(4);
+    };
+    expect(saved("7f3a")).toEqual(["Saved here, ends in", "••••", "7f3a"]);
+    expect(saved(null)).toEqual(["Saved here"]);
     // What was changed since the agent started; and what it says while it takes no job.
     const full = [{ why: "no room", again: now + 60_000 }];
     const changed = cloudsOf(

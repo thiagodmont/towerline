@@ -19,6 +19,7 @@ import {
   trendText,
   waitedMs,
 } from "./history.ts";
+import { savedText } from "./keys.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
 import { type MachinesView, type MachineView, machineStatus, mayRunText } from "./machines.ts";
 import type { Job } from "./model.ts";
@@ -1251,9 +1252,11 @@ function targetText(on: boolean, over: boolean, known: KnownTarget | undefined):
   const by =
     known.key === undefined
       ? ""
-      : known.key.set
-        ? html`, with the key in <code>${known.key.variable}</code>`
-        : ", with its CLI's own sign-in";
+      : known.key.saved !== undefined
+        ? `, with ${savedText(known.key.saved)}`
+        : known.key.set
+          ? html`, with the key in <code>${known.key.variable}</code>`
+          : ", with its CLI's own sign-in";
   return ["Ready", by, known.room === undefined ? "" : `, at most ${plural(known.room, "job")} at a time`, last];
 }
 
@@ -1729,13 +1732,18 @@ function cloudStatus(on: boolean, over: boolean, its: KnownTarget | undefined, n
   return [full.map((one) => [quoted(capital(fullText(one, now))), ". "]), last === "" ? "" : last.slice(2)];
 }
 
-/** Where a cloud's key is: a variable's name, never what is in it. */
+/** Where a cloud's key is: the end of one saved here, or a variable's name; never what is in it. */
 function cloudKey(name: string, its: KnownTarget | undefined): Part {
   if (its === undefined) return undefined;
   if (its.key === undefined)
     return name === GITHUB
       ? html`<code>GH_TOKEN</code> or <code>GITHUB_TOKEN</code>, else the sign-in of <code>gh</code>`
       : undefined;
+  const { saved } = its.key;
+  if (saved !== undefined)
+    return saved.ends === null
+      ? "Saved here"
+      : html`<span class="sr">Saved here, ends in </span><span aria-hidden="true">•••• </span>${saved.ends}`;
   return its.key.set ? html`In <code>${its.key.variable}</code>` : "Its CLI's own sign-in";
 }
 

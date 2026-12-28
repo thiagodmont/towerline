@@ -84,7 +84,8 @@ here, in the code or on a card, is the section of that name: this list says whic
   › Labels · › A machine's labels · › A job's labels · › Where it goes · › Labels, in order
 - [targets](plan/targets.md): before you change what every target shares, a start that is refused, or the providers'
   keys.
-  › Cloud targets · › A start that is refused · › Providers' keys, and what a machine says of its targets
+  › Cloud targets · › A start that is refused · › Providers' keys, and what a machine says of its targets ·
+  › Keys saved here · › What a user is told
 - [github](plan/github.md): before you change the dispatcher (`.github/workflows/towerline.yml`), or the checks of pull
   requests from outside.
   › GitHub's machines · › Pull requests

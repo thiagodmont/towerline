@@ -24,7 +24,7 @@ Install it as [instabox.sh](https://instabox.sh) says. Its installer puts it in 
 instabox login
 ```
 
-No browser on that machine, such as a server? [Use a key instead](/docs/targets/keys).
+No browser on that machine, such as a server? [Save a key instead](/docs/targets/keys): `towerline keys set instabox` (since 0.33.0).
 
 </Step>
 <Step>
@@ -114,12 +114,13 @@ Prices and plans are Instabox's own, as read on 26 December 2026.
 | Message                                                                                              | What to do                                             |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | `` its CLI, `instabox`, isn't installed (https://instabox.sh) ``                                     | Install it, in `PATH` or `~/.local/bin`                |
-| `` it isn't signed in: set `CI_INSTABOX_KEY` to its API key where the agent starts, or run `instabox login` `` | Sign in, or give the agent a key                       |
+| `` it isn't signed in: save its API key with `towerline keys set instabox`, set `CI_INSTABOX_KEY` to it where the agent starts, or run `instabox login` `` | Sign in, or give the agent a key                       |
 | `` Instabox refused the key in `CI_INSTABOX_KEY`: it is mistyped, revoked or expired ``               | Make a new key                                         |
+| `` Instabox refused the key saved here, which ends in 7f3a: it is mistyped, revoked or expired `` (since 0.33.0) | Save another: `towerline keys set instabox` |
 | `Instabox couldn't be asked: …`                                                                      | What the CLI said; the agent asks again every 5 minutes |
 | `its commit isn't pushed yet`                                                                        | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
 
-The agent looks again every 5 minutes. After you add or change a key, run `towerline agent restart`.
+The agent looks again every 5 minutes. A key saved with `towerline keys set instabox` counts at once; after you change one in a variable, run `towerline agent restart` where it is set.
 
 ## How it works
 
