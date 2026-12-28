@@ -281,7 +281,9 @@ export class Queue {
     if (this.#logs === undefined) return;
     try {
       const inUse = this.#store.list("running").flatMap((j) => (j.log === null ? [] : [j.log]));
-      pruneLogs(this.#logs, new Set([...inUse, ...also]), () => this.#store.failures());
+      pruneLogs(this.#logs, new Set([...inUse, ...also]), () => this.#store.failures(), {
+        back: () => this.#store.givenBack(),
+      });
     } catch (error) {
       console.error(
         `towerline agent: old logs weren't pruned: ${error instanceof Error ? error.message : String(error)}`,
@@ -873,6 +875,11 @@ export class Queue {
   /** The jobs that ended at or after `since`, and those that run or wait now, in the order they came. */
   history(since: number): Job[] {
     return this.#store.history(since);
+  }
+
+  /** The ids of the jobs kept that a standby gave back (`Store`). */
+  givenBack(): string[] {
+    return this.#store.givenBack();
   }
 
   /** The ids of the jobs kept that failed or were lost (`Store`). */

@@ -15,7 +15,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { endOfLog, LOG_CAP, LOG_MAX_AGE_MS, LOGS_CAP, LogFile, logOf, ownKept, pruneLogs } from "../src/logs.ts";
+import {
+  endOfLog,
+  LOG_CAP,
+  LOG_MAX_AGE_MS,
+  LOGS_BACK_CAP,
+  LOGS_CAP,
+  LogFile,
+  logOf,
+  ownKept,
+  pruneLogs,
+} from "../src/logs.ts";
 
 let dir: string;
 
@@ -173,6 +183,32 @@ describe("the logs folder", () => {
     expect(prune(80)).toEqual(["failed-new.log", "failed-old.log", "running.log"]);
     expect(prune(79)).toEqual(["failed-new.log", "running.log"]);
     expect(prune(0)).toEqual(["running.log"]);
+  });
+
+  it("keeps no more than a part of it for what a standby gave back, and this machine's own whatever comes", () => {
+    logAt("own-old.log", 9000, 40);
+    logAt("own-failed.log", 8000, 40);
+    for (const [i, name] of ["back-a", "back-b", "back-c", "back-failed"].entries()) logAt(`${name}.log`, 700 - i, 40);
+    const theirs = ["back-a", "back-b", "back-c", "back-failed"];
+    let asked = 0;
+    const back = () => {
+      asked++;
+      return theirs;
+    };
+    const prune = (capBack: number, cap = 1000) => {
+      pruneLogs(dir, none, () => ["own-failed", "back-failed"], { cap, capBack, back });
+      return left();
+    };
+    // Together they are no more than that: it isn't asked which those are.
+    expect([prune(240).length, asked]).toEqual([6, 0]);
+    expect([prune(160).length, asked]).toEqual([6, 1]);
+    // What went for that is gone from the sum of all, too.
+    expect(prune(159, 200)).toHaveLength(5);
+    expect(left()).toEqual(["back-b.log", "back-c.log", "back-failed.log", "own-failed.log", "own-old.log"]);
+    expect(prune(40)).toEqual(["back-failed.log", "own-failed.log", "own-old.log"]);
+    // Past what all may take, all go by the same rule.
+    expect(prune(40, 80)).toEqual(["back-failed.log", "own-failed.log"]);
+    expect(LOGS_BACK_CAP).toBeLessThan(LOGS_CAP);
   });
 
   it("holds 1 GB of logs of 50 MB", () => {

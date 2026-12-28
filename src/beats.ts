@@ -820,6 +820,8 @@ export class Beats {
       ...{ method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(ms) },
       ...(body === undefined ? {} : { body }),
       headers: { authorization: `Bearer ${key}` },
+      // NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
+      tls: { rejectUnauthorized: true },
     });
     if (res.status === GONE) return undefined;
     if (!res.ok)

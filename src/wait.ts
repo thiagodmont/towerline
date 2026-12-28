@@ -123,7 +123,7 @@ export function endedLine(job: Job, allowed: ReadonlySet<string>, there: Readonl
   const code = job.exitCode === null || job.state !== "failed" ? "" : ` (exit ${job.exitCode})`;
   const line = `${job.state.padEnd(8)}  ${title(job)}  ${job.id}${ran}${code}`;
   if (job.state === "passed") return line;
-  if (job.replacedBy !== undefined) return `${line}: replaced by a newer run, ${job.replacedBy}`;
+  if (job.replacedBy !== undefined) return `${line}: replaced by a newer run, ${printable(job.replacedBy)}`;
   const log = job.log === null && !there.has(job.id) ? "it kept no log" : `towerline logs ${job.id}`;
   return `${line}${allowed.has(job.id) ? ", which its run allows" : ""}: ${log}`;
 }

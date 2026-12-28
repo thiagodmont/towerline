@@ -13,6 +13,7 @@ import type { Paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { SET_NAME } from "./routing.ts";
 import { type KeptRun, type OpenRun, Store, tablesOf } from "./store.ts";
+import { isJobId } from "./worker.ts";
 
 /*
  * What a standby gave back, as its router takes it in (docs/plan/protection.md › What comes back). It was made and kept
@@ -140,9 +141,10 @@ function wrongJob(job: Job, ends: unknown): string | undefined {
   const { createdAt, startedAt, endedAt, exitCode, cpuP95, cpuAvg, peakRss, waitLoad, target, replacedBy, why } = job;
   if (!areNumbers(createdAt, startedAt, endedAt, exitCode, cpuP95, cpuAvg, peakRss, waitLoad))
     return "whose times and numbers aren't numbers";
-  if (!areTexts(target, replacedBy, why) || !isPull(job.pr?.url)) return "which says what no job does";
+  const isReplaced = replacedBy == null || (typeof replacedBy === "string" && isJobId(replacedBy));
+  if (!areTexts(target, why) || !isReplaced || !isPull(job.pr?.url)) return "which says what no job does";
   if (job.dirty) return "that ran changes of a working tree";
-  const lines = [job.name, job.branch, target, replacedBy];
+  const lines = [job.name, job.branch, target];
   if (lines.some((line) => (line?.length ?? 0) > LINE_MOST)) return "with a line too long";
   // Why it ended so is cut, and not refused.
   if (JSON.stringify({ ...job, steps: undefined, why: undefined }).length > WORDS_MOST) return "that says too much";
@@ -155,7 +157,9 @@ function wrongJob(job: Job, ends: unknown): string | undefined {
   if (ends === undefined) return undefined;
   const its = Object(ends) as Record<string, unknown>;
   const isEnd = ["passed", "failed", "canceled", "lost"].includes(String(its.state));
-  if (!isEnd || !areNumbers(its.exitCode) || !areTexts(its.why, its.replacedBy)) return "whose end isn't one";
+  const by = its.replacedBy;
+  const isBy = by == null || (typeof by === "string" && isJobId(by));
+  if (!isEnd || !areNumbers(its.exitCode) || !areTexts(its.why) || !isBy) return "whose end isn't one";
   return undefined;
 }
 

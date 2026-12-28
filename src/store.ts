@@ -180,12 +180,13 @@ const IS_ITS = `ran.given = '${ITS_STANDBY}' and its.id = ran.given_as and its.g
   and its.name = ran.name and its.commit_sha is ran.commit_sha`;
 /**
  * Leaves out a job that this machine ran for its standby once the standby's own word of it is here, and says that it ended the same
- * way: it is one job, and that one says all of it. The other is kept, with its log and its files (`Store.ranFor`): what was given
- * back deletes nothing that ran here. One that the standby lost sight of may have passed here: both are said then, and so is one
- * that runs here still.
+ * way: it is one job, and that one says all of it. The other is kept, with its files (`Store.ranFor`): what was given back deletes
+ * nothing that ran here. One that the standby lost sight of may have passed here: both are said then, and so is one that runs here
+ * still. By the times too, which are this machine's own (`#timedHere`): the standby may call as many jobs the same as it likes, and
+ * each that is said takes the place of one.
  */
 const ONCE = `not exists (select 1 from jobs as ran join jobs as its on ${IS_ITS}
-  where ran.seq = jobs.seq and ran.ended_at is not null and its.state = ran.state)`;
+  where ran.seq = jobs.seq and ran.ended_at = its.ended_at and ran.started_at is its.started_at and its.state = ran.state)`;
 
 interface Row {
   id: string;
@@ -655,10 +656,17 @@ export class Store {
   ranFor(id: string): string | undefined {
     const row = this.#db
       .query(
-        `select ran.id from jobs as its join jobs as ran on ${IS_ITS} where its.id = $id order by ran.seq desc limit 1`,
+        `select ran.id from jobs as its join jobs as ran on ${IS_ITS} where its.id = $id
+         order by ran.ended_at is its.ended_at desc, ran.seq desc limit 1`,
       )
       .get({ id }) as { id: string } | null;
     return row?.id;
+  }
+
+  /** The ids of the jobs kept that a standby gave back. */
+  givenBack(): string[] {
+    const rows = this.#db.query("select id from jobs where json_extract(again, '$.back')").all() as { id: string }[];
+    return rows.map((row) => row.id);
   }
 
   /** The ids of the jobs kept that failed or were lost. */

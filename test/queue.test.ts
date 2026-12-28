@@ -726,13 +726,13 @@ describe("the queue", () => {
     try {
       const q = new Queue(new Store(":memory:"), { slots: 1, logs });
       // Its log takes most of what the logs may (a sparse file: nothing is written).
-      const ends = async (code: number) => {
+      const ends = async (code: number, more: Partial<JobRequest> = {}, part = 0.6) => {
         const a = run();
-        const job = q.submit({ ...request, keepLog: true }, a.listen);
+        const job = q.submit({ ...request, ...more, keepLog: true }, a.listen);
         await q.idle();
         const log = join(logs, `${job.id}.log`);
         writeFileSync(log, "");
-        truncateSync(log, Math.floor(LOGS_CAP * 0.6));
+        truncateSync(log, Math.floor(LOGS_CAP * part));
         q.end(job.id, code, a.token());
         return log;
       };
@@ -743,6 +743,10 @@ describe("the queue", () => {
       await q.idle();
       expect([failed, passed].map((log) => existsSync(log))).toEqual([true, false]);
       q.leave(job.id);
+      // One that a standby gave back goes sooner: such logs have a part of it alone.
+      const back = await ends(1, { again: { job: "ci/e2e", back: true } }, 0.26);
+      q.pruneLogs();
+      expect([failed, back].map((log) => existsSync(log))).toEqual([true, false]);
     } finally {
       rmSync(logs, { recursive: true, force: true });
     }

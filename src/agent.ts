@@ -655,7 +655,7 @@ export function startAgent({
     if (logs !== undefined) {
       const inUse = new Set([...abandoned, ...goesOn].flatMap((job) => (job.log === null ? [] : [job.log])));
       try {
-        pruneLogs(logs, inUse, () => queue.failures());
+        pruneLogs(logs, inUse, () => queue.failures(), { back: () => queue.givenBack() });
       } catch (error) {
         console.error(`towerline agent: old logs weren't pruned: ${(error as Error).message}`);
       }

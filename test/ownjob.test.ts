@@ -347,9 +347,9 @@ describe("what a machine runs for a job that a standby names", () => {
       ".towerline/towerline.yml": `
 jobs:
   ci/check: { targets: [local], weight: 2, on: { machine: { sudo: true } } }
-  ci/there: { targets: [machine, instabox] }
+  ci/there: { targets: [machine, instabox], locks: [phone] }
   ci/first: { targets: [here, instabox] }
-  ci/deploys: { targets: [local], on: { local: { skip: [deploy] } } }
+  ci/deploys: { targets: [local], locks: [prod], on: { local: { skip: [deploy], locks: [phone] } } }
   ci/linux: { targets: [local] }
   ci/boxed: { targets: [local], container: "node:24" }
   own/deploy: { run: "./deploy.sh" }
@@ -377,10 +377,19 @@ jobs:
     const its = (name: string, isRouter = true, more: Partial<AskedJob> = {}) =>
       recipe({ name, needs: {}, commit: head, ...more }, { system: "macos", isRouter });
     expect((await its("ci/check", true, { weight: 2 })).spec).toMatchObject({ job: "check", entry: {} });
-    expect((await its("ci/deploys")).spec).toMatchObject({ job: "deploys" });
+    const locks = ["phone", "prod"];
+    expect((await its("ci/deploys", true, { locks })).spec).toMatchObject({ job: "deploys" });
+    // It would run beside another that needs the lock, or keep others waiting for one that it doesn't need.
+    const other = (more: Partial<AskedJob>, isRouter = true) => refusal(its("ci/deploys", isRouter, more));
+    expect(await other({})).toBe("its commit's settings give it these locks: `phone`, `prod`, not none");
+    expect(await other({ locks: ["prod"] })).toContain("not `prod`");
+    expect(await other({ locks: [...locks, "db"] })).toContain("not `phone`, `prod`, `db`");
+    expect(await refusal(its("ci/first", true, { locks: ["db"] }))).toContain("these locks: none, not `db`");
     // One for the machine that a push is heard on alone.
     expect((await its("ci/first")).spec).toMatchObject({ job: "first" });
     expect(await refusal(its("ci/first", false))).toContain("keep it from this machine");
+    // Another machine is told of no lock: they are its router's to hold.
+    expect(await refusal(its("ci/there", false, { locks: ["phone"] }))).toContain("these locks: none, not `phone`");
     expect(await refusal(its("ci/there"))).toBe("its commit's settings keep it from this machine (`targets:`)");
     expect((await its("ci/there", false)).spec).toMatchObject({ job: "there" });
     // Where nothing says what it runs on, or it says so of all alike, this one runs it, as it would for its own push.
