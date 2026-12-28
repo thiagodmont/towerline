@@ -46,11 +46,15 @@ one that took the pushes back, changes nothing. When the answer isn't what the r
   before the router alone does (`test/starter.test.ts`, "fit into each other"). What is left is as rare
   without lending: a computer that hears no starter, sleeps for a minute with a new push seen, and wakes in the seconds in which the
   standby takes that push. In the world, with three of four answers lost, that is one run of 2,800, lent or not.
-- **What is set on the computer meanwhile counts there too**: a project that is watched now, a cloud's limit, another version of
-  Towerline. While its router is away nothing of that can change; here it can, for days. The starter counts how often it was another
-  (`goesBy`: not the heads, nor whether a machine makes containers just now). With another count than its container's it asks that
+- **What is set on the computer meanwhile counts there too**: a project that is watched now, a cloud's limit, a machine's labels.
+  While its router is away nothing of that can change; here it can, for days. The starter keeps what its container was loaded with
+  (`goesBy`: not the heads, nor whether a machine makes containers just now). Once the router says otherwise it asks that
   one for its work, not waiting for the jobs that run on a cloud (`Look.goesOn`): only until none is being started. The next
   container goes on from it, as from one that was gone, and follows those jobs. No push is taken for a few seconds.
+  - **A repository that isn't said any more is no reason**: its folder may not open for a moment, and a new container wouldn't hear it.
+    Whether a push runs is its own commit's settings' to say, there as here.
+  - **Another version of Towerline alone is none either**: the container that is there works, and npm may not have the new one
+    yet. The next container has it, so after an upgrade the first change of a setting may take minutes, not seconds.
 - **It ends by itself when no standby works** for 10 minutes, or the starter turns out to be older: the pushes would wait for
   nobody otherwise. The agent's log says so, and `lent` goes from the file.
 - **The standby says how many of its jobs run and wait** (`Looked.jobs`), and the answer to a beat passes it on: for a person to

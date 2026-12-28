@@ -433,7 +433,7 @@ describe("what a container starts from", () => {
       return its.outside.started.get(commit);
     };
     host.keys = { lacks: { [API]: "it doesn't have it" } };
-    router.also.push(API);
+    router.also(API);
     await its.time.pass(3 * MINUTE);
     expect([await away(), told]).toEqual([["standby"], [[REPO]]]);
     // With none left there would be nothing to do there: its pushes wait for the router.
@@ -485,7 +485,7 @@ describe("what a container starts from", () => {
     host.keys = { lacks };
     await its.time.pass(25 * 60 * MINUTE);
     its.failing.tries = 1;
-    router.also.push(API);
+    router.also(API);
     await its.time.pass(3 * MINUTE);
     expect([host.tried.at(-1), router.last?.prepared?.keys]).toEqual([[REPO, API], { lacks }]);
     its.failing.tries = 0;
@@ -496,7 +496,7 @@ describe("what a container starts from", () => {
     host.keys = { lacks: {} };
     await its.time.pass(62 * MINUTE);
     its.failing.tries = 1;
-    router.also.push("https://github.com/acme/docs.git");
+    router.also("https://github.com/acme/docs.git");
     await its.time.pass(3 * MINUTE);
     const { length } = host.tried;
     await its.time.pass(3 * 61 * MINUTE);
@@ -506,13 +506,13 @@ describe("what a container starts from", () => {
   it("is seen to at once when the router has other repositories", async () => {
     const its = await world();
     const { tried } = its.host;
-    its.router.also.push("https://github.com/acme/api.git");
+    its.router.also("https://github.com/acme/api.git");
     await its.time.pass(3 * MINUTE);
     expect(tried).toEqual([[REPO], [REPO, "https://github.com/acme/api.git"]]);
     // Those that it has as this is asked, not those that it had: this takes a minute.
-    its.router.also.push("https://github.com/acme/docs.git");
+    its.router.also("https://github.com/acme/docs.git");
     await its.time.pass(BEAT_MS + 1000);
-    its.router.also.pop();
+    its.router.watched.pop();
     await its.time.pass(5 * MINUTE);
     expect(tried.at(-1)).toEqual([REPO, "https://github.com/acme/api.git"]);
     const { length } = tried;
@@ -606,7 +606,7 @@ describe("a standby that stands for long", () => {
       await its.time.pass(20 * MINUTE);
     }
     const names = [...its.host.texts.keys()].map((name) => name.replace(/-.*/, "")).sort();
-    expect(names).toEqual(["copy", "heads", ...Array(10).fill("log"), "router", "state"]);
+    expect(names).toEqual(["copy", "heads", "loaded", ...Array(10).fill("log"), "router", "state"]);
   });
 });
 
@@ -896,28 +896,67 @@ describe("pushes that a router lends to its standby", () => {
     const first = its.push();
     while (!its.outside.started.has(first)) await its.time.pass(1000);
     its.outside.ends.set(first, its.time.now + 20 * MINUTE);
-    const { boot } = its.host.container as NonNullable<typeof its.host.container>;
-    // What says nothing of what is to run is no reason.
-    its.router.heads.other = "a head";
-    await its.time.pass(2 * MINUTE);
-    expect([its.host.started, its.host.container?.boot]).toEqual([1, boot]);
-    its.router.also.push(API);
-    await its.time.pass(2 * MINUTE);
-    expect([its.host.started, its.host.container?.hears]).toEqual([2, [REPO, API]]);
-    // Another Towerline there is one here too.
-    its.router.version = "1.1.0";
+    const { router, host } = its;
+    const isNew = async () => {
+      const before = host.started;
+      await its.time.pass(2 * MINUTE);
+      return host.started > before;
+    };
+    // What says nothing of what is to run is no reason, nor a repository that can't be read for a moment.
+    router.heads.other = "a head";
+    router.containers = true;
+    expect(await isNew()).toBe(false);
+    router.also(API);
+    expect(await isNew()).toBe(true);
+    expect(host.container?.hears).toEqual({ [REPO]: {}, [API]: { main: "all" } });
+    router.watched.reverse();
+    expect(await isNew()).toBe(false);
+    const web = router.watched.pop() as (typeof router.watched)[number];
+    expect(await isNew()).toBe(false);
+    router.watched.unshift(web);
+    expect([await isNew(), host.started, host.container?.hears]).toEqual([
+      ...[false, 2],
+      { [REPO]: {}, [API]: { main: "all" } },
+    ]);
+    // Whatever a branch is called.
+    web.watch = { containers: "all" };
+    expect([await isNew(), host.container?.hears[REPO]]).toEqual([true, { containers: "all" }]);
+    // Another Towerline there may not be on npm yet: it comes with what is another by its settings.
+    router.version = "1.1.0";
     const second = its.push();
-    await its.time.pass(2 * MINUTE);
-    expect(its.host.versions).toEqual(["1.0.0", "1.0.0", "1.1.0"]);
+    expect(await isNew()).toBe(false);
+    router.most = 1;
+    expect(await isNew()).toBe(true);
+    expect(host.versions).toEqual(["1.0.0", "1.0.0", "1.0.0", "1.1.0"]);
+    // Its starter is put away as it hears of it, at whichever step: it is known all the same.
+    its.failing.away = 0.3;
+    for (let most = 2; most < 12; most++) {
+      const before = host.started;
+      router.most = most;
+      await its.time.pass(6 * MINUTE);
+      expect([most, host.started > before]).toEqual([most, true]);
+    }
+    its.failing.away = 0;
     expect([...its.outside.started]).toEqual([
       [first, ["standby"]],
       [second, ["standby"]],
     ]);
     expect(its.router.overs).toBe(0);
     await its.time.pass(ANYWAY_MS);
+    const { started } = host;
     its.router.lends(false);
     await its.time.pass(30 * MINUTE);
-    expect([its.router.jobs, its.host.started]).toEqual([{ [first]: "passed", [second]: "passed" }, 3]);
+    expect([its.router.jobs, host.started]).toEqual([{ [first]: "passed", [second]: "passed" }, started]);
+  });
+
+  it("keep their standby though a repository is watched that its token isn't enough for", async () => {
+    const its = await world();
+    its.host.keys = { lacks: { [API]: "it doesn't have it" } };
+    its.router.also(API);
+    await its.time.pass(3 * MINUTE);
+    its.router.lends(true);
+    await its.time.pass(30 * MINUTE);
+    expect([its.host.started, its.host.container?.hears]).toEqual([1, { [REPO]: {} }]);
   });
 
   it("are the standby's still while the router is heard and hears nothing, whenever they come", async () => {

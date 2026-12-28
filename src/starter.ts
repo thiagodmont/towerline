@@ -1,7 +1,7 @@
 import type { Copy } from "./copy.ts";
 import type { Tried } from "./githubtoken.ts";
 import type { Look, Looked } from "./look.ts";
-import type { StandsFor } from "./standby.ts";
+import type { Machine, StandsFor } from "./standby.ts";
 
 /*
  * What decides when a standby stands in for its router (docs/plan/standby.md › One holder at a time). The starter hears
@@ -173,8 +173,6 @@ interface Standing extends Work {
   /** How many of those were looks at the container that it has. */
   missed: number;
   jobs?: Looked["jobs"];
-  /** What its container goes by (`Kept.says`). */
-  says?: number;
 }
 
 /** What the starter keeps of its own: all else is in texts that this names. */
@@ -203,8 +201,6 @@ interface Kept {
   names: number;
   /** The addresses of the router's repositories. */
   repositories: string[];
-  /** How often what a standby goes by was another (`goesBy`). */
-  says?: number;
   prepared?: Prepared;
 }
 
@@ -224,6 +220,8 @@ export type KeptCopy = Omit<Copy, "heads">;
 
 const STATE = "state";
 const ROUTER = "router";
+/** What the container that is there was loaded with (`goesBy`). */
+const LOADED = "loaded";
 const logName = (work: string, job: string) => `log-${work}-${job}`;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -282,10 +280,7 @@ export class Starter {
       lending(kept, beat, now);
       const repositories = beat.standsFor.repositories.map(({ repo }) => String(repo));
       const said = JSON.stringify(beat.standsFor);
-      const last = await this.#host.read(ROUTER);
-      if (last !== said) await this.#host.write(ROUTER, said);
-      if (kept.version !== beat.version || (last !== said && last !== undefined && goesBy(last) !== goesBy(said)))
-        kept.says = (kept.says ?? 0) + 1;
+      if ((await this.#host.read(ROUTER)) !== said) await this.#host.write(ROUTER, said);
       Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const { standing } = kept;
       const back = now - kept.since;
@@ -472,12 +467,13 @@ export class Starter {
       return true;
     });
     if (isBack) return;
-    const standsFor = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
+    const standsFor = await this.#standsFor(kept);
     const theirs = await this.#heads(kept);
-    const its = heard(kept, host.sent);
-    const repositories = standsFor.repositories
-      .filter(({ repo }) => its.includes(repo))
-      .map((one) => ({ ...one, heads: { ...one.heads, ...theirs[one.repo] } }));
+    const repositories = standsFor.repositories.map((one) => ({
+      ...one,
+      heads: { ...one.heads, ...theirs[one.repo] },
+    }));
+    await host.write(LOADED, JSON.stringify(goesBy(standsFor)));
     const from = copy === undefined ? undefined : (JSON.parse((await host.read(copy)) as string) as KeptCopy);
     await host.start(kept.version);
     const load = {
@@ -487,15 +483,32 @@ export class Starter {
     await host.run(["standby", "load"], JSON.stringify(load), LOAD_MS);
     await host.serve();
     await this.#change((_, standing) => {
-      standing.says = kept.says ?? 0;
       standing.up = true;
       standing.missed = 0;
       delete standing.has;
     });
   }
 
+  /** What its router said last, with those repositories alone that a standby hears. */
+  async #standsFor(kept: Kept): Promise<StandsFor> {
+    const said = JSON.parse((await this.#host.read(ROUTER)) as string) as StandsFor;
+    const its = heard(kept, this.#host.sent);
+    return { ...said, repositories: said.repositories.filter(({ repo }) => its.includes(repo)) };
+  }
+
+  /** Whether the container that is there was loaded with something else than one would be now. */
+  async #isOld(kept: Kept): Promise<boolean> {
+    const loaded = await this.#host.read(LOADED);
+    // One of a starter that kept none.
+    if (loaded === undefined) return false;
+    const [its, now] = [JSON.parse(loaded) as GoesBy, goesBy(await this.#standsFor(kept))];
+    // One that isn't said any more is no reason: its folder may not open for a moment, and a commit's own settings say whether
+    // it is watched.
+    return its.rest !== now.rest || Object.entries(now.watched).some(([repo, text]) => its.watched[repo] !== text);
+  }
+
   /** Asks the standby for what is new, and keeps it. */
-  async #look(kept: Kept, { has, takes, says = 0 }: Standing): Promise<void> {
+  async #look(kept: Kept, { has, takes }: Standing): Promise<void> {
     const host = this.#host;
     const away = isAway(kept, host.now());
     // Until its router is back, and not only awake for a moment. That one is told that the pushes are its own once this one said
@@ -503,7 +516,7 @@ export class Starter {
     const isBack = kept.heard - (kept.awake ?? kept.since) >= BACK_MS || kept.heard - kept.since >= WAKES_MS;
     const goesOn = kept.stand && (away || (takes && !isBack));
     // Its router is there, and what is set there is another: the next container goes by that, from where this one is.
-    const isOld = goesOn && kept.lent !== undefined && says !== (kept.says ?? 0);
+    const isOld = goesOn && kept.lent !== undefined && (await this.#isOld(kept));
     const ask: Look = {
       ...(has === undefined ? {} : { has }),
       ...(goesOn && !isOld ? { take: kept.round } : {}),
@@ -592,13 +605,21 @@ export class Starter {
   }
 }
 
-/**
- * What a standby goes by, of what its router said: with another, the one there is isn't what a new one would be. The heads aren't
- * in it, nor whether a machine makes containers, which changes as a program there starts and stops.
- */
-function goesBy(said: string): string {
-  const without = (key: string, value: unknown) => (key === "heads" || key === "containers" ? undefined : value);
-  return JSON.stringify(JSON.parse(said), without);
+/** What a standby goes by, of what its router says: what is watched of each repository, by its address, and all the rest. */
+interface GoesBy {
+  rest: string;
+  watched: Record<string, string>;
+}
+
+/** The heads aren't in it, nor whether a machine makes containers, which changes as a program there starts and stops. */
+function goesBy({ repositories, router, machines, ...others }: StandsFor): GoesBy {
+  const lasts = (machine: Partial<Machine>) => ({ ...machine, containers: undefined });
+  return {
+    rest: JSON.stringify([lasts(router), machines?.map(lasts), others]),
+    watched: Object.fromEntries(
+      repositories.map(({ project, repo, watch }) => [repo, JSON.stringify([project, watch])]),
+    ),
+  };
 }
 
 /** Whether a standby is to have the router's pushes: that one is silent, or lends them. */
@@ -648,6 +669,7 @@ function isPrepared({ stand, version, repositories, prepared }: Kept, sent: stri
 /** The texts that are needed. */
 const named = ({ heads, standing, parcels }: Kept): string[] => [
   ...[STATE, ROUTER],
+  ...(standing === undefined ? [] : [LOADED]),
   ...(heads === undefined ? [] : [heads]),
   ...[...parcels, ...(standing === undefined ? [] : [standing])].flatMap(({ id, copy, logs }) => [
     ...(copy === undefined ? [] : [copy]),

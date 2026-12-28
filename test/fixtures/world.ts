@@ -117,13 +117,13 @@ class Container {
     this.boot = boot;
   }
 
-  /** The repositories that it was told of. */
-  hears: string[] = [];
+  /** The repositories that it was told of, and what of each is watched. */
+  hears: Record<string, StandsFor["repositories"][number]["watch"]> = {};
 
   load({ standsFor, copy }: { standsFor: StandsFor; copy?: KeptCopy }): void {
-    this.hears = standsFor.repositories.map(({ repo }) => repo);
+    this.hears = Object.fromEntries(standsFor.repositories.map(({ repo, watch }) => [repo, watch]));
     this.#told = this.#world.host.told;
-    this.heads = { ...(standsFor.repositories[0]?.heads ?? {}) };
+    this.heads = { ...standsFor.repositories.find(({ repo }) => repo === REPO)?.heads };
     this.jobs = copy === undefined ? {} : (JSON.parse(copy.state) as Jobs);
     // It may have been started, or not: no one knows, and it is never started again.
     for (const [commit, state] of Object.entries(this.jobs)) if (state === "starting") this.jobs[commit] = "lost";
@@ -322,8 +322,17 @@ class Router {
   /** How often it took them back by itself. */
   overs = 0;
   version = "1.0.0";
-  /** Other repositories of its, where nothing happens. */
-  readonly also: string[] = [];
+  /** What it watches, in the order it says it: nothing happens in another repository than the first. */
+  readonly watched: Omit<StandsFor["repositories"][number], "heads">[] = [{ project: "web", repo: REPO, watch: {} }];
+  /** How many jobs a cloud of its runs at most. */
+  most: number | undefined;
+  /** Whether it makes containers just now. */
+  containers = false;
+
+  /** Watches that repository from now on, too. */
+  also(repo: string): void {
+    this.watched.push({ project: "also", repo, watch: { main: "all" } });
+  }
   took: string | undefined;
   last: Answer | undefined;
   /** What it took as no starter answered. */
@@ -375,9 +384,9 @@ class Router {
       if (!this.holding.shared(asked)) this.#lying.clear();
       const { round } = this.holding;
       const took = this.took;
-      const also = this.also.map((repo) => ({ project: "also", repo, watch: {}, heads: {} }));
-      const web = { project: "web", repo: REPO, watch: {}, heads: { ...this.heads } };
-      const standsFor = { repositories: [web, ...also] };
+      const repositories = this.watched.map((one) => ({ ...one, heads: one.repo === REPO ? { ...this.heads } : {} }));
+      const router = { name: "mac", containers: this.containers };
+      const standsFor = { router, repositories, ...(this.most === undefined ? {} : { most: { boat: this.most } }) };
       const beat = {
         ...{ schema: 1, version: this.version, standsFor, stand: this.stand, lend: this.holding.lend(true) },
         ...(round === undefined ? {} : { holds: round }),
