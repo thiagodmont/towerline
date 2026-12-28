@@ -8,6 +8,8 @@ Each release's notes are its section here; the release workflow publishes them.
   there. It waits for that machine and goes to no other, `towerline rerun` sends it there again, and it says at once when that machine could
   never run it. The names are the ones that `towerline machines` lists, and a target's name (`github`) comes first. `ls` and `status` say
   which machine a job is for (`onMachine` in `--json`). Restart the agent after the upgrade: one from before this doesn't know such jobs.
+- **See how long your standby stood in this month**, and the last: on the dashboard's Router page and in `towerline router` (`standby.stood`
+  in `--json`). With a standby on Cloudflare, run `towerline router add cloudflare` again after the upgrade: it counts from then on.
 - **Pause and resume your standby beside its name**, on the dashboard's Router page, next to handing over and removing it.
 - **Take your pushes back from the menu bar**, once you handed them over to your standby: **Take them back**, under "Your pushes".
 - **A job on Instabox no longer gets your workspace's shared folder.** On a paid plan, Instabox gives it to every box, to read and to write.

@@ -97,6 +97,7 @@ import {
   ordinal,
   placeOf,
   type StatusJob,
+  stoodText,
   TOKEN_SOON_MS,
   tokenText,
 } from "./views.ts";
@@ -1721,6 +1722,7 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
   const { standby, hears, missing } = router;
   const { address, heard, tokenEnds, prepared, brings } = standby;
   const its = lsStandby(standby, router.takes, 0, name);
+  const stood = stoodText(standby.stood, now);
   const at = address === null ? "" : `, at ${new URL(address).host}`;
   const did = back === undefined ? [] : backInOrder(back.jobs);
   const bad = did.filter((job) => job.state !== "passed").length;
@@ -1735,6 +1737,7 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
             html`${clock(back.since)} to ${clock(back.at)}: <a href="${route("/")}">${plural(did.length, "job")}</a>, ${bad === 0 ? "all passed" : `${bad} of them didn't pass`}`,
           ],
     ],
+    ["This month", stood === undefined ? [] : [`It stood in for ${stood}`]],
     ["Its starter answered", heard === null ? [] : [`${ago(now - heard)} ago${at}`]],
     ...placeRows(
       router,

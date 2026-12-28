@@ -13,13 +13,13 @@ import { ownName } from "../src/machines.ts";
 import { paths } from "../src/paths.ts";
 import { router as inFolder, routerText } from "../src/router.ts";
 import { Keys, SavedKeys } from "../src/savedkeys.ts";
-import type { Answer, Beat } from "../src/starter.ts";
+import type { Answer, Beat, Stood } from "../src/starter.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import { keepTold } from "../src/takeback.ts";
 import { VERSION } from "../src/version.ts";
-import type { LsExtra } from "../src/views.ts";
+import { type LsExtra, stoodText } from "../src/views.ts";
 import { Account } from "./fixtures/account.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
@@ -235,7 +235,11 @@ describe("towerline router", () => {
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "router.json"), "utf8"));
     setUp();
     told.answers = [
-      { turn: 1, prepared: { version: "0.32.0", sent: "4be01c77d2f9", keys: { lacks: {}, ends: 1829930000000 } } },
+      {
+        turn: 1,
+        stood: { month: "2026-12", ms: 136_800_000, before: 43_200_000, since: 1793500000000 },
+        prepared: { version: "0.32.0", sent: "4be01c77d2f9", keys: { lacks: {}, ends: 1829930000000 } },
+      },
     ];
     // A project that ran something here, and whose settings watch no branch.
     const root = join(dir, "docs");
@@ -597,11 +601,29 @@ describe("towerline router", () => {
 });
 
 describe("what it says of a standby", () => {
+  it("says for how long it stood in this month, and in the last once all of that was counted", () => {
+    const [now, hour] = [Date.UTC(2026, 11, 28, 12), 3600_000];
+    const says = (stood: Partial<Stood> | null) =>
+      stoodText(
+        stood === null ? null : { month: "2026-12", ms: 38 * hour + 5 * 60_000, before: hour, since: 0, ...stood },
+        now,
+      );
+    expect(says({})).toBe("38 h 5 min; 1 h 0 min last month");
+    expect(says({ ms: 0, before: 0 })).toBe("0 min; 0 min last month");
+    // From when this was counted, of which nothing is left out.
+    expect(says({ since: Date.UTC(2026, 10, 1) })).toBe("38 h 5 min; 1 h 0 min last month");
+    expect(says({ since: Date.UTC(2026, 10, 2) })).toBe("38 h 5 min");
+    expect(says({ since: Date.UTC(2026, 11, 1) })).toBe("38 h 5 min");
+    expect(says({ since: now - 3 * 24 * hour })).toBe("38 h 5 min, counted for 3 d");
+    // As a starter said it in another month, or one that doesn't count.
+    expect([says({ month: "2026-11" }), says(null)]).toEqual([undefined, undefined]);
+  });
+
   const NOW = 1_000_000_000;
   const HEARS = [{ project: "web", repo: "https://github.com/acme/web.git" }];
   const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
     ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
-    ...{ machine: null, lent: null, lends: true, works: false, brings: false },
+    ...{ machine: null, lent: null, lends: true, works: false, brings: false, stood: null },
     ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, tokenEnds: null, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
@@ -714,7 +736,7 @@ describe("what it says of a standby", () => {
     // Asked for, and not there yet: there is no starter.
     expect(lines(null, [asked])).toEqual(["standby on phone: it isn't there yet"]);
     // An agent from before says neither which machine, nor where else.
-    const older = { ...standby(), machine: undefined };
+    const older = { ...standby(), machine: undefined, stood: undefined };
     const view = { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], standby: older } as never;
     expect(routerText(view, NOW, { version: VERSION } as never)).not.toMatch(/undefined|phone|cut short/);
     const day = 24 * 3600_000;

@@ -128,6 +128,17 @@ export interface Beat {
   took?: string;
 }
 
+/** For how long standbys stood in for their router, in a month and in the one before it, by the calendar of UTC. */
+export interface Stood {
+  /** The month that it is: "2026-12". */
+  month: string;
+  /** In ms, with the one that is there now. */
+  ms: number;
+  before: number;
+  /** Since when it is counted. */
+  since: number;
+}
+
 /** What the starter answers. */
 export interface Answer {
   schema: 1;
@@ -150,6 +161,8 @@ export interface Answer {
   parcel?: { id: string; logs: string[] };
   /** The standby there is: since when, why it doesn't work, when it doesn't, and what it said last of its jobs. */
   standby?: { since: number; why?: string; jobs?: Looked["jobs"] };
+  /** For how long there was one. A starter from before 0.34.0 doesn't count it. */
+  stood?: Stood;
   /**
    * The version that a standby was prepared for last, by which sending, why none could start then, when none could, and what its
    * keys are good for, once that was known.
@@ -200,6 +213,8 @@ interface Kept {
   /** The text that has a standby's heads, until the router has them: always those of the copy kept with it. */
   heads?: string;
   standing?: Standing;
+  /** For how long there was one, without the one that is there: from the first time that a router was heard by a starter that counts it. */
+  stood?: Stood;
   /** What standbys gave back, the oldest first, until the router has it. `given`: it may have it already. */
   parcels: (Work & { given: boolean })[];
   /** Whether something may be there that is needed no more: a container, or texts that nothing here names. */
@@ -299,6 +314,7 @@ export class Starter {
       if ((await this.#host.read(ROUTER)) !== said) await this.#host.write(ROUTER, said);
       Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const { standing } = kept;
+      kept.stood ??= stoodBy({}, standing?.since ?? now);
       const back = now - kept.since;
       const isLent = kept.lent !== undefined;
       const yours =
@@ -336,6 +352,7 @@ export class Starter {
                 ...(standing.jobs === undefined ? {} : { jobs: standing.jobs }),
               },
             }),
+        stood: stoodBy(kept, now),
         ...(prepared?.sent !== this.#host.sent
           ? {}
           : {
@@ -599,6 +616,7 @@ export class Starter {
 
   /** What a standby did is the router's from now on, once it asks for it. */
   #giveBack(kept: Kept, { id, copy, logs }: Standing): void {
+    kept.stood = stoodBy(kept, this.#host.now());
     // One that never gave a copy did nothing.
     if (copy !== undefined) kept.parcels.push({ id, copy, logs, given: false });
     delete kept.standing;
@@ -646,6 +664,34 @@ export class Starter {
     this.#doing = mine;
     return mine;
   }
+}
+
+/** For how long there was a standby until now: what was kept of this month and the last, and the time of the one that is there. */
+function stoodBy({ stood, standing }: Pick<Kept, "stood" | "standing">, now: number): Stood {
+  const [month, before] = [monthAt(now), monthAt(now, -1)];
+  const kept = (its: Month) => (stood?.month === its.name ? stood.ms : 0);
+  const there = ({ from, to }: Month) =>
+    standing === undefined ? 0 : Math.max(0, Math.min(now, to) - Math.max(standing.since, from));
+  return {
+    month: month.name,
+    ms: kept(month) + there(month),
+    before: (stood?.month === month.name ? stood.before : kept(before)) + there(before),
+    since: stood?.since ?? standing?.since ?? now,
+  };
+}
+
+/** A month of UTC's calendar: its name, when it begins, and when the next does. */
+interface Month {
+  name: string;
+  from: number;
+  to: number;
+}
+
+/** The month of that time, or one that is as many months from it. */
+export function monthAt(at: number, more = 0): Month {
+  const date = new Date(at);
+  const begins = (n: number) => Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + n);
+  return { name: new Date(begins(more)).toISOString().slice(0, 7), from: begins(more), to: begins(more + 1) };
 }
 
 /** What a standby goes by, of what its router says: what is watched of each repository, by its address, and all the rest. */

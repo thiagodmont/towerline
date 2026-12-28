@@ -12,6 +12,12 @@
     "heard": 1798370000000,
     "wrong": null,
     "stands": null,
+    "stood": {
+      "month": "2026-12",
+      "ms": 136800000,
+      "before": 43200000,
+      "since": 1793500000000
+    },
     "owes": false,
     "prepared": {
       "version": "0.32.0",

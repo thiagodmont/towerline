@@ -318,6 +318,7 @@ export const routed: RouterView = {
       works: false,
       brings: false,
       stands: null,
+      stood: null,
       owes: false,
       tokenEnds: lsAt + 200 * 24 * 3600_000,
     },

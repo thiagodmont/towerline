@@ -254,6 +254,7 @@ describe("a router's beats", () => {
       heard: null,
       wrong: null,
       stands: null,
+      stood: null,
       owes: false,
       prepared: null,
       tokenEnds: null,
@@ -277,6 +278,8 @@ describe("a router's beats", () => {
     const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", sent: "s1", why } });
     const ready = { version: "1.2.3", sent: "s1" };
     expect(broken).toEqual({ ...heard, stands: { ...stands, why }, owes: true, prepared: { ...ready, why } });
+    const stood = { month: "2026-12", ms: 5, before: 0, since: 1 };
+    expect(await view({ stood: { ...stood, more: "of another version" } as never })).toEqual({ ...heard, stood });
     // Lent the pushes a moment ago, a standby did nothing yet.
     expect(await view({ yours: false, lent: true, turn: 1 })).toEqual({ ...heard, lends: true });
     const jobs = { running: 4, waiting: 2 };
@@ -589,6 +592,10 @@ describe("a router's beats", () => {
       [{ standby: {} }, "isn't a starter"],
       [{ standby: { since: 1, jobs: { running: 1 } } }, "isn't a starter"],
       [{ lent: "yes" }, "isn't a starter"],
+      [{ stood: "long" }, "isn't a starter"],
+      [{ stood: { month: "2026-12\n", ms: 1, before: 1, since: 1 } }, "isn't a starter"],
+      [{ stood: { month: "2026-12", ms: -1, before: 1, since: 1 } }, "isn't a starter"],
+      [{ stood: { month: "2026-12", ms: 1, since: 1 } }, "isn't a starter"],
       [{ turn: 1.5 }, "isn't a starter"],
       [{ prepared: { sent: "s1" } }, "isn't a starter"],
       [{ prepared: { version: "1.2.3" } }, "isn't a starter"],
