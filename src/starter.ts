@@ -34,6 +34,12 @@ export const BACK_MS = 60_000;
  */
 export const ANYWAY_MS = 10 * 60_000;
 
+/**
+ * For how long wakes that are less than `SILENT_MS` apart leave the pushes with the standby. After it the router has them again,
+ * as one that is there every two minutes: long before `ANYWAY_MS`, when it takes them beside a standby that wasn't told.
+ */
+export const WAKES_MS = ANYWAY_MS / 2;
+
 /** How long a look, or filling a folder, may take: a look waits for something new up to `WAIT_MS` (`look.ts`). */
 const LOOK_MS = 60_000;
 const LOAD_MS = 120_000;
@@ -451,7 +457,7 @@ export class Starter {
     const away = host.now() - kept.heard >= SILENT_MS;
     // Until its router is back, and not only awake for a moment. That one is told that the pushes are its own once this one said
     // that it takes no more.
-    const isBack = kept.heard - (kept.awake ?? kept.since) >= BACK_MS;
+    const isBack = kept.heard - (kept.awake ?? kept.since) >= BACK_MS || kept.heard - kept.since >= WAKES_MS;
     const goesOn = kept.stand && (away || (takes && !isBack));
     const ask: Look = {
       ...(has === undefined ? {} : { has }),

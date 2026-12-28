@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Holding } from "../src/holding.ts";
 import { WAIT_MS } from "../src/look.ts";
-import { ANYWAY_MS, BACK_MS, BEAT_MS, type Beat, GAP_MS, parseBeat, SILENT_MS } from "../src/starter.ts";
+import { ANYWAY_MS, BACK_MS, BEAT_MS, type Beat, GAP_MS, parseBeat, SILENT_MS, WAKES_MS } from "../src/starter.ts";
 import { REPO, World } from "./fixtures/world.ts";
 
 const MINUTE = 60_000;
@@ -92,7 +92,7 @@ describe("whose a push is", () => {
     its.router.sleeps();
     await its.time.pass(3 * MINUTE);
     const commits: string[] = [];
-    for (const asleep of [80_000, 100_000, 139_000, 221_000]) {
+    for (const asleep of [80_000, 139_000, 100_000, 221_000]) {
       its.router.wakes();
       await its.time.pass(10_000);
       commits.push(its.push());
@@ -197,6 +197,38 @@ describe("whose a push is", () => {
     // It runs there still, and the router has its head.
     expect([its.router.heads.main, its.router.jobs, its.router.holding.round]).toEqual([there, {}, 2]);
     expect(its.taken.filter(([by]) => by === "router")).toEqual([]);
+  });
+
+  it("is the router's again, and never both's, when its short wakes go on for minutes with less than two between them", async () => {
+    for (const asleep of [80_000, 100_000]) {
+      const its = await world();
+      its.router.sleeps();
+      const commits = [its.push()];
+      await its.time.pass(3 * MINUTE);
+      // It works there all along, so its container is one that can be asked.
+      its.outside.start(commits[0] as string, "standby", 60 * MINUTE);
+      const shared: unknown[] = [];
+      for (let wakes = 0; wakes < 12; wakes++) {
+        its.router.wakes();
+        for (let beats = 0; beats < 2; beats++) {
+          await its.time.pass(20_000);
+          shared.push(its.router.last?.shared);
+        }
+        commits.push(its.push());
+        await its.time.pass(5000);
+        its.router.sleeps();
+        await its.time.pass(asleep);
+      }
+      expect([asleep, its.both, shared.filter((is) => is === true)]).toEqual([asleep, [], []]);
+      // The first ones were the standby's, the last are the router's: it is there at least every two minutes.
+      expect([its.taken.at(0)?.[0], its.taken.at(-1)?.[0]]).toEqual(["standby", "router"]);
+      its.router.wakes();
+      await its.time.pass(90 * MINUTE);
+      // The first was given its long job above, beside its own start.
+      const [, ...others] = commits.map((commit) => its.outside.started.get(commit));
+      expect(others.map((by) => by?.length)).toEqual(others.map(() => 1));
+      expect(commits.map((commit) => its.router.jobs[commit])).toEqual(commits.map(() => "passed"));
+    }
   });
 
   it("stays the router's, once it has them, when it is silent for less than two minutes", async () => {
@@ -782,6 +814,8 @@ describe("the times", () => {
     // One beat that is lost makes no router away.
     expect(2 * BEAT_MS).toBeLessThan(GAP_MS);
     expect(GAP_MS).toBeLessThan(SILENT_MS);
+    // A standby that can be asked was told to take no more before its router takes them anyway.
+    expect(WAKES_MS + SILENT_MS + WAIT_MS).toBeLessThan(ANYWAY_MS);
   });
 
   it("end a router's hold before the starter calls it away, and when it slept", () => {
