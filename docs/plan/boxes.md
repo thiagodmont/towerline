@@ -25,8 +25,8 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
 - **Nor has it their shared folder** (TOW-131): on a paid plan Instabox gives every box the workspace's (`/insta_volume`), to read and to
   write, with no way to leave it out. The box's first script (`first.sh`, `folderOff` in `src/instabox.ts`) takes off the program that
   mounts it, then the folder, and looks until it stays gone, before anything of the commit is there. Where it can't, the job doesn't run.
-  It never deletes what is in the folder. A box on a paid plan never pauses (`--auto-suspend 0`): the watchdog below ends one that nobody
-  asks after. Tried on real boxes (2026-12-28). It isn't Instabox's promise, so code from
+  It never deletes what is in the folder. A box on a paid plan never pauses (`--auto-suspend 0`). So one whose job ended while no agent asks,
+  as its computer sleeps, runs on with the job's log until one does, or until its delete time: some cents, for a folder that stays away. Tried on real boxes (2026-12-28). It isn't Instabox's promise, so code from
   outside doesn't run there for it (docs/plan/outside.md).
 - **Only a commit on its repository's remote runs there**, as on GitHub: no commit, a dirty tree, or no repository is
   refused, and a run in the foreground needs its commit pushed already; one in the background waits up to 10 minutes

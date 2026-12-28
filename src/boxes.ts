@@ -55,14 +55,19 @@ export interface Plan {
   boxes?: number;
   /** The sizes there are (`SIZE`), the provider's own first: with none said, there is no choice. */
   sizes?: readonly string[];
+  /** Whether it is a paid one, where that makes a box another. */
+  isPaid?: boolean;
 }
 
 export interface Boxes {
   /** Why boxes can't be made now (no `instabox`, nobody signed in), or nothing when they can. */
   ready(): Promise<string | undefined>;
   plan(): Promise<Plan>;
-  /** Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. Of `size`, if any. */
-  create(name: string, job: string, deleteAfter: string, size?: string): Promise<string>;
+  /**
+   * Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. Of `size`, if any. `plan`:
+   * what was said of it last.
+   */
+  create(name: string, job: string, deleteAfter: string, size?: string, plan?: Plan): Promise<string>;
   /** The boxes tagged with a job. */
   tagged(job: string): Promise<string[]>;
   /** A box's job (the one it is tagged with, if any) and state (`running`, `stopped`…), or `null` when there is none. */
@@ -649,7 +654,7 @@ export class BoxTarget implements Target {
       let box: string;
       if (this.#stopped) throw new Error("the agent is stopping");
       try {
-        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, this.size);
+        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, this.size, this.#plan);
       } catch (error) {
         // It may have made one all the same (an answer lost): none is left behind.
         const swept = await this.#sweep(job.id).then(

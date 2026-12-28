@@ -101,7 +101,7 @@ Teammates without Instabox aren't affected: their machines skip it.
 | --- | --- |
 | **Jobs at once** | What your plan allows: 1 on the free plan, 100 on Pro. A box you made by hand takes one of them. `max_jobs` can lower it for a project. So can you, for all your projects (`towerline config set most.instabox 5`), since 0.33.0. |
 | **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
-| **Cost** | Nothing on the free plan. Pro is $20 a month, which includes $20 of use: $0.004 an hour for each vCPU, and $0.00225 for each GiB of memory. |
+| **Cost** | Nothing on the free plan. Pro is $20 a month, which includes $20 of use: $0.004 an hour for each vCPU, and $0.00225 for each GiB of memory. A box is deleted once its job ended. When your computer sleeps by then, the box waits for it with the job's log, for some two hours at most, and that counts as use. |
 | **System** | Linux on x64 (Debian). A `macos-*` job never goes there. |
 | **Tools** | [The versions your setup steps ask for](/docs/targets/cloud-jobs#the-tools-a-job-gets), since 0.30.0. Before, the box's own. |
 | **Shared folder** | A job doesn't get it. On a paid plan, Instabox gives every box your workspace's [volume](https://instabox.sh/docs/machines/volume), at `/insta_volume`, and has no way to leave it out. Since 0.34.0, Towerline takes it off the box before anything of your commit is there, and Instabox's own program with it. A job doesn't run on a box where that fails, and its log says so. Before 0.34.0, a job could read and change what you keep there. |

@@ -42,10 +42,10 @@ export const folderOff = (
   root = "",
 ) => `there() { awk '$2 ~ "^${root}/insta_" || $3 ~ /^fuse\\.(volume|drive)$/ { print $2 }' ${root}/proc/mounts; }
 program='[/]instabox (volume|drive) '
-sudo -n rm -f ${root}/usr/local/bin/instabox
 gone=0
 for _ in $(seq 1 50); do
-  if [ -z "$(there)" ] && ! pgrep -f "$program" >/dev/null; then
+  sudo -n rm -f ${root}/usr/local/bin/instabox
+  if [ ! -e ${root}/usr/local/bin/instabox ] && [ -z "$(there)" ] && ! pgrep -f "$program" >/dev/null; then
     gone=$(( gone + 1 ))
     [ "$gone" -lt 3 ] || break
   else
@@ -120,8 +120,6 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
     const ends = REFUSED[error.code] === true && !(error.code === "no_capacity" && error.retryable === false);
     return new StartRefused(failure("create", said).message, { afterMs: waitOf(error.retryAfterSeconds), ends });
   };
-  /** Whether its plan is a paid one, as it said last. */
-  let isPaid = false;
   return {
     async ready() {
       const said = await exec(["instabox", "whoami", "--json"]);
@@ -136,16 +134,16 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
       const its = Object(parse(whoami.out)) as { org?: { tier?: unknown }; plans?: unknown; allowedSpecs?: unknown };
       const { org, plans } = its;
       const sizes = sizesIn(its.allowedSpecs);
-      isPaid = typeof org?.tier === "string" && org.tier !== "free";
       // `usage` says how many boxes there may be, stopped ones too; the plans, how many may run. Neither says 0 for none.
       const plan = Array.isArray(plans) ? plans.find((one) => one?.tier === org?.tier) : undefined;
       const known = [limits?.maxMachines, plan?.maxRunning].filter((n) => Number.isInteger(n) && n >= 1);
       return {
         ...(known.length === 0 ? {} : { boxes: Math.min(...known) }),
         ...(sizes === undefined ? {} : { sizes }),
+        ...(typeof org?.tier === "string" ? { isPaid: org.tier !== "free" } : {}),
       };
     },
-    async create(name, job, deleteAfter, size) {
+    async create(name, job, deleteAfter, size, plan) {
       const [, processors, gb] = SIZE.exec(size ?? "") ?? [];
       const said = await cli([
         "create",
@@ -154,8 +152,8 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
         "--no-vault",
         "--secrets",
         "none",
-        // The watchdog ends one that nobody asks after, so it never has to pause. The free plan has no choice of that.
-        ...(isPaid ? ["--auto-suspend", "0"] : []),
+        // It never pauses by itself (docs/plan/boxes.md). The free plan has no choice of that.
+        ...(plan?.isPaid === true ? ["--auto-suspend", "0"] : []),
         "--delete-after",
         deleteAfter,
         ...(processors === undefined ? [] : ["--vcpus", processors, "--mem-mib", String(Number(gb) * MIB)]),

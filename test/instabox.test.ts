@@ -21,6 +21,7 @@ import {
   JOB_TAG,
   mirrorCommits,
   NoBox,
+  type Plan,
   statusScript,
 } from "../src/boxes.ts";
 import { gitWith } from "../src/checkout.ts";
@@ -182,9 +183,9 @@ describe("the instabox CLI", () => {
     const made = async (tier?: unknown) => {
       const whoami = { code: 0, out: { org: { tier } } };
       const { boxes, asked } = fake({ usage: { code: 0, out: {} }, whoami, create: { code: 0, out: { id: "m_1" } } });
-      await boxes.plan();
+      const plan = await boxes.plan();
       asked.length = 0;
-      await boxes.create("tl-j1", "j1", "3h");
+      await boxes.create("tl-j1", "j1", "3h", undefined, plan);
       return asked[0]?.join(" ").includes(" --auto-suspend 0 --delete-after 3h ");
     };
     expect([await made("pro"), await made("team")]).toEqual([true, true]);
@@ -545,8 +546,8 @@ function fakeBoxes() {
       failing("plan");
       return { boxes: 1 };
     },
-    async create(name, job, _, size) {
-      asked.push(`create ${name} ${job}${size === undefined ? "" : ` ${size}`}`);
+    async create(name, job, _, size, plan) {
+      asked.push(`create ${name} ${job}${size === undefined ? "" : ` ${size}`}${plan?.isPaid ? " paid" : ""}`);
       failing("create");
       const id = `m_${++made}`;
       boxes.set(id, { job, files: {}, state: "new" });
@@ -764,6 +765,20 @@ describe("the Instabox target", () => {
     fail.plan = new Error("no usage");
     await instabox.check();
     expect(instabox.unavailable()).toBe("Instabox couldn't be asked: no usage");
+  });
+
+  it("makes a box as its plan is, by what that said last", async () => {
+    const { instabox, api, asked } = target();
+    await instabox.start(job());
+    const plans = [{ isPaid: true }, { isPaid: false }];
+    api.plan = async () => plans.shift() as Plan;
+    await instabox.check();
+    await instabox.start(job({ id: "j2" }));
+    await instabox.check();
+    await instabox.start(job({ id: "j3" }));
+    expect(asked.filter((what) => what.startsWith("create"))).toEqual([
+      ...["create tl-j1 j1", "create tl-j2 j2 paid", "create tl-j3 j3"],
+    ]);
   });
 
   it("starts a job on a new box: its commit, its recipe and the script, which runs in the background", async () => {
@@ -1518,10 +1533,12 @@ esac`,
     const stuck = off(disk + folder());
     expect([stuck.code, stuck.out, stuck.left]).toEqual([1, said, disk + folder()]);
     expect(there("insta_volume")).toBe(true);
-    // Nor on one where its user may not.
+    // Nor on one where its user may not, also when the folder isn't there yet: what mounts it is.
     rmSync(join(root, "stuck"));
     writeFileSync(join(root, "refuses"), "");
-    expect(off(disk + folder()).code).toBe(1);
+    writeFileSync(join(root, "usr/local/bin/instabox"), "");
+    expect([off(disk + folder()).code, off(disk).code, off(disk).out]).toEqual([1, 1, said]);
+    expect(there("usr/local/bin/instabox")).toBe(true);
   });
 });
 
