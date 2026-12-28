@@ -8,7 +8,7 @@ import { systemsOf } from "./model.ts";
 import type { Pusher } from "./pushed.ts";
 import { isLimit, mayRun, repositoryNames } from "./repositories.ts";
 import type { Role } from "./role.ts";
-import { MACHINE_NAME } from "./routing.ts";
+import { isCloudflare, MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 import { VERSION } from "./version.ts";
 
@@ -279,6 +279,8 @@ export class Machines {
   check(name: string): void {
     if (!MACHINE_NAME.test(name))
       throw new Error(`a machine's name is 1 to 32 letters, digits and \`-\`: not \`${name}\``);
+    if (isCloudflare(name))
+      throw new Error(`no machine can be called \`${name}\`: \`towerline router\` calls Cloudflare so`);
     if (this.#find(name) !== undefined) {
       throw new Error(`there is a machine called \`${name}\` already: \`towerline machines remove ${name}\` first`);
     }
@@ -330,7 +332,8 @@ export class Machines {
 
   /** `name`, or with a number after it when a machine has it, may join as it, or it is the router's `own`. */
   free(name: string, own = ""): string {
-    const taken = (its: string) => same(own, its) || this.#mayJoin(its) || this.#find(its) !== undefined;
+    const taken = (its: string) =>
+      isCloudflare(its) || same(own, its) || this.#mayJoin(its) || this.#find(its) !== undefined;
     let free = name;
     for (let n = 2; taken(free); n++) free = `${name.slice(0, 31 - `${n}`.length)}-${n}`;
     return free;

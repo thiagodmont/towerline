@@ -116,6 +116,7 @@ describe("a router whose standby is on another of its machines", () => {
     for (const args of [
       ["limit", "phone", REPO],
       ["remove", "phone"],
+      ["remove", "--all"],
     ]) {
       const { code, err } = await towerline(router.p, "machines", ...args);
       expect([code, err]).toEqual([1, expect.stringContaining("`towerline router remove phone` first")]);
@@ -158,7 +159,7 @@ describe("a router whose standby is on another of its machines", () => {
 
   it("is on one of two places at a time, and changes over when its user says so", async () => {
     place.push(FILES);
-    const { router } = await joined();
+    const { router, machine } = await joined();
     keeps(router.p.starter, { address: cloudflare.address, key: KEY });
     const use = (where: string) => towerline(router.p, "router", "use", where);
     expect((await use("phone")).err).toBe(
@@ -170,6 +171,16 @@ describe("a router whose standby is on another of its machines", () => {
     expect((await towerline(router.p, "router")).out).toContain(
       "\nalso set up: one on phone, which `towerline router use phone` changes over to\n",
     );
+    // While its own is put aside, the phone asks none: its user never had it run jobs for the one on Cloudflare.
+    const asks = async () => {
+      const { machines } = JSON.parse((await towerline(router.p, "machines", "--json")).out);
+      return machines.find((its: { name: string }) => its.name === "phone").standby === true;
+    };
+    const told = () => readRouter(machine.p.router)?.standby;
+    await until("the phone to hear of the other", () => told() !== undefined && told()?.cert === undefined);
+    await until("it to say that it asks none", async () => !(await asks()));
+    const { router: its } = JSON.parse((await towerline(machine.p, "agent", "status", "--json")).out).agent;
+    expect(its.standby).toBeUndefined();
     // Nothing starts there: it never heard of a router that was there.
     await Bun.sleep(300);
     expect(existsSync(join(hosting(), "home"))).toBe(false);
@@ -183,6 +194,7 @@ describe("a router whose standby is on another of its machines", () => {
     const kept = JSON.parse(readFileSync(router.p.host, "utf8"));
     expect(at()?.machine).toBe(kept.machine);
     expect((await use("phone")).err).toBe("✓ The standby is the one on phone already\n");
+    await until("the phone to ask its own", asks);
 
     // Neither what is handed over nor a pause is over unsaid.
     expect((await towerline(router.p, "router", "hand-over")).code).toBe(0);

@@ -121,8 +121,8 @@ export class Reads {
 export interface StandbyLinkOptions {
   /** What its router told of its standby; nothing when it told of none, or this machine's user has it ask none. */
   told: () => ToldStandby | undefined;
-  /** Whether its user has it run jobs of that one at all: one that waits for its turn here is begun no more once they don't. */
-  isOn?: () => boolean;
+  /** Whether its user has it run jobs of the one that gave it: a job that waits for its turn here is begun no more once they don't. */
+  isOn?: (from: ToldStandby) => boolean;
   /** Whether its router leaves this machine to it now: it doesn't answer, or lends the pushes. */
   isLeft: () => boolean;
   about: () => About;
@@ -164,7 +164,8 @@ export class StandbyLink {
     const { own, reads, told, isOn } = this.#o;
     const asked = (id: string) => {
       const its = this.#jobs.get(id);
-      if (!isOn()) throw new Refusal("its user has it run nothing more for the standby", "canceled");
+      // By the one that gave it: its router may tell of none meanwhile (paused, or put aside), and waits for this job to end.
+      if (its && !isOn(its.from)) throw new Refusal("its user has it run nothing more for the standby", "canceled");
       // What may run here is as its router says it now, where it still says so.
       return its && { job: its.job, told: (told() ?? its.from).repositories };
     };

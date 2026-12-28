@@ -303,6 +303,11 @@ describe("a machine that its router leaves to the standby", () => {
 
   it("takes no more than it has room for, whatever it is given, and begins none once its user has it run none", async () => {
     let [free, on] = [2, true];
+    const from: ToldStandby[] = [];
+    const isOn = (one: ToldStandby) => {
+      from.push(one);
+      return on;
+    };
     let count = 0;
     says = ({ ask }) =>
       ask === "next"
@@ -313,7 +318,7 @@ describe("a machine that its router leaves to the standby", () => {
       took(job);
       free -= Math.max(1, job.weight);
     };
-    starts({ free: () => free, isOn: () => on });
+    starts({ free: () => free, isOn });
     await until("it to be given many", () => count > 6);
     // The first is more than there is, and those from the fourth on come to no room: one that says it takes none too.
     expect(work.took.map(({ id }) => id)).toEqual(["j2", "j3"]);
@@ -321,7 +326,11 @@ describe("a machine that its router leaves to the standby", () => {
     on = false;
     await side.report("j2", { at: 0, log: "" });
     const signal = new AbortController().signal;
+    // Whoever is in use by then, or none: it is asked of the one that gave the job.
+    const gave = told;
+    told = undefined;
     const why = await side.bundle("j2", "/nowhere/job.bundle", signal).catch((error: Refusal) => error);
+    expect(from).toEqual([gave as ToldStandby]);
     expect([why instanceof Refusal, (why as Refusal).message, (why as Refusal).state]).toEqual([
       ...[true, "its user has it run nothing more for the standby", "canceled"],
     ]);

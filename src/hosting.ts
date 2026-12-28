@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isGone, ownAddresses } from "./address.ts";
@@ -48,6 +49,8 @@ export function celestoKeys(value: unknown): { celesto?: readonly string[] } {
 interface Kept {
   schema: 1;
   hash: string;
+  /** The hash of the key that this machine has at that router: with another, it left that one, and can't be told so by it. */
+  by: string;
   sent: string;
   /** Each that a standby there may have asked with, until this hosting is over: its router may not have heard of one yet. */
   celesto?: readonly string[];
@@ -92,16 +95,18 @@ function readKept(folder: string): Kept | undefined {
   } catch {
     // Said below.
   }
-  const { schema, hash, sent, celesto } = Object(said) as Partial<Kept>;
-  if (schema !== 1 || !/^[0-9a-f]{64}$/.test(String(hash)) || typeof sent !== "string")
+  const { schema, hash, by, sent, celesto } = Object(said) as Partial<Kept>;
+  if (schema !== 1 || ![hash, by].every((one) => /^[0-9a-f]{64}$/.test(String(one))) || typeof sent !== "string")
     throw new Error(
       `\`${file}\` doesn't say for whom: a standby may have left work in that folder, so it isn't deleted`,
     );
-  return { schema, hash: hash as string, sent, ...celestoKeys(celesto) };
+  return { schema, hash: hash as string, by: by as string, sent, ...celestoKeys(celesto) };
 }
 
 /** On the disk by then: a standby has what it says next, and without this file nobody hosts from that folder. */
 const keep = (folder: string, kept: Kept) => writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, true);
+
+const hashOf = (key: string) => createHash("sha256").update(key).digest("hex");
 
 /** Those of `all` that are told, of which there may be only so many: the ones that it has `now` first. */
 export const toldFirst = (now: readonly string[], all: readonly string[]): string[] =>
@@ -239,6 +244,8 @@ export class Hosting {
   #its: Its | undefined;
   /** For whom, as its router said last. */
   #hash: string | undefined;
+  /** This machine's key there, as `Kept` has it. */
+  #by = "";
   /** Why it can't begin, or end. */
   #why: string | undefined;
   /** Whether it is being tried now, though why it couldn't is still said. */
@@ -256,7 +263,7 @@ export class Hosting {
       this.#why = (error as Error).message;
       options.say(`can't host its router's standby: ${this.#why}`);
     }
-    this.#hash = kept?.hash;
+    [this.#hash, this.#by] = [kept?.hash, kept?.by ?? ""];
     // What this machine's agent left as it was ended, with no time for more: nothing, where there is no such folder.
     this.#doing = (existsSync(options.folder) ? endPrograms(join(options.folder, "home")) : Promise.resolve())
       .then(() => {
@@ -278,17 +285,28 @@ export class Hosting {
     return this.#hash;
   }
 
-  /** Its router wants it to host its standby, by the hash of its key; or no more. Nothing, when that is so already. */
-  wants(hash: string | undefined): void {
+  /** Whether the router that it hosts for knows this machine by this key; nothing while it hosts for none. */
+  isBy(key: string): boolean | undefined {
+    return this.#hash === undefined ? undefined : this.#by === hashOf(key);
+  }
+
+  /**
+   * Its router wants it to host its standby, by the hash of its key, and knows this machine by `key`; or no more. Nothing, when that
+   * is so already.
+   */
+  wants(hash: string, key: string): void;
+  wants(hash: undefined): void;
+  wants(hash: string | undefined, key = ""): void {
     // Asked for again as it is tried, nothing more is done.
     if (hash === this.#hash && (this.#its !== undefined || this.#why === undefined || this.#tries)) return;
     // Why another one's couldn't begin is nothing of this one's.
     const isOther = hash !== this.#hash;
     if (isOther) this.#why = undefined;
-    this.#hash = hash;
+    const by = hash === undefined ? "" : hashOf(key);
+    [this.#hash, this.#by] = [hash, by];
     this.#tries = true;
     this.#doing = this.#doing
-      .then(() => this.#changes(hash))
+      .then(() => this.#changes(hash, by))
       .catch((error) => {
         if (hash === this.#hash) this.#cant(error);
       });
@@ -296,7 +314,7 @@ export class Hosting {
     if (isOther) this.#o.changed?.();
   }
 
-  async #changes(hash: string | undefined): Promise<void> {
+  async #changes(hash: string | undefined, by: string): Promise<void> {
     // Another is to be tried after this one.
     if (hash !== this.#hash) return;
     await this.#ends();
@@ -312,7 +330,7 @@ export class Hosting {
       return;
     }
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const kept: Kept = { schema: 1, hash, sent: crypto.randomUUID() };
+    const kept: Kept = { schema: 1, hash, by, sent: crypto.randomUUID() };
     keep(folder, kept);
     this.#begins(kept);
   }

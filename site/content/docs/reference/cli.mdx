@@ -441,7 +441,7 @@ towerline machines remove --all
 
 `rename` gives a machine another name, this one too (`name` in `config.json`), on the router and while it runs jobs. Its key and what it may do stay. A job that started before keeps the old name. Since 0.22.0.
 
-`remove` ends that machine's key, and any unused code it could join with: it can't connect again until you add it again. With `--all` (since 0.22.0), it ends every key and unused code, and makes this machine a new certificate.
+`remove` ends that machine's key, and any unused code it could join with: it can't connect again until you add it again. With `--all` (since 0.22.0), it ends every key and unused code, and makes this machine a new certificate. While one of them hosts your [standby](/docs/guides/standby#on-a-machine-of-yours), remove that first: `towerline router remove phone`.
 
 With `--may-push`, what you push from that machine runs on this one's queue. It lets that machine choose what runs on this one, on its other runners and on its clouds: see [Push from another machine](/docs/targets/machine#push-from-another-machine). To change it later, remove the machine and add it again.
 

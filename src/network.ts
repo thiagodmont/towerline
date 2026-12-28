@@ -15,7 +15,7 @@ import { codeText, MOST_ADDRESSES } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import { answerFinds, answerRunners } from "./find.ts";
 import { gatewayOf, readHome, systemAsks, writeHome } from "./home.ts";
-import type { Hosted } from "./hosted.ts";
+import { type Hosted, nameOfHost } from "./hosted.ts";
 import type { Hosting } from "./hosting.ts";
 import { labelsText } from "./labels.ts";
 import {
@@ -51,7 +51,7 @@ import type { StandbyJobs } from "./standbyjobs.ts";
 import type { StandbyLink, StandbyLinkOptions, StandbyState } from "./standbylink.ts";
 import { Strangers } from "./strangers.ts";
 import { tailscaleName } from "./tailnames.ts";
-import { type There, toldTo } from "./toldstandby.ts";
+import { type There, type ToldStandby, toldTo } from "./toldstandby.ts";
 
 const GONE = "this machine doesn't have that address now (`towerline config set listen` finds those it has)";
 
@@ -201,9 +201,7 @@ export class Network {
   readonly #ofStandby: StandbyJobs["ask"] | undefined;
   readonly #asking: (its: AsksStandby) => StandbyLink;
   readonly #hosted: Hosted | undefined;
-  /** The key that its router knows this machine by, as it was read last. */
-  #joined: string | undefined;
-  readonly #hosting: Pick<Hosting, "said" | "wants" | "stop"> | undefined;
+  readonly #hosting: Pick<Hosting, "isBy" | "said" | "wants" | "stop"> | undefined;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
   #config: NetworkConfig = {};
@@ -260,7 +258,7 @@ export class Network {
     standby?: () => There;
     /** Which of its machines hosts this router's standby; and the standby that this machine hosts for its own router. */
     hosted?: Hosted;
-    hosting?: Pick<Hosting, "said" | "wants" | "stop">;
+    hosting?: Pick<Hosting, "isBy" | "said" | "wants" | "stop">;
     /** Where others may reach this machine (`ownAddresses`). */
     addresses?: () => Promise<string[]>;
     /** What Tailscale calls this machine, whose address there is this one (`tailscaleName`). */
@@ -346,17 +344,14 @@ export class Network {
     }
     this.#onLabels();
     if (before.listen !== listen) await this.#relisten(chosen);
-    // The router that it leaves can't say that its standby isn't wanted here any more; and with none, none is. One that it joined
-    // again knows it by another key, as another at the same address does.
-    const key = router === undefined ? undefined : readRouter(this.#p.router)?.key;
-    const isAnother = key !== undefined && this.#joined !== undefined && this.#joined !== key;
-    if (router === undefined || isAnother) this.#hosting?.wants(undefined);
-    this.#joined = router === undefined ? undefined : (key ?? this.#joined);
-    if (before.router !== router || again) {
-      await this.#unlink();
-      const kept = readRouter(this.#p.router);
-      if (router !== undefined && kept?.address === router) this.#connect(kept);
-    }
+    const isOther = before.router !== router || again;
+    if (isOther) await this.#unlink();
+    // The router that it left, now or while no agent ran here, can't say that its standby isn't wanted here any more; and with none,
+    // none is. One that it joined again knows it by another key, as another at the same address does.
+    const kept = router === undefined ? undefined : readRouter(this.#p.router);
+    if (router === undefined || (kept !== undefined && this.#hosting?.isBy(kept.key) === false))
+      this.#hosting?.wants(undefined);
+    if (isOther && router !== undefined && kept?.address === router) this.#connect(kept);
   }
 
   /**
@@ -379,8 +374,24 @@ export class Network {
     return this.#config.router === undefined ? (this.#config.labels ?? []) : this.#said;
   }
 
-  /** Whether this machine asks its router's standby for jobs too: as its settings say, and when that one is on this machine. */
+  /**
+   * Whether this machine asks its router's standby for jobs too: as its settings say, and when that one is on this machine, which it
+   * is until its router tells of another.
+   */
   get asksStandby(): boolean {
+    const told = this.#link?.router.standby;
+    return this.#asksThat(told) || (told === undefined && this.#hearsOfStandby);
+  }
+
+  /** Whether it asks that one, which its router told it of: without the setting, only the one that it hosts itself. */
+  #asksThat(standby: ToldStandby | undefined): boolean {
+    if (this.#config.router === undefined) return false;
+    const { cert = "" } = this.#hosting?.said ?? {};
+    return this.#config.standby === true || (cert !== "" && standby?.cert === cert);
+  }
+
+  /** Whether it has its router say which standby is in use: also while it hosts one, which may be that one. */
+  get #hearsOfStandby(): boolean {
     return (this.#config.standby === true || this.#hosting?.said !== undefined) && this.#config.router !== undefined;
   }
 
@@ -397,8 +408,8 @@ export class Network {
     };
     const standby = this.#asking({
       ...{ name, free, labels: () => router.labels ?? [] },
-      told: () => (this.asksStandby ? router.standby : undefined),
-      isOn: () => this.asksStandby,
+      told: () => (this.#asksThat(router.standby) ? router.standby : undefined),
+      isOn: (from) => this.#asksThat(from),
       isLeft: () => {
         const { connected, why, lent, paused } = link.state;
         return paused !== true && (connected ? lent === true : why !== "connecting");
@@ -409,7 +420,7 @@ export class Network {
       about: () => this.#about(),
       say: this.#say,
       work: { ask: () => ({ free: free(), jobs: worker.jobs }), take: (job) => worker.take(job) },
-      asksStandby: () => this.asksStandby,
+      asksStandby: () => this.#hearsOfStandby,
       ...(this.#hosting === undefined ? {} : { hosting: this.#hosting }),
       kept: ({ name, addresses, mayPush, labels, standby, paused }) => {
         // Not one that was left meanwhile.
@@ -1075,19 +1086,31 @@ export class Network {
 
   /**
    * Forgets every machine, and has a certificate of its own made anew: one that kept the old one, or a copy of this
-   * router's files, passes for nothing here. Says which there were.
+   * router's files, passes for nothing here. Says which there were, and which of them may not have heard that they host no standby
+   * any more (`away`). Throws while one hosts this router's: it would go on with that by itself, and take no other certificate for
+   * its router's.
    */
-  async removeAll(): Promise<string[]> {
+  async removeAll(): Promise<{ removed: string[]; away: string[] }> {
     const { router } = this.#config;
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: it has no machines of its own`);
+    const host = this.#hosted?.state;
+    if (host !== undefined) {
+      const name = nameOfHost(host.machine, (id) => this.nameOf(id));
+      const on = name.includes(" ") ? `'${name}'` : name;
+      throw new Error(
+        `${name} hosts this machine's standby, and would go on with it: \`towerline router remove ${on}\` first`,
+      );
+    }
+    // One that went a moment ago is said to be connected still.
+    const hears = ({ name, connected }: MachineView) => connected && !this.#hosted?.mayHost(this.standbyId(name));
+    const away = this.machines().flatMap((its) => (hears(its) ? [] : [its.name]));
     // The machines first: whatever fails after, their keys open nothing.
     const names = this.#known().removeAll();
-    this.#hosted?.ends();
     for (const name of names) this.#work.removed(name);
     this.#certificate = newCertificate(this.#p.certificate);
     await this.#relisten();
     this.#say(`every machine was removed (${names.join(", ") || "there was none"}): this one has a new certificate`);
-    return names;
+    return { removed: names, away };
   }
 
   async stop(): Promise<void> {

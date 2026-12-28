@@ -726,7 +726,7 @@ export async function machines(
       Limited &
       Labelled &
       SlotsSaid &
-      Paused & { removed: string[]; error?: string };
+      Paused & { removed: string[]; away?: string[]; error?: string };
     // One from before codes answers with a line, or has no such path, or wants a name.
     // One from before limits makes a code with none: it is said nowhere, so no machine joins with it.
     const before =
@@ -756,10 +756,14 @@ export async function machines(
     else if (what === "resume") io.err(`✓ ${said.name} gets jobs again\n`);
     else if (what === "rename") io.err(`✓ ${name} is ${rest[0]} now\n`);
     else if (all) {
-      const { removed } = said;
+      const { removed, away = [] } = said;
       const those =
         removed.length === 0 ? "there was no machine to remove" : `${removed.join(", ")} may connect no more`;
       io.err(`towerline machines: ${those}. This one has a new certificate: add again those you keep\n`);
+      if (away.length > 0)
+        io.err(
+          `towerline machines: ${away.join(", ")} may not have heard of it. One that hosted a standby of this machine's before may have it still: \`towerline config unset router\` there ends that, with its agent running\n`,
+        );
     } else io.err(`towerline machines: ${name} may connect no more\n`);
     return EXIT.ok;
   } catch (error) {

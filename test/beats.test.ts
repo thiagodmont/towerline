@@ -1065,6 +1065,9 @@ describe("what a starter answers over the web", () => {
     for (const path of ["/", "/beat", "/parcels", "/parcels/../state", "/parcels/w1/logs/a.b", "/parcels/w1/other/j1"])
       expect([path, await ask(path)]).toEqual([path, nothing]);
     expect(await ask("/parcels/w1", post(""))).toEqual(nothing);
+    // Nor with a `Host` that is no name, as only a stranger says.
+    const strange = await api({ url: "http://a b%%[/beat", method: "GET", headers: new Headers() } as Request);
+    expect([strange.status, await strange.text()]).toEqual(nothing);
     expect(() => starterApi(starter, KEY)).toThrow("the hash");
   });
 

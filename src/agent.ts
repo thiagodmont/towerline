@@ -1876,7 +1876,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/machines/remove") {
     if (method !== "POST") return notAllowed("POST");
     try {
-      return json(200, { removed: await ctx.network.removeAll() });
+      return json(200, await ctx.network.removeAll());
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }

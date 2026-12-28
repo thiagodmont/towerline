@@ -76,6 +76,8 @@ export class Hosted {
   #said: Hosts | "nothing" | undefined;
   /** Why that couldn't be kept. */
   #cant: string | undefined;
+  /** The machines that said last that they host one: also one that is to no more, until it says so. */
+  readonly #hosts = new Set<string>();
 
   constructor(options: HostedOptions) {
     this.#o = options;
@@ -131,6 +133,8 @@ export class Hosted {
 
   /** A machine asked, and said this of what it hosts. */
   hears(id: string | undefined, said: unknown): void {
+    if (id !== undefined && isObject(said)) this.#hosts.add(id);
+    else if (id !== undefined) this.#hosts.delete(id);
     const kept = this.#kept;
     if (kept === undefined || id !== kept.machine) return;
     const its = said === undefined ? "nothing" : parseHosts(said);
@@ -146,6 +150,11 @@ export class Hosted {
       if (this.#cant !== why) this.#o.say(`the machine that hosts its standby: ${why}`);
       this.#cant = why;
     }
+  }
+
+  /** Whether a machine may host one still, by what it said last. */
+  mayHost(id: string | undefined): boolean {
+    return id !== undefined && this.#hosts.has(id);
   }
 
   /** Keeps where the starter there is, when that is news. */
