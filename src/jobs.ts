@@ -318,7 +318,7 @@ async function containerPlaces(
   const none =
     options.onMachine === undefined
       ? "none of your other machines can make one now"
-      : `${options.onMachine} can't make one`;
+      : (known?.find((k) => k.name === MACHINE)?.unavailable ?? `${options.onMachine} can't make one`);
   const why = here ?? (own.includes(MACHINE) && !theirs ? none : undefined);
   if (able.length === 0) return `${key} needs a container, and ${why}: it never runs without`;
   return { places: able, ...(here === undefined ? {} : { why: here }) };

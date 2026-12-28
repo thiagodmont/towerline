@@ -2162,6 +2162,7 @@ sets:
   checks/where: { run: 'echo on $TOWERLINE_TARGET', targets: [here], runs-on: ${HERE} }
   checks/mine: { run: 'echo never' }
   checks/gpu: { run: 'echo never', labels: [gpu] }
+  checks/boxed: { run: 'echo never', container: 'node:24' }
 `,
     );
     const git = (...args: string[]) => {
@@ -2174,7 +2175,11 @@ sets:
     git("remote", "add", "origin", join(root, "origin.git"));
     git("push", "-q", "origin", "main");
     const mac = await router({ slots: 1 });
-    await runner({ slots: 1 });
+    // No engine for containers there, whatever this computer has.
+    const bin = join(root, "no-engine");
+    mkdirSync(bin);
+    for (const name of ["docker", "container"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await runner({ slots: 1, env: { ...env, PATH: `${bin}:${PATH}` } });
     const { code: its_ } = (await post("mac", "/v1/machines", { name: "nas" })) as { code: string };
     machine("nas", { slots: 4 });
     await post("nas", "/v1/config", { router: its_ });
@@ -2214,6 +2219,14 @@ sets:
     const ls = JSON.parse((await towerline(["ls", "--json"])).out).targets as { name: string; queued: object[] }[];
     expect(ls.find((t) => t.name === "machine")?.queued).toMatchObject([{ id: next.id, onMachine: "phone" }]);
     expect((await towerline(["ls"])).out).toMatch(/ waiting +web › ci\/next .*, 1st in line for phone /);
+    const { origin, hash } = new URL(((await post("mac", "/v1/dashboard", {})) as { url: string }).url);
+    for (const [at, words] of [
+      ["runs", "Waits for phone<"],
+      [`runs/${next.id}`, "waits for phone<"],
+    ]) {
+      const page = await fetch(`${origin}/api/${at}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } });
+      expect(await page.text()).toContain(words as string);
+    }
     // Its name is another's to have now: what waits for it follows, and so does what is run again.
     expect((await towerline(["machines", "rename", "phone", "pixel"])).code).toBe(0);
     writeFileSync(go, "");
@@ -2254,6 +2267,12 @@ sets:
       code: 2,
       err: expect.stringMatching(/nas may not run .*origin.* \(`towerline machines limit` changes that\)/),
     });
+    // Why it can't make a container is its limit first: that is what is to be changed.
+    const boxed = (name: string) => towerline(["run", "--job", "checks/boxed", "--on", name]);
+    expect((await boxed("nas")).err).toMatch(/ needs a container, and nas may not run .*: it never runs without\n/);
+    expect((await boxed("pixel")).err).toContain(
+      " needs a container, and pixel can't make one: it never runs without\n",
+    );
     // What it lacks is said of it, though the other one has it.
     expect((await towerline(["machines", "label", "nas", "gpu"])).code).toBe(0);
     expect(await towerline(["run", "--job", "checks/gpu", "--on", "pixel"])).toMatchObject({
