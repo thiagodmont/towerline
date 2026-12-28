@@ -26,7 +26,7 @@ router and itself: which others that one has isn't known there. When `config.jso
 until the pushes are taken back, with the names of the projects that the standby doesn't hear. "Take them back" takes its place, and
 doesn't ask. What it does: docs/plan/hand-over.md.
 
-- **The words are "It has your new pushes … 4 jobs run there, 2 wait"**, not the mockup's "It routes now … 2 wait for this Mac":
+- **The words are "It has your new pushes … 4 jobs run there, 2 wait"**, not the mockup's "It routes now … 2 wait for" the computer:
   the queue is still this computer's, and a job there may wait for a cloud too.
 - **One that is refused says why, and the question stays**, through a refresh, also once the page knows that it can't be: it says why
   itself then, for as long as that is so. The keyboard goes to what took the button's place.

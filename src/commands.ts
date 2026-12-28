@@ -739,7 +739,7 @@ export async function machines(
     if (list) io.out(what === "--json" ? `${JSON.stringify(said)}\n` : machinesText(said, now()));
     else if (what === "add") {
       const watched = sys.terminal("stdout");
-      const { before, after } = addedText(name, mayPush, said, sys.platform, watched);
+      const { before, after } = addedText(name, mayPush, said, watched);
       io.err(before);
       io.out(`${watched ? "  " : ""}towerline join ${said.code}\n`);
       io.err(after);
@@ -851,15 +851,13 @@ function addedText(
   name: string | undefined,
   mayPush: boolean,
   { version, listening, tailscale, projects, ...called }: Added,
-  platform: string,
   watched: boolean,
 ) {
   const names = namesToJoin(called);
-  const here = platform === "darwin" ? "This Mac" : "This machine";
   const on =
     listening === undefined
       ? ""
-      : `${here} now listens on ${inWords(listening)} (found by itself; \`towerline config unset listen\` turns it off).\n\n`;
+      : `This machine now listens on ${inWords(listening)} (found by itself; \`towerline config unset listen\` turns it off).\n\n`;
   const runs = projects ? `runs only ${projects.map((one) => printable(shownRepository(one))).join(", ")}, and ` : "";
   // What it pushes runs here, as this user: no limit holds that.
   const pushes = projects ? "of those, which can read what this one can" : "";

@@ -51,7 +51,7 @@ const part = (text: string, name: string) => {
 describe("the page that sets a standby up on Cloudflare", () => {
   const none: RouterView = { ...routed, standby: null, keys: null };
   const page = (more: Partial<CloudflareView> = {}, typed?: string, router = none) =>
-    setUpPage(view(more), router, "this Mac", typed).text;
+    setUpPage(view(more), router, typed).text;
 
   it("has the same parts whatever they say, so that each is put in place alone", () => {
     const parts = (text: string) => [...text.matchAll(/data-part="([a-z-]+)"/g)].map(([, name]) => name);
@@ -110,7 +110,10 @@ describe("the page that sets a standby up on Cloudflare", () => {
     expect(words(asks)).toContain(
       "Commit statuses (read and write) and Actions (read and write), and lives for 366 days.",
     );
-    expect(words(asks)).toContain("the pushes of labs/site wait for this Mac.");
+    expect(words(asks)).toContain("the pushes of labs/site wait for this machine.");
+    // What it costs is each one's own: where that is said, and no amount.
+    expect(words(page())).toMatch(/Cloudflare charges for the time that the container is there: their prices/);
+    expect(words(page())).not.toContain("$");
     expect(words(part(page({ ...found, starts: false }), "token"))).not.toContain("Actions");
     // Its field is no password's, which a browser would offer to keep.
     expect(asks).toMatch(/<input id="token-key" name="key" class="name secret" type="text"[^>]*autocomplete="off"/);
@@ -185,7 +188,7 @@ describe("the page that sets a standby up on Cloudflare", () => {
     expect(not).toContain('<button class="b" name="seen">Back to the keys</button>');
     // One that is there already is changed on the Router page.
     const there = page({}, undefined, routed);
-    expect(words(part(there, "work"))).toContain("This Mac has a standby already. To the Router page");
+    expect(words(part(there, "work"))).toContain("This machine has a standby already. To the Router page");
     expect(there.match(/<(section|form)[^>]* hidden>/g)?.length).toBe(6);
   });
 });
@@ -235,7 +238,7 @@ describe("a standby on Cloudflare, on the Router page", () => {
     expect(rows).toEqual([
       "GitHub token ends in •••• 9Qf2 Works for web and api. Ends in 200 d. Replace",
       `Instabox ends in •••• 7f3a Sent ${clock(now - DAY)} Replace Remove`,
-      "Boat - None: a job that runs only there waits for this Mac Add",
+      "Boat - None: a job that runs only there waits for this machine Add",
     ]);
     expect(there()).toContain(
       '<a class="act" href="#/router?there=boat&amp;do=replace" aria-label="Add the Boat key there">Add</a>',

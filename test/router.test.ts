@@ -9,6 +9,7 @@ import type { RouterView, StandbyView } from "../src/beats.ts";
 import { checkoutsOf, REPOSITORY_FILE, withoutGitEnv } from "../src/checkout.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { ownName } from "../src/machines.ts";
 import { paths } from "../src/paths.ts";
 import { routerText } from "../src/router.ts";
 import { Keys, SavedKeys } from "../src/savedkeys.ts";
@@ -146,7 +147,7 @@ describe("towerline router", () => {
     starts();
     const client = new AgentClient(paths(dir).socket);
     const says = async () => ((await (await client.request("GET", "/v1/agent")).json()) as AgentInfo).standby;
-    const ready = { on: null, takes: true, paused: false, is: "ready" as const };
+    const ready = { of: ownName({}), on: null, takes: true, paused: false, is: "ready" as const };
     const rest = { since: null, why: null, short: 0, tokenEnds: null, lent: null, jobs: null };
     await until("the pushes to be its", async () => (await says())?.takes === true);
     expect(await says()).toEqual({ ...ready, ...rest });

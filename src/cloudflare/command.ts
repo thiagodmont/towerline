@@ -17,6 +17,7 @@ import {
   type Key,
   keysWith,
   lookAt,
+  PRICES,
   removeAll,
   removeKey,
   type SetUpOptions,
@@ -219,6 +220,7 @@ function plan({ account, worker, isNew, view, names }: Plan): string {
       ? "It hears no push with the GitHub token that it has, as that was tried last"
       : `It hears the pushes of ${view.hears.map(({ repo }) => slugOf(repo)).join(", ")}`,
     ...view.missing.map(({ project, why }) => `  not those of ${printable(project)}: ${printable(why)}`),
-    "It needs Cloudflare's Workers Paid plan ($5 a month). Away 12 hours a day, it costs about $4 a month more, by their price list",
+    "It needs Cloudflare's Workers Paid plan. Beyond what that includes, they charge for the time that the container is there:",
+    `  ${PRICES}`,
   ].join("\n");
 }

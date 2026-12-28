@@ -25,6 +25,8 @@ struct LsView: Decodable {
   let back: Back?
 
   struct Standby: Decodable {
+    /// Whose it is: this machine, by its name; nil before 0.33.0.
+    let of: String?
     /// Where it is ("Cloudflare"); nil when that isn't known.
     let on: String?
     /// Whether what is pushed is this machine's now.
@@ -358,7 +360,7 @@ func entries(of shown: Shown, now: Double, unansweredSince: Double? = nil) -> [E
       list += toComeLines(toCome)
     }
     if let pushed = view.pushed { list += pushedLines(pushed, now: now) }
-    if let back = view.back { list += backLines(back, now: now) }
+    if let back = view.back { list += backLines(back, of: machineName(view.standby), now: now) }
     if let recent = view.recent, !recent.isEmpty {
       list.append(.separator)
       list.append(.info("Lately"))
@@ -375,9 +377,14 @@ func entries(of shown: Shown, now: Double, unansweredSince: Double? = nil) -> [E
 /// How many of the jobs that a standby ran are named: the dashboard has them all.
 let namedBack = 3
 
-/// What the standby did while this Mac was away: what didn't pass first, as the CLI has it.
-func backLines(_ back: LsView.Back, now: Double) -> [Entry] {
-  var lines: [Entry] = [.separator, .info("While this Mac was away, for \(about(back.at - back.since))")]
+/// This machine by its name, as the CLI says it with its standby.
+func machineName(_ standby: LsView.Standby?) -> String {
+  standby?.of.map { printable($0, max: 40) } ?? "this machine"
+}
+
+/// What the standby did while this machine was away: what didn't pass first, as the CLI has it.
+func backLines(_ back: LsView.Back, of name: String, now: Double) -> [Entry] {
+  var lines: [Entry] = [.separator, .info("While \(name) was away, for \(about(back.at - back.since))")]
   let named = back.jobs.prefix(namedBack)
   lines += named.map { .job(endedRow($0, now: now)) }
   if back.ended > named.count { lines.append(.more(back.ended - named.count)) }
@@ -389,6 +396,7 @@ let tokenSoon: Double = 14 * 86_400_000
 
 /// Whose what is pushed is now, and how the standby is.
 func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
+  let name = machineName(its)
   let place = its.on.map { " on \(printable($0, max: 40))" } ?? ""
   if !its.takes, its.is == "there", its.why == nil {
     let there = { "\(place.isEmpty ? "There" : "On \(place.dropFirst(4))") for \(about(now - $0))" }
@@ -397,12 +405,12 @@ func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
       detail = "\(there(lent)), as you asked\(its.jobs.map { ": \(jobsThere($0))" } ?? "")\(tokenText(its, now: now))"
     } else {
       let since = its.since.map { "\(there($0)). " } ?? ""
-      detail = "\(since)This Mac takes them back in a minute\(tokenText(its, now: now))"
+      detail = "\(since)\(its.of == nil ? "This machine" : name) takes them back in a minute\(tokenText(its, now: now))"
     }
     return StandbyRow(title: "Your pushes: the standby", detail: detail, paused: its.paused)
   }
   let why = its.why.map { printable($0) }
-  // Lent to it, they are this Mac's again only when its starter doesn't answer.
+  // Lent to it, they are this machine's again only when its starter doesn't answer.
   let isLent = its.lent != nil && !its.takes && its.is != "silent"
   var how: String
   switch its.is {
@@ -415,7 +423,7 @@ func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
   default: how = printable(its.is, max: 20)
   }
   how += tokenText(its, now: now)
-  let whose = its.takes ? "this Mac" : "\(isLent ? "the standby" : "this Mac")\(its.is == "there" && isLent ? "" : ", in a moment")"
+  let whose = its.takes ? name : "\(isLent ? "the standby" : name)\(its.is == "there" && isLent ? "" : ", in a moment")"
   return StandbyRow(title: "Your pushes: \(whose)", detail: "Standby\(place): \(how)", paused: its.paused)
 }
 

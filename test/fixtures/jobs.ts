@@ -324,7 +324,7 @@ export const routed: RouterView = {
 export const standbyInfo: AgentInfo = {
   ...info,
   ...{ running: 0, queued: 0 },
-  standby: lsStandby(routed.standby as NonNullable<RouterView["standby"]>, true, 0),
+  standby: lsStandby(routed.standby as NonNullable<RouterView["standby"]>, true, 0, "mac"),
 };
 const HOUR = 3600_000;
 export const back: BackJobs = {
