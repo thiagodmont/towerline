@@ -6,6 +6,7 @@ import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
 import { cli, cloudTargets, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { CloudSettings, sizeText } from "../src/clouds.ts";
+import type { MachinesView } from "../src/machines.ts";
 import type { Job, JobRequest, Target } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { Queue } from "../src/queue.ts";
@@ -72,7 +73,10 @@ class Cloud implements Target {
   get room() {
     return Math.min(this.limit() ?? this.plan, this.plan);
   }
+  /** What each check waits for. */
+  checks: Promise<void> | undefined;
   async check() {
+    await this.checks;
     this.asked.push("check");
   }
   unavailable() {
@@ -231,6 +235,20 @@ describe("a cloud that is turned on and off as the agent runs", () => {
     // Changed by hand, it counts once the agent is started again.
     writeFileSync(paths(dir).config, '{"targets": ["boat", "instabox"], "most": {"boat": 1}}');
     expect((await config()).err).toContain("`towerline agent restart`");
+  });
+
+  it("undoes nothing that is changed while it is looked at", async () => {
+    await start({ targets: ["boat"] });
+    const looked = Promise.withResolvers<void>();
+    instabox.checks = looked.promise;
+    const client = new AgentClient(paths(dir).socket);
+    const on = client.request("POST", "/v1/config", { targets: ["boat", "instabox"] });
+    await until(() => file().targets.length === 2);
+    expect((await client.request("POST", "/v1/config", { labels: ["chrome"], most: { boat: 1 } })).status).toBe(200);
+    looked.resolve();
+    expect((await on).status).toBe(200);
+    const { machines } = (await (await client.request("GET", "/v1/machines")).json()) as MachinesView;
+    expect([machines[0]?.labels, boat.room, instabox.room]).toEqual([["chrome"], 1, 5]);
   });
 
   it("is said to be the variable's to turn on, where the agent was started with one", async () => {

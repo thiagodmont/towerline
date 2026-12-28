@@ -186,7 +186,8 @@ machine's, in `config.json`. Until 0.33.0 the agent read the first as it started
   `allowedSpecs`). Another is refused as it is set, and a plan that loses it makes the cloud say so before any job is sent there.
   Instabox alone has it: Celesto has one size, and Boat's sizes couldn't be tried without a paid plan.
 - **A standby goes by the same**: its router says which are on with each beat, and how it limits them, as such a limit is often there
-  to spend less. A standby leaves out what its own version can't go by.
+  to spend less. A standby leaves out what its own version can't go by. In the minutes when both still have jobs running, each
+  counts its own. Its key may be of an account that hasn't the size: that cloud takes none of its jobs then, and says so.
 - **Not chosen: a size per job.** A project's `runs-on` says a system, and the same file has to run on every target.
 
 ### What a user is told

@@ -109,9 +109,11 @@ Usage:
   towerline config [--json]                             this machine's settings (config.json): its slots, its
                                                         cloud targets, and the variables its providers' keys
                                                         are in
-  towerline config set slots 2                          change one: slots (taken at once), targets (a list:
-                                                        github,boat; none) or keys.<provider> (a variable's
-                                                        name); targets and keys need an agent restart
+  towerline config set slots 2                          change one: slots, targets (a list: github,boat;
+                                                        none), most.<target> (how many jobs at once),
+                                                        size.instabox (8x16), all taken at once, or
+                                                        keys.<provider> (a variable's name), which needs an
+                                                        agent restart
   towerline config add targets boat                     turn a cloud target on, leaving the others as they are
                                                         (\`remove\`: off)
   towerline keys [--json]                               each provider's API key that this machine has: where it

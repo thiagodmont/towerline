@@ -31,7 +31,8 @@ clouds, so a runner's page has them too. What comes of each: `docs/plan/targets.
   first, as it may be refused, and then nothing was changed. Testing a saved key is there, not in the row: it is asked for
   seldom.
 - **One turned on that can't run jobs opens its panel**, at the field for what it lacks.
-- **Turned off, it is asked first** what becomes of the jobs that run there: left to their end, or ended now.
+- **Turned off, it is asked first** what becomes of the jobs that run there: left to their end, or ended now. So whoever has the
+  dashboard's key can end a cloud's jobs, the first that it can end: each is asked for by a cloud's name, never by a job's.
 - **The settings page keeps the variables' names**, which need a restart. The rest of a cloud is here alone.
 
 ## A cloud's key (TOW-124)

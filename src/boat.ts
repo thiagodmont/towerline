@@ -234,7 +234,7 @@ export function boatCli(
       const said = await cli(["limits"]);
       if (said.code !== 0) throw failure("limits", said);
       const most = (last(said.out)?.currentLimits as { activeSandboxes?: unknown } | undefined)?.activeSandboxes;
-      return typeof most === "number" && Number.isInteger(most) && most >= 1 ? most : undefined;
+      return typeof most === "number" && Number.isInteger(most) && most >= 1 ? { boxes: most } : {};
     },
     async create(name, job, lifetime) {
       const said = await cli([

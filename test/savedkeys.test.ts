@@ -606,7 +606,7 @@ describe("towerline keys", () => {
     const { env, takesOnly } = boat(KEY);
     await serves(env, undefined, "");
     expect((await keys(["set", "boat"], { typed: KEY })).err).toEndWith(
-      "\n  boat isn't on here yet: `towerline config add targets boat`, then `towerline agent restart`\n",
+      "\n  boat isn't on here yet: `towerline config add targets boat` turns it on\n",
     );
     expect((await keys([])).out).toContain("boat      saved here, which ends in 7f3a; not turned on\n");
     await agent?.stop();

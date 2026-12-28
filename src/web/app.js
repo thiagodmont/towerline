@@ -707,6 +707,15 @@ function limitsIn({ most, size }) {
   return its;
 }
 
+/** Keeps a form's fields as they are while the agent is asked: what is changed meanwhile would be lost, unsaid. */
+function hold(form, held) {
+  for (const field of form.elements) {
+    if (field.tagName === "INPUT") field.readOnly = held;
+    // One of these can't be read only.
+    else if (field.tagName === "SELECT") field.disabled = held;
+  }
+}
+
 /**
  * Sends what a cloud's form asks: to save what was changed there (a key first, once the cloud takes it), to try the saved
  * key or remove it, or to turn the cloud off.
@@ -731,6 +740,7 @@ async function changeCloud(form, submitter) {
   said.replaceChildren();
   said.classList.remove("refused");
   button.setAttribute("aria-disabled", "true");
+  hold(form, true);
   try {
     if (button.name === "off" || button.name === "end") {
       const done = await change(`clouds/${cloud}`, { on: false, end: button.name === "end" }, said);
@@ -769,7 +779,6 @@ async function changeCloud(form, submitter) {
     const limits = limitsIn(form.elements);
     if (key !== "") {
       button.textContent = "Testing…";
-      field.readOnly = true;
       saving = new AbortController();
       const otherwise = {
         signal: saving.signal,
@@ -809,7 +818,7 @@ async function changeCloud(form, submitter) {
     if (button.name === "save") savable(form);
     else button.setAttribute("aria-disabled", "false");
     cancel.hidden = false;
-    if (field !== undefined) field.readOnly = false;
+    hold(form, false);
     if (!left) showDropped();
   }
 }
@@ -817,7 +826,7 @@ async function changeCloud(form, submitter) {
 /** Turns a cloud on, by its row's button. One that can't run jobs yet opens its panel, which has what it lacks. */
 async function turnOn(button) {
   const part = button.closest("[data-part]");
-  if (part.dataset.saving === "1") return;
+  if (part.dataset.saving === "1" || button.getAttribute("aria-disabled") === "true") return;
   part.dataset.saving = "1";
   const { hash } = location;
   const { on: cloud } = button.dataset;
@@ -829,6 +838,15 @@ async function turnOn(button) {
   button.textContent = "Turning on…";
   const done = await change(`clouds/${cloud}`, { on: true }, said);
   delete part.dataset.saving;
+  if (done !== undefined && part.matches("form") && changing(part) && part.isConnected) {
+    // The list stays as it is while another cloud is changed in it: what came of this is said above it.
+    const name = button.closest("tr").querySelector("b").textContent;
+    button.textContent = "On";
+    said.replaceChildren(
+      ...quoted(`${name} is on${done.why === null ? "" : `, and can't run jobs now: ${done.why}`}.`),
+    );
+    return;
+  }
   button.setAttribute("aria-disabled", "false");
   button.textContent = words;
   if (done !== undefined && done.why !== null && location.hash === hash) {
@@ -843,6 +861,9 @@ async function turnOn(button) {
 view.addEventListener("click", (event) => {
   const button = event.target.closest("button[data-on]");
   if (button !== null) turnOn(button);
+  // No button of the form's own: Enter in one of its fields saves.
+  const test = event.target.closest("form[data-cloud] button[name='test']");
+  if (test !== null) changeCloud(test.form, test);
 });
 
 /** Why a job wasn't run again, by its page: said there until it is asked again. */

@@ -1839,7 +1839,7 @@ function keyPart(
   return html`<p class="its-key" tabindex="-1"><b>Key</b> <span class="ends">${
     saved.ends === null ? "" : html`<span class="sr">ends in </span><span aria-hidden="true">•••• </span>${saved.ends}`
   }</span> <span>${how}</span></p>
-<p class="its-acts"><button class="act" name="test" formnovalidate>Test</button> <a class="act" href="${route(ROUTER, { cloud: name, do: "replace" })}">Replace</a> <a class="act" href="${route(ROUTER, { cloud: name, do: "remove" })}">Remove</a></p>`;
+<p class="its-acts"><button type="button" class="act" name="test">Test</button> <a class="act" href="${route(ROUTER, { cloud: name, do: "replace" })}">Replace</a> <a class="act" href="${route(ROUTER, { cloud: name, do: "remove" })}">Remove</a></p>`;
 }
 
 const endsIn = (saved: KeyView["saved"]): Part => (saved?.ends == null ? "" : html` that ends in ${saved.ends}`);

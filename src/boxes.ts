@@ -49,13 +49,18 @@ export const waitOf = (seconds: unknown): number | undefined =>
  * A provider's boxes, as a box target asks for them: through its CLI, with its user's own sign-in (as the GitHub
  * target uses `gh`). Never with a credential from a repository. Each throws when the CLI can't do it.
  */
+/** What a provider says of its plan, as far as it does. */
+export interface Plan {
+  /** How many boxes run at once. */
+  boxes?: number;
+  /** The sizes there are (`SIZE`), the provider's own first: with none said, there is no choice. */
+  sizes?: readonly string[];
+}
+
 export interface Boxes {
   /** Why boxes can't be made now (no `instabox`, nobody signed in), or nothing when they can. */
   ready(): Promise<string | undefined>;
-  /** How many boxes its plan runs at once, or nothing when it doesn't say. */
-  plan(): Promise<number | undefined>;
-  /** The sizes its plan has (`SIZE`), the provider's own first, as `plan` last heard them; nothing when it has no choice. */
-  sizes?(): readonly string[] | undefined;
+  plan(): Promise<Plan>;
   /** Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. Of `size`, if any. */
   create(name: string, job: string, deleteAfter: string, size?: string): Promise<string>;
   /** The boxes tagged with a job. */
@@ -453,7 +458,8 @@ export class BoxTarget implements Target {
   readonly #cancelMs: number;
   readonly #most: () => number | undefined;
   readonly #size: () => string | undefined;
-  #plan: number | undefined;
+  /** Its plan, once a check has heard it. */
+  #plan: Plan | undefined;
   readonly #deleteAfter: string;
   readonly #keepEveryMs: number;
   readonly #pushWaitMs: number;
@@ -549,7 +555,7 @@ export class BoxTarget implements Target {
     try {
       why = (await this.#key?.look?.()) ?? (await this.#boxes.ready());
       // Its plan says how many boxes run at once: a plan that changes is seen at the next check.
-      if (why === undefined) plan = (await this.#boxes.plan()) ?? 1;
+      if (why === undefined) plan = await this.#boxes.plan();
     } catch (error) {
       why = `${this.#provider} couldn't be asked: ${(error as Error).message}`;
     }
@@ -572,7 +578,10 @@ export class BoxTarget implements Target {
 
   /** How many of its jobs run at once now. */
   get room(): number {
-    return Math.min(this.most ?? Number.POSITIVE_INFINITY, this.#plan ?? 1);
+    if (this.#plan === undefined) return 1;
+    // A plan that doesn't say runs what its user says, or one: what is refused then waits.
+    const { boxes } = this.#plan;
+    return boxes === undefined ? (this.most ?? 1) : Math.min(this.most ?? boxes, boxes);
   }
 
   get most(): number | undefined {
@@ -580,11 +589,11 @@ export class BoxTarget implements Target {
   }
 
   get plan(): number | undefined {
-    return this.#plan;
+    return this.#plan?.boxes;
   }
 
   get sizes(): readonly string[] | undefined {
-    return this.#boxes.sizes?.();
+    return this.#plan?.sizes;
   }
 
   get size(): string | undefined {

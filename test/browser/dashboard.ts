@@ -671,6 +671,41 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await nowhere();
     });
 
+    it("what is changed of a cloud isn't lost, whatever else is asked meanwhile", async () => {
+      const { page, takes, file } = await withBoat(hand);
+      const [MOST, KEY] = ["input[name='most']", "input[name='key']"];
+      const SAVE = "form[data-cloud='boat'] [name='save']";
+      const isHeld = () => page.js(`document.querySelector("${MOST}").readOnly`);
+      takes.add("bk-live-1234");
+      const tried = Promise.withResolvers<void>();
+      takes.wait = tried.promise;
+      await page.use("a[aria-label='Edit Boat']");
+      await until("its field", () => page.shown(KEY));
+      await page.fill(KEY, "bk-live-1234");
+      await page.use(SAVE);
+      await page.sees("Testing…", SAVE);
+      expect(await isHeld()).toBe(true);
+      tried.resolve();
+      await page.sees("Works. Saved", ".its-key");
+      expect(await isHeld()).toBe(false);
+      // Enter saves, with a key to test beside it.
+      await page.fill(MOST, "2");
+      await page.press("Enter");
+      await until("it to be saved", () => file().most?.boat === 2);
+      // Another cloud turned on meanwhile is said, and the list waits.
+      await page.use("a[aria-label='Edit Boat']");
+      await until("its panel", () => page.shown(MOST));
+      await page.fill(MOST, "1");
+      await page.use("button[data-on='instabox']");
+      await page.sees("Instabox is on.", "#clouds-said");
+      expect(file().targets).toEqual(["boat", "instabox"]);
+      expect([await page.value(MOST), await page.text("button[data-on='instabox']")]).toEqual(["1", "On"]);
+      await page.use("button[data-on='instabox']");
+      await page.use(SAVE);
+      await page.sees("Ready 0 100 -", "tr:has([aria-label='Edit Instabox'])");
+      expect(file()).toEqual({ targets: ["boat", "instabox"], most: { boat: 1 } });
+    });
+
     it("a cloud is turned on and off, limited and given a size, by its row", async () => {
       const { page, agent, sizes, file } = await withBoat(hand);
       const row = (name: string) => `tr:has([aria-label='Edit ${name}'])`;
@@ -1005,6 +1040,9 @@ async function withBoat(hand: Hand, vault?: Vault) {
       return placeOfKey(key);
     },
     ...running,
+    get most() {
+      return clouds.most("boat");
+    },
     unavailable: () => why,
     check: async () => {
       why = refuses(key.value);

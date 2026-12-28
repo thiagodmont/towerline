@@ -802,8 +802,11 @@ export function startAgent({
         queue.resize(next.slots);
         network.changed();
       }
-      await takeClouds(next);
-      await network.follow(next, (change as { router?: unknown }).router !== undefined);
+      // Both begin before either is waited for: what is changed meanwhile is never undone by this older one.
+      await Promise.all([
+        network.follow(next, (change as { router?: unknown }).router !== undefined),
+        takeClouds(next),
+      ]);
       // Turned off, an upgrade under way ends here.
       if ((change as { upgrade?: unknown }).upgrade !== undefined) lookAtRouter();
       const off = on.filter((name) => CLOUD_NAMES.includes(name) && !cloudNames().includes(name));

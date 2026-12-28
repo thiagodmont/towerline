@@ -305,7 +305,7 @@ export function celestoBoxes({ api, signIn, key, made, saved, dir = CELESTO_DIR,
       // Not in its docs, though its own SDK asks it: without it, what surely fits.
       const answer = await api("GET", "/billing/usage-overview");
       const { running_limit: most, state } = Object(answer.body) as { running_limit?: unknown; state?: unknown };
-      return Number.isInteger(most) && (most as number) >= 1 && state !== "trial" ? (most as number) : MOST;
+      return { boxes: Number.isInteger(most) && (most as number) >= 1 && state !== "trial" ? (most as number) : MOST };
     },
     async create(_name, job) {
       let asked = made.ask(job, COMPUTER, by());

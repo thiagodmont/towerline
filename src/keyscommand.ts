@@ -82,10 +82,7 @@ export async function keys(args: readonly string[], io: Io, sys: System): Promis
     io.err(`✓ ${name} takes it, and it is saved here${ends}${before == null ? "" : ", in place of the one before"}\n`);
     if (its.set)
       io.err(`  \`${its.variable}\` is set where the agent started too: it isn't used while one is saved here\n`);
-    if (!its.on)
-      io.err(
-        `  ${name} isn't on here yet: \`towerline config add targets ${name}\`, then \`towerline agent restart\`\n`,
-      );
+    if (!its.on) io.err(`  ${name} isn't on here yet: \`towerline config add targets ${name}\` turns it on\n`);
     else if (its.unavailable !== undefined) io.err(`  But no job can run there now: ${printable(its.unavailable)}\n`);
     return EXIT.ok;
   } catch (error) {

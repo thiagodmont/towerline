@@ -86,7 +86,6 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
     const ends = REFUSED[error.code] === true && !(error.code === "no_capacity" && error.retryable === false);
     return new StartRefused(failure("create", said).message, { afterMs: waitOf(error.retryAfterSeconds), ends });
   };
-  let sizes: readonly string[] | undefined;
   return {
     async ready() {
       const said = await exec(["instabox", "whoami", "--json"]);
@@ -100,13 +99,15 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
       const { limits } = Object(parse(usage.out)) as { limits?: { maxMachines?: unknown } };
       const its = Object(parse(whoami.out)) as { org?: { tier?: unknown }; plans?: unknown; allowedSpecs?: unknown };
       const { org, plans } = its;
-      sizes = sizesIn(its.allowedSpecs);
+      const sizes = sizesIn(its.allowedSpecs);
       // `usage` says how many boxes there may be, stopped ones too; the plans, how many may run. Neither says 0 for none.
       const plan = Array.isArray(plans) ? plans.find((one) => one?.tier === org?.tier) : undefined;
       const known = [limits?.maxMachines, plan?.maxRunning].filter((n) => Number.isInteger(n) && n >= 1);
-      return known.length === 0 ? undefined : Math.min(...known);
+      return {
+        ...(known.length === 0 ? {} : { boxes: Math.min(...known) }),
+        ...(sizes === undefined ? {} : { sizes }),
+      };
     },
-    sizes: () => sizes,
     async create(name, job, deleteAfter, size) {
       const [, processors, gb] = SIZE.exec(size ?? "") ?? [];
       const said = await cli([
