@@ -21,7 +21,10 @@ const NOTE_ROOM = 256;
 /** Logs older than this are removed; and of the others, enough for those of jobs that ended to take `LOGS_CAP` at most. */
 export const LOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 export const LOGS_CAP = 1024 ** 3;
-/** What those of jobs that a standby gave back take of that at most: they come from elsewhere, and this machine's own stay. */
+/**
+ * What those of jobs that a standby gave back take of that at most, as they come from elsewhere: the rest is this machine's own
+ * always. Within it they are as any other, or a machine that is at its cap would keep none of them.
+ */
 export const LOGS_BACK_CAP = LOGS_CAP / 4;
 /** The same for the files jobs keep (`pruneFiles`), apart from their logs. */
 export const FILES_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
