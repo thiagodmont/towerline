@@ -1,4 +1,4 @@
-import { type RouterView, type StandbyPlace, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
+import { type RouterView, type StandbyPlace, type StandbyView, UNNAMED, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { addCloudflare, removeCloudflare, removeCloudflareKey } from "./cloudflare/command.ts";
 import { type Made, readMade, type SentKey, sentKeys } from "./cloudflare/made.ts";
@@ -43,7 +43,9 @@ function parse(args: readonly string[]): Asked | undefined {
   const [what = "status", ...rest] = args[0] === "--json" ? ["status", ...args] : args;
   const isPlaced = what === "add" || what === "use" || what === "remove";
   const flags = isPlaced ? rest.slice(1) : rest;
-  if (isPlaced && !MACHINE_NAME.test(rest[0] ?? "")) return undefined;
+  // One that has no name here any more is called so, and can be let go.
+  const isNamed = MACHINE_NAME.test(rest[0] ?? "") || (what === "remove" && rest[0] === UNNAMED);
+  if (isPlaced && !isNamed) return undefined;
   const on = placeIn(rest[0] ?? "");
   const isOnly = (flag: string) => flags.every((one) => one === flag) && flags.length <= 1;
   if (what === "status" && isOnly("--json")) return { what, json: flags.length === 1 };

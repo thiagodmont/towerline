@@ -188,6 +188,10 @@ function readKept(path: string): Kept {
   return kept as Kept;
 }
 
+/** Has whoever reads the keys at `path`, with no vault, find that one is saved for each of these and can't be read, and none else. */
+export const keepsLost = (path: string, names: readonly string[]): void =>
+  writeKept(path, Object.fromEntries(names.map((name) => [name, { at: Date.now() }])));
+
 const writeKept = (path: string, kept: Kept) => writeSecret(path, `${JSON.stringify(kept, null, 2)}\n`);
 
 /** The providers whose key may be saved here, in their order. */

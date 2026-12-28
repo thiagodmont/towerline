@@ -21,7 +21,7 @@ import { sentKeys } from "../src/cloudflare/made.ts";
 import { paths } from "../src/paths.ts";
 import { router } from "../src/router.ts";
 import { hashOf } from "../src/starterapi.ts";
-import { keeps } from "../src/starterfile.ts";
+import { keeps, pauses, readStarter } from "../src/starterfile.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { Account } from "./fixtures/account.ts";
@@ -801,7 +801,7 @@ describe("towerline router remove cloudflare", () => {
     expect(account.snapshots).toEqual([]);
   });
 
-  it("has it take over no more first, and deletes nothing while what it did isn't here", async () => {
+  it("has it take over no more meanwhile, and deletes nothing while what it did isn't here", async () => {
     await add();
     standbys = [{ wrong: "it answers 500" }];
     const { code, err } = await remove();
@@ -813,7 +813,9 @@ describe("towerline router remove cloudflare", () => {
         ],
       ].map((one) => (typeof one === "string" ? expect.stringContaining(one) : one)) as [number, string],
     );
-    expect([read(p().starter).paused, account.workers.size]).toEqual([true, 1]);
+    // Nothing was deleted, so it is as it was.
+    expect([read(p().starter), account.workers.size]).toEqual([expect.objectContaining({ paused: false }), 1]);
+    expect(read(p().starter)).not.toHaveProperty("idle");
     // As one is told to.
     expect((await remove("--force")).code).toBe(EXIT.ok);
     expect([account.workers.size, existsSync(p().starter)]).toEqual([0, false]);
@@ -825,7 +827,7 @@ describe("towerline router remove cloudflare", () => {
     const removing = remove();
     setTimeout(() => stop(), 100);
     expect((await removing).err).toEndWith("towerline router: stopped\n");
-    expect([read(p().starter).paused, account.workers.size]).toEqual([true, 1]);
+    expect([readStarter(p().starter)?.paused, account.workers.size]).toEqual([false, 1]);
   });
 
   it("can be stopped as the agent takes its time to hear that there is none, and goes on then", async () => {
@@ -1088,6 +1090,16 @@ describe("one on Cloudflare beside one on another machine", () => {
     const removed = await remove();
     expect(removed.err).toContain("Waiting for the standby to end its jobs");
     expect(read(p().starter)).toEqual({ ...its, paused: false });
+    expect(removed.err).not.toContain("It is paused");
+  });
+
+  it("leaves the machine's paused, once it is deleted, when its user paused it", async () => {
+    await add();
+    const its = phone();
+    keeps(p().starter, its);
+    pauses(p().starter, true);
+    expect((await remove()).err).toContain("It is paused, as it was: `towerline router resume` has it take over again");
+    expect(read(p().starter)).toEqual({ ...its, paused: true });
   });
 });
 
@@ -1100,6 +1112,8 @@ describe("what `towerline router` takes", () => {
       ["add", "-phone"],
       ["add", "phone", "--force"],
       ["use", "phone", "--yes"],
+      ["use", "another machine"],
+      ["remove", "a machine"],
       ["remove", "phone", "--yes"],
       ["add", "cloudflare", "--force"],
       ["add", "cloudflare", "--account"],

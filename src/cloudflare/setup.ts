@@ -11,7 +11,7 @@ import { ownName } from "../machines.ts";
 import type { Paths } from "../paths.ts";
 import { printable } from "../printable.ts";
 import { CELESTO, CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
-import { nothingToRun, readyView, staysAsItWas, untilIdle } from "../standbychanges.ts";
+import { nothingToRun, onceIdle, readyView, staysAsItWas } from "../standbychanges.ts";
 import { hashOf } from "../starterapi.ts";
 import { forgets, isOn, keeps, pauses, readStarter, type StarterAt, setUpOn } from "../starterfile.ts";
 import type { System } from "../system.ts";
@@ -286,14 +286,15 @@ export async function removeAll(here: Here, force: boolean, anyway: string): Pro
     wrangler.account = made.account;
     const at = readStarter(p.starter);
     if (setUpOn(at, "cloudflare") !== undefined) {
+      // From there on this machine has no such one, and its agent says nothing more of it.
+      const ends = () => forgets(p, "cloudflare");
       // The one that isn't in use had nothing left as it was put aside.
-      if (at !== undefined && isOn(at) === "cloudflare") {
-        pauses(p.starter, true);
-        if (!force) await untilIdle(here, anyway);
-      }
-      // From here on this machine has no such one, and its agent says nothing more of it.
-      if (forgets(p, "cloudflare") !== undefined)
+      const waits = !force && at !== undefined && isOn(at) === "cloudflare";
+      const left = waits ? await onceIdle(p.starter, here, anyway, ends) : ends();
+      if (left !== undefined) {
         say("This machine's standby is the one on another of your machines now");
+        staysAsItWas(left, say);
+      }
       await here.looks();
     }
     say(`Deleting \`${made.worker}\`, its containers and what they start from…`);

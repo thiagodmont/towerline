@@ -539,12 +539,32 @@ describe("towerline router", () => {
     await until("the agent to hear so", () => asked.length === 2);
     answers = [ended(false, "stopped")];
     expect((await stopped).err).toEndWith("towerline router: stopped\n");
-    expect(asked).toEqual([{ what: "add", on: "phone" }, { what: "stop" }]);
+    expect(asked).toEqual([
+      { what: "add", on: "phone" },
+      { what: "stop", since: 5 },
+    ]);
     // One that can't be told so leaves nothing unhandled.
     answers = [500];
     stop();
     await until("the agent to be asked", () => asked.length === 3);
     await Bun.sleep(5);
+    // Stopped before the agent said that it began, it is once that is known.
+    asked.length = 0;
+    answers = [{ change }, { change }, ended(false, "stopped")];
+    sys.onSignal = (handler) => {
+      handler("SIGINT");
+      return () => {};
+    };
+    let err = "";
+    const io = { out: () => {}, err: (t: string) => (err += t) };
+    await inFolder(["remove", "another machine"], io, sys, Date.now, { pollMs: 1 });
+    expect([asked, err]).toEqual([
+      [
+        { what: "remove", on: "another machine" },
+        { what: "stop", since: 5 },
+      ],
+      expect.stringMatching(/towerline router: stopped\n$/),
+    ]);
   });
 
   it("says what it takes, and that an agent from before has to restart, or what it answers", async () => {

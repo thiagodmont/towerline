@@ -1,4 +1,4 @@
-import type { RouterView } from "./beats.ts";
+import { type RouterView, UNNAMED } from "./beats.ts";
 import { type HostState, nameOfHost } from "./hosted.ts";
 import { takeLock } from "./lock.ts";
 import { ownFolder, type Paths } from "./paths.ts";
@@ -88,7 +88,7 @@ export async function readyView(
   const until = performance.now() + (options.waitMs ?? WAIT_MS);
   let view: RouterView;
   for (;;) {
-    view = await router(true);
+    view = await unlessStopped(router(true), signal);
     const { standby } = view;
     const its = standby?.prepared;
     const prepared = its != null && isIts(its) ? its : undefined;
@@ -134,7 +134,7 @@ export function staysAsItWas({ paused, lent }: Pick<StarterAt, "paused" | "lent"
 /** Waits until the standby has ended its jobs and gone, and what it did is here. `anyway`: what doesn't wait for that. */
 export async function untilIdle({ say, router, signal, options }: Waits, anyway: string): Promise<void> {
   for (let waits = false; ; waits = true) {
-    const { standby } = await router(true);
+    const { standby } = await unlessStopped(router(true), signal);
     if (standby === null) return;
     if (standby.wrong !== null)
       throw new Error(
@@ -144,6 +144,24 @@ export async function untilIdle({ say, router, signal, options }: Waits, anyway:
     if (!standby.owes) return;
     if (!waits) say(`Waiting for the standby to end its jobs, and to give back what it did (${anyway} doesn't wait)…`);
     await unlessStopped(Bun.sleep(options.pollMs ?? POLL_MS), signal);
+  }
+}
+
+/**
+ * Has the one in use stand in no more, waits until nothing that it did is there only, and does `then`. What ends it before leaves that
+ * one as its user has it.
+ */
+export async function onceIdle<T>(starter: string, here: Waits, anyway: string, then: () => T): Promise<T> {
+  idles(starter, true);
+  try {
+    await untilIdle(here, anyway);
+    if (readStarter(starter)?.idle !== true) throw new Error("it was resumed, or removed, meanwhile");
+    here.signal.throwIfAborted();
+    return then();
+  } catch (error) {
+    if (readStarter(starter)?.idle) idles(starter, false);
+    void here.router(true).catch(() => {});
+    throw error;
   }
 }
 
@@ -243,8 +261,12 @@ export class StandbyChanges {
     this.#going = going;
   }
 
-  /** Stops what goes on, as Ctrl-C does a command: which standby is in use is as it was then, unless that was said to be done. */
-  async stop(): Promise<void> {
+  /**
+   * Stops what goes on, as Ctrl-C does a command: which standby is in use is as it was then, unless that was said to be done. With
+   * `since`, only what began then (`ChangeView`): whoever asks may be late.
+   */
+  async stop(since?: number): Promise<void> {
+    if (since !== undefined && since !== this.#going?.since) return;
     this.#going?.stopping.abort(new Error("stopped"));
     await this.#going?.over;
   }
@@ -273,7 +295,7 @@ export class StandbyChanges {
 
   async #adds(name: string, here: Waits): Promise<boolean> {
     const { p, host, hosted, options = {} } = this.#o;
-    const { hears, missing } = await here.router(false);
+    const { hears, missing } = await unlessStopped(here.router(false), here.signal);
     if (hears.length === 0 && !missing.some(({ repo }) => repo !== undefined))
       throw new Error(`a standby would have nothing to run: ${nothingToRun(missing)}`);
     const before = this.#host;
@@ -322,8 +344,7 @@ export class StandbyChanges {
     if (at.paused) throw new Error(PAUSED);
     if (at.lent !== undefined)
       throw new Error(`your new pushes are handed over to the one on ${before}: \`towerline router take-back\` first`);
-    await this.#idles(here, `\`towerline router remove ${asWritten(before)} --force\``);
-    swaps(p.starter);
+    await onceIdle(p.starter, here, `\`towerline router remove ${asWritten(before)} --force\``, () => swaps(p.starter));
     here.say(`✓ The standby is the one on ${name} now. The one on ${before} stays set up, and takes over nothing`);
     return this.#isReady(on, here);
   }
@@ -331,13 +352,14 @@ export class StandbyChanges {
   async #removes(name: string, force: boolean, here: Waits): Promise<boolean> {
     const { p, host } = this.#o;
     const its = this.#host;
-    // Where it isn't known which one does, it is as its user says.
-    if (its === undefined || (this.#o.hosted()?.machine !== undefined && !same(its, name)))
+    // One that has no name here any more is let go by whatever its user calls it: there is no other.
+    if (its === undefined || (its !== UNNAMED && !same(its, name)))
       throw new Error(`${name} hosts no standby of this machine's`);
     const at = readStarter(p.starter);
+    const ends = () => host(name, false);
     // The one that isn't in use had nothing left as it was put aside.
-    if (at !== undefined && isOn(at) === "machine" && !force) await this.#idles(here, "`--force`");
-    host(name, false);
+    if (at !== undefined && isOn(at) === "machine" && !force) await onceIdle(p.starter, here, "`--force`", ends);
+    else ends();
     const { standby } = await here.router(true);
     here.say(`✓ ${name} hosts it no more, and deletes what there is of it once it hears so`);
     here.say(
@@ -345,21 +367,9 @@ export class StandbyChanges {
         ? "Nothing takes over while this machine is away now"
         : `This machine's standby is the one on ${CLOUDFLARE} now: \`towerline router\` says how it is`,
     );
+    const left = readStarter(p.starter);
+    if (left !== undefined) staysAsItWas(left, here.say);
     return true;
-  }
-
-  /** Has the one in use stand in no more, and waits until nothing that it did is there only. What cuts it short changes nothing. */
-  async #idles(here: Waits, anyway: string): Promise<void> {
-    const { starter } = this.#o.p;
-    idles(starter, true);
-    try {
-      await untilIdle(here, anyway);
-      if (readStarter(starter)?.idle !== true) throw new Error("it was resumed meanwhile");
-    } catch (error) {
-      if (readStarter(starter)?.idle) idles(starter, false);
-      void here.router(true).catch(() => {});
-      throw error;
-    }
   }
 
   /** Waits until the one in use could start, and says so. It is there already: what stops this ends the wait alone. */

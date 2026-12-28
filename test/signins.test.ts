@@ -51,16 +51,20 @@ describe("what a machine signs in with, for the standby that it hosts", () => {
     const its = await read({ instabox: "ibk", boat: new Error("the keychain is locked"), celesto: "cel" });
     expect(its).toEqual({
       github: undefined,
-      clouds: { CI_INSTABOX_KEY: "ibk", CI_CELESTO_KEY: "cel" },
+      ...{ clouds: { CI_INSTABOX_KEY: "ibk", CI_CELESTO_KEY: "cel" }, lost: ["boat"] },
       celesto: hashOfKey("cel"),
     });
     expect(said).toEqual(["the standby that this machine hosts has no key of boat: the keychain is locked"]);
   });
 
   it("knows Celesto by its command line's sign-in, with no key", async () => {
-    expect(await read({})).toEqual({ github: undefined, clouds: {} });
+    expect(await read({})).toEqual({ github: undefined, clouds: {}, lost: [] });
     mkdirSync(join(home, ".celesto"));
     writeFileSync(join(home, ".celesto", "credentials"), JSON.stringify({ api_key: "of-its-cli" }));
-    expect(await read({})).toEqual({ github: undefined, clouds: {}, celesto: hashOfKey("of-its-cli") });
+    expect(await read({})).toEqual({ github: undefined, clouds: {}, lost: [], celesto: hashOfKey("of-its-cli") });
+    // Not when one is saved here that can't be read: its command line may be signed in to another account.
+    expect(await read({ celesto: new Error("it is locked") })).toEqual({
+      ...{ github: undefined, clouds: {}, lost: ["celesto"] },
+    });
   });
 });

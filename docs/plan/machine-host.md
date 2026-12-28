@@ -23,15 +23,16 @@ between who routes, back and forth, without typing a key again. Two in use would
 `starter.json` has the one in use, and the other in its `aside` (`src/starterfile.ts`): that one's starter was told that it stands in for nobody,
 and said so, before it was put there, or never heard of this router at all. Changing over is: the one in use is told so, what it did
 comes home, the two change places in one write, and the other is told that it takes over. Meanwhile `starter.json` has it as `idle`, beside what its user
-asked of it (`paused`, `lent`, `works`), which so stays: cut short at any point, there is one in use, and it is as it was, also once the next
-agent starts after one that was killed. One that is paused, or has the pushes (`lent`), isn't changed over: what its user asked for of it would be over with it, unsaid.
+asked of it (`paused`, `lent`, `works`), which so stays: cut short before they changed places, the one before is in use as it was, also once the next
+agent starts after one that was killed; after that, the other one is, and only the wait for it to be ready was cut short. A pause is of whichever is
+in use. One that is paused, or has the pushes (`lent`), isn't changed over: what its user asked for of it would be over with it, unsaid.
 
 ## What the machine that hosts it has
 
 `src/hosting.ts`, in that machine's own agent, for as long as its router wants it:
 
 - **A folder of its own**, `hosting/`: the hash of the router's key, a certificate, the starter's `texts/`, each on the disk before what it
-  says is done, and `home/`, the standby's `TOWERLINE_HOME`. It goes whole when it is over, and when the machine leaves its router.
+  says is done, and `home/`, the standby's `TOWERLINE_HOME`. It goes whole when it is over, and when the machine leaves its router, which it knows by its own key there.
 - **A server** on the port of Towerline at each address that the machine has, over TLS 1.3 with that certificate, which answers what
   a starter answers (`src/starterapi.ts`) and nobody without a key: a stranger's request is refused by its headers, and said in the log
   as a router says one (docs/plan/joining.md › What protects it). A machine that has a router listens for no others, so the port is free. Its
@@ -61,7 +62,8 @@ environment, and nowhere on the disk:
 - **GitHub's token**, as `GH_TOKEN`: that agent's own `GH_TOKEN` or `GITHUB_TOKEN`, else what `gh auth token` says there. A standby reads
   the repositories with it over https, whatever a project's address is (`src/load.ts`), and it is what `Host.tries` tries, as on Cloudflare.
 - **Each cloud's key**, by the variable that a standby looks for it in: the one saved there or that agent's variable, read by that agent, so that
-  a standby opens no Keychain. With none, a cloud's program has the machine's own sign-in, as its `HOME` is the same.
+  a standby opens no Keychain. With none, a cloud's program has the machine's own sign-in, as its `HOME` is the same. One that is saved there and can't be
+  read is said so in the standby's `keys.json`, with no key: it uses that cloud with no other sign-in, which may be another account's (docs/plan/targets.md › Providers' keys).
 
 What lacks is said on the router: for which repository, for which cloud, and what to do on that machine.
 
@@ -75,8 +77,8 @@ Over the connection of that machine to its router (`POST …/next`, `src/link.ts
 - **The router keeps what it wants** in `host.json` (`src/hosted.ts`): which machine, by what doesn't change with its name (`Machines.standbyId`), and the
   starter's key. It says that key's hash to that machine alone, `host: { hash }`, and `host: null` to any other. A machine that hears null deletes what it hosts,
   so a router that can't read `host.json` says neither, until its user has that machine removed as the host.
-- **The machine says what it hosts** with each ask, `hosts: { hash, addresses, cert, celesto }`, with what is wrong there as `why`, or null. `celesto` is the hash of
-  the key that its standby asks Celesto with, by which the router knows which computers are its own. A Towerline from before this says nothing,
+- **The machine says what it hosts** with each ask, `hosts: { hash, addresses, cert, celesto }`, with what is wrong there as `why`, or null. `celesto` has the hash of
+  each key that its standby has asked Celesto with, by which the router knows which computers are its own: kept there in `hosting.json`, as the key may be another while the router is away. A Towerline from before this says nothing,
   and `towerline router` says that it is to be upgraded.
 - When both have the same hash, the router writes `starter.json` with the addresses, the certificate and the key, and from there on it is a standby
   like any: in use when there is no other, and else aside. Another address of it is news in the same way, and the other machines hear of it from their router.
@@ -86,7 +88,7 @@ Over the connection of that machine to its router (`POST …/next`, `src/link.ts
 
 **The router's agent does it, not the command** (`src/standbychanges.ts`): a change takes a while, as nothing of what a standby did may be lost, and
 a terminal and the dashboard both ask for one and read how it goes, a line at a time (`/v1/router/standby`). There is one at a time, also with what
-sets one up on Cloudflare (`cloudflare.lock`). Ctrl-C stops it, and so does the agent's end: the standby in use is as it was then. A machine that is asked to host one,
+sets one up on Cloudflare (`cloudflare.lock`). Ctrl-C stops it, by when it began, and so does the agent's end: until the two have changed places, nothing is changed then. A machine that is asked to host one,
 and hasn't begun, is asked no more after Ctrl-C, and still after the agent's end. An upgrade of the agent waits for it.
 
 **The certificate is pinned** (`src/starterlink.ts`): `starter.json` and what the machines are told of the standby (`ToldStandby`) have it, and no authority's is

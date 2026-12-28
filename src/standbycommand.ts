@@ -48,11 +48,17 @@ export async function changeStandby(
     if (change == null) throw new Error(error ?? `the agent answered ${res.status}`);
     return change;
   };
-  // As with any command that is stopped, nothing goes on: the agent leaves it as it was.
-  const unheard = sys.onSignal(() => void ask("POST", { what: "stop" }).catch(() => {}));
+  // As with any command that is stopped, nothing goes on: the agent leaves it as it was. Only what was asked for here is stopped.
+  let [since, isOver]: [number | undefined, boolean] = [undefined, false];
+  const stops = () => void ask("POST", { what: "stop", since }).catch(() => {});
+  const unheard = sys.onSignal(() => {
+    isOver = true;
+    if (since !== undefined) stops();
+  });
   try {
     let change = await ask("POST", asked);
-    const { since } = change;
+    since = change.since;
+    if (isOver) stops();
     for (let said = 0; ; change = await ask("GET")) {
       if (change.since !== since) throw new Error("something else is changed meanwhile, from another place");
       for (const line of change.lines.slice(said)) io.err(`${line}\n`);

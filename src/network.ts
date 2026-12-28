@@ -194,6 +194,8 @@ export class Network {
   readonly #ofStandby: StandbyJobs["ask"] | undefined;
   readonly #asking: (its: AsksStandby) => StandbyLink;
   readonly #hosted: Hosted | undefined;
+  /** The key that its router knows this machine by, as it was read last. */
+  #joined: string | undefined;
   readonly #hosting: Pick<Hosting, "said" | "wants" | "stop"> | undefined;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
@@ -337,9 +339,12 @@ export class Network {
     }
     this.#onLabels();
     if (before.listen !== listen) await this.#relisten(chosen);
-    // The router that it leaves can't say that its standby isn't wanted here any more; and with none, none is.
-    if (router === undefined || (before.router !== undefined && before.router !== router))
-      this.#hosting?.wants(undefined);
+    // The router that it leaves can't say that its standby isn't wanted here any more; and with none, none is. One that it joined
+    // again knows it by another key, as another at the same address does.
+    const key = router === undefined ? undefined : readRouter(this.#p.router)?.key;
+    const isAnother = key !== undefined && this.#joined !== undefined && this.#joined !== key;
+    if (router === undefined || isAnother) this.#hosting?.wants(undefined);
+    this.#joined = router === undefined ? undefined : (key ?? this.#joined);
     if (before.router !== router || again) {
       await this.#unlink();
       const kept = readRouter(this.#p.router);

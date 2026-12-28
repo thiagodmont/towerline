@@ -1761,8 +1761,9 @@ async function changeStandby(req: Request, changes: StandbyChanges | undefined):
   if (req.method === "GET") return said(200);
   if (req.method !== "POST") return notAllowed("GET, POST");
   const value = await body(req);
-  if ((Object(value) as { what?: unknown }).what === "stop") {
-    await changes.stop();
+  const { what, since } = Object(value) as { what?: unknown; since?: unknown };
+  if (what === "stop") {
+    await changes.stop(typeof since === "number" ? since : undefined);
     return said(200);
   }
   const asked = parseChange(value);

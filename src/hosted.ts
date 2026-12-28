@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { type StandbyPlace, UNNAMED } from "./beats.ts";
 import { writeSecret } from "./certificate.ts";
-import type { Hosts } from "./hosting.ts";
+import { celestoKeys, type Hosts } from "./hosting.ts";
 import type { Paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { isObject } from "./standby.ts";
@@ -46,8 +46,7 @@ export function parseHosts(value: unknown): Hosts | undefined {
   if (Array.isArray(addresses) && addresses.length === 0) return { hash, addresses: [], cert: "", ...said };
   const pinned = pinnedOf({ address: Object(addresses)[0], cert, addresses });
   if (typeof pinned === "string" || pinned.cert === undefined || pinned.addresses === undefined) return undefined;
-  const isKey = typeof celesto === "string" && /^[0-9a-f]{12}$/.test(celesto);
-  return { hash, addresses: [...pinned.addresses], cert: pinned.cert, ...(isKey ? { celesto } : {}), ...said };
+  return { hash, addresses: [...pinned.addresses], cert: pinned.cert, ...celestoKeys(celesto), ...said };
 }
 
 /** How it is with the machine that is to host the standby. */
@@ -81,18 +80,26 @@ export class Hosted {
   constructor(options: HostedOptions) {
     this.#o = options;
     const { p, say } = options;
+    const cant = (error: unknown) => {
+      const why = (error as Error).message;
+      say(`can't say which machine hosts its standby: ${why}`);
+      return why;
+    };
     try {
       this.#kept = readKept(p.host);
+    } catch (error) {
+      this.#broken = cant(error);
+    }
+    try {
       const at = readStarter(p.starter);
       // The agent before was ended as it waited for the one in use: that one is as its user left it.
       if (at?.idle) idles(p.starter, false);
       const its = setUpOn(at, "machine");
+      const isKept = its?.machine === this.#kept?.machine && its?.key === this.#kept?.key;
       // It was to end, or another was to have it, and this agent was ended in between.
-      if (its !== undefined && (its.machine !== this.#kept?.machine || its.key !== this.#kept?.key))
-        forgets(p, "machine");
+      if (its !== undefined && this.#broken === undefined && !isKept) forgets(p, "machine");
     } catch (error) {
-      if (this.#kept === undefined) this.#broken = (error as Error).message;
-      say(`can't say which machine hosts its standby: ${(error as Error).message}`);
+      cant(error);
     }
   }
 
@@ -142,13 +149,13 @@ export class Hosted {
   }
 
   /** Keeps where the starter there is, when that is news. */
-  #keeps({ machine, key }: Kept, { cert, addresses, celesto }: Hosts): void {
+  #keeps({ machine, key }: Kept, { cert, addresses, celesto = [] }: Hosts): void {
     const { p, say, changed } = this.#o;
     const before = setUpOn(readStarter(p.starter), "machine");
     // The address that is kept is as good as another while it has it.
     const address = addresses.find((one) => one === before?.address) ?? (addresses[0] as string);
     // What was asked for with a key that it had before may run still.
-    const keys = [...new Set([...(before?.celesto ?? []), ...(celesto === undefined ? [] : [celesto])])];
+    const keys = [...new Set([...(before?.celesto ?? []), ...celesto])];
     const now: SetUp = {
       ...{ address, cert, addresses, key, machine },
       ...(keys.length === 0 ? {} : { celesto: keys }),

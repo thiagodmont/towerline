@@ -50,9 +50,9 @@ const router = async (): Promise<RouterView> => {
   const its = { ...(routed.standby as StandbyView), prepared: { version: VERSION, sent: "s", why: null }, ...standby };
   return { ...routed, missing: [], standby: at === undefined ? null : { ...its, paused: at.paused }, ...view };
 };
-const make = (options = {}) =>
+const make = (options = {}, answers = router) =>
   new StandbyChanges({
-    ...{ p, router, hosted: () => hosted.state },
+    ...{ p, router: answers, hosted: () => hosted.state },
     nameOf: (id) => Object.keys(names).find((name) => names[name] === id),
     host: (name, on) => {
       if (!on) return hosted.ends();
@@ -131,8 +131,22 @@ describe("a standby on one of a router's machines", () => {
     expect((await does("add", "tablet")).why).toBe(
       "another machine hosts it: `towerline router remove 'another machine'` first",
     );
-    expect((await does("remove", "tablet")).why).toBe("tablet hosts no standby of this machine's");
-    expect((await does("remove", "another machine")).ok).toBe(true);
+    // There is no other that it could be, whatever its user calls it.
+    expect((await does("remove", "phone")).ok).toBe(true);
+    expect(hosted.state).toBeUndefined();
+  });
+
+  it("isn't asked for once that is stopped before anything was asked", async () => {
+    const answers = Promise.withResolvers<void>();
+    its = make({}, async () => {
+      await answers.promise;
+      return router();
+    });
+    its.begin({ what: "add", on: "phone" });
+    await its.stop();
+    answers.resolve();
+    await Bun.sleep(5);
+    expect([its.view()?.ended?.why, hosted.state]).toEqual(["stopped", undefined]);
   });
 
   it("isn't asked for any more once that is stopped, unless it hosted it before", async () => {
@@ -285,8 +299,40 @@ describe("changing over between two standbys", () => {
     meanwhile = () => {
       if (readStarter(p.starter)?.paused === true) pauses(p.starter, false);
     };
-    expect((await does("use", "phone")).why).toBe("it was resumed meanwhile");
+    expect((await does("use", "phone")).why).toBe("it was resumed, or removed, meanwhile");
     expect(readStarter(p.starter)).toMatchObject(same);
+  });
+
+  it("isn't done once it was stopped, or the other is gone, as the last word of the one before comes", async () => {
+    const same = { ...CLOUDFLARE, paused: false };
+    // The agent's answer that nothing is left is on its way.
+    its = make({}, async () => {
+      await Bun.sleep(1);
+      void its.stop();
+      return router();
+    });
+    expect((await does("use", "phone")).why).toBe("stopped");
+    expect(readStarter(p.starter)).toMatchObject({ ...same, aside: { machine: PHONE } });
+    // Nor is an answer waited for that doesn't come.
+    its = make({}, () => new Promise(() => {}));
+    its.begin({ what: "use", on: "phone" });
+    await its.stop();
+    expect([its.view()?.ended?.why, readStarter(p.starter)?.paused]).toEqual(["stopped", false]);
+    its = make();
+    // All machines are removed meanwhile, which waits for nothing.
+    meanwhile = () => hosted.ends();
+    expect((await does("use", "phone")).why).toBe("the other standby isn't set up any more");
+    expect(readStarter(p.starter)).toEqual(same);
+  });
+
+  it("is stopped by whom it was asked, and not what somebody asked for after that", async () => {
+    standby = { owes: true };
+    its.begin({ what: "use", on: "phone" });
+    const since = its.view()?.since as number;
+    await its.stop(since - 1);
+    expect(its.busy).toBe(true);
+    await its.stop(since);
+    expect(its.view()?.ended?.why).toBe("stopped");
   });
 
   it("is refused with none there, and while it is paused or has the pushes: neither is over unsaid", async () => {
@@ -352,6 +398,16 @@ describe("a machine that is to host the standby no more", () => {
     expect(readStarter(p.starter)).toEqual({ ...CLOUDFLARE, paused: false });
   });
 
+  it("leaves the one on Cloudflare paused when its user paused the one before", async () => {
+    await does("add", "phone");
+    keeps(p.starter, CLOUDFLARE);
+    pauses(p.starter, true);
+    expect((await does("remove", "phone")).lines.at(-1)).toBe(
+      "It is paused, as it was: `towerline router resume` has it take over again",
+    );
+    expect(readStarter(p.starter)).toEqual({ ...CLOUDFLARE, paused: true });
+  });
+
   it("keeps what its user asked for when it is cut short: a pause, or the pushes that are handed over", async () => {
     await does("add", "phone");
     standby = { owes: true };
@@ -389,7 +445,7 @@ describe("a machine that is to host the standby no more", () => {
     broken();
     expect((await does("add", "phone")).why).toEndWith("`towerline router remove` with that machine's name first");
     expect((await does("remove", "tablet")).why).toBe("tablet hosts no standby of this machine's");
-    expect(await does("remove", "phone")).toMatchObject({ ok: true });
+    expect((await does("remove", "phone")).ok).toBe(true);
     expect([hosted.state, existsSync(p.host), existsSync(p.starter)]).toEqual([undefined, false, false]);
     broken();
     expect((await does("add", "phone")).why).toStartWith("another machine hosts it");

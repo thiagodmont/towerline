@@ -36,14 +36,15 @@ describe("what a machine says that it hosts", () => {
   it("is where its starter is, with which certificate, and what is wrong", () => {
     const all = { hash, cert, addresses: [HOME, WORK] };
     expect(parseHosts(all)).toEqual(all);
-    const celesto = "0123456789ab";
+    const celesto = ["0123456789ab", "ba9876543210"];
     expect(parseHosts({ ...all, celesto, why: "the port\u001b[2J is taken" })).toEqual({
       ...{ ...all, celesto, why: "the port?[2J is taken" },
     });
     expect(parseHosts({ hash, addresses: [], cert: "", why: "x".repeat(600) })).toEqual({
       ...{ hash, addresses: [], cert: "", why: "x".repeat(500) },
     });
-    expect(parseHosts({ ...all, celesto: "not one" })).toEqual(all);
+    for (const none of ["0123456789ab", [], ["not one", 5]]) expect(parseHosts({ ...all, celesto: none })).toEqual(all);
+    expect(parseHosts({ ...all, celesto: ["not one", ...celesto] })).toEqual({ ...all, celesto });
   });
 
   it("is nothing when it isn't said as this Towerline knows it", () => {
@@ -117,7 +118,8 @@ describe("the machine that hosts a router's standby", () => {
   it("keeps each key of Celesto's that it asked with: what one asked for before may run still", () => {
     const its = make();
     its.begins(PHONE);
-    for (const celesto of ["0123456789ab", "ba9876543210", "0123456789ab"]) its.hears(PHONE, says(its, { celesto }));
+    for (const celesto of ["0123456789ab", "ba9876543210", "0123456789ab"])
+      its.hears(PHONE, says(its, { celesto: [celesto] }));
     expect(readStarter(p.starter)?.celesto).toEqual(["0123456789ab", "ba9876543210"]);
     expect(changes).toBe(2);
     its.hears(PHONE, says(its));
@@ -173,7 +175,23 @@ describe("the machine that hosts a router's standby", () => {
     lends(p.starter, 5, true);
     idles(p.starter, true);
     make();
-    expect(readStarter(p.starter)).toEqual({ ...CLOUDFLARE, paused: false, lent: 5, works: true });
+    const lent = { ...CLOUDFLARE, paused: false, lent: 5, works: true as const };
+    expect(readStarter(p.starter)).toEqual(lent);
+    // Also when it isn't known which machine is to host one.
+    writeFileSync(p.host, "{");
+    idles(p.starter, true);
+    make();
+    expect(readStarter(p.starter)).toEqual(lent);
+  });
+
+  it("is none when only the starter's file can't be read, and is known as soon as that can be", () => {
+    writeFileSync(p.starter, "{");
+    const its = make();
+    expect(said).toEqual([`can't say which machine hosts its standby: \`${p.starter}\`: it isn't JSON`]);
+    expect([its.state, its.wants(PHONE)]).toEqual([undefined, null]);
+    rmSync(p.starter);
+    its.begins(PHONE);
+    expect(its.state?.machine).toBe(PHONE);
   });
 
   it("isn't known when that can't be read: no machine is told that it hosts none, which deletes all of it", () => {

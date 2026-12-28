@@ -163,15 +163,21 @@ describe("two starters", () => {
     expect([drops(file(), "machine"), setUpOn(undefined, "machine")]).toEqual([undefined, undefined]);
     expect(() => swaps(file())).toThrow("no standby is set up");
     keeps(file(), cloud);
-    swaps(file());
+    expect(() => swaps(file())).toThrow("the other standby isn't set up any more");
     expect(at()).toEqual({ ...cloud, paused: false });
     expect(drops(file(), "machine")?.key).toBe(KEY);
     keeps(file(), ON_PHONE);
     pauses(file(), true);
     expect(drops(file(), "machine")).toEqual({ ...cloud, paused: true });
+    // A pause is of whichever is in use, and what it did is waited for no more.
     keeps(file(), ON_PHONE);
-    expect(drops(file(), "cloudflare")).toEqual({ ...ON_PHONE, paused: false });
-    expect([drops(file(), "machine"), existsSync(file())]).toEqual([undefined, false]);
+    idles(file(), true);
+    expect(drops(file(), "cloudflare")).toEqual({ ...ON_PHONE, paused: true });
+    pauses(file(), false);
+    keeps(file(), cloud);
+    idles(file(), true);
+    expect(drops(file(), "machine")).toEqual({ ...cloud, paused: false });
+    expect([drops(file(), "cloudflare"), existsSync(file())]).toEqual([undefined, false]);
   });
 
   it("are the same by the key and the certificate, or by the address of one that has none", () => {

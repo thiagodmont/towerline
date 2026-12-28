@@ -143,6 +143,26 @@ describe("a machine that hosts its router's standby", () => {
     await until("its folder to go", () => !existsSync(folder()));
   });
 
+  it("goes on saying each key of Celesto's that a standby had, also after another was given it with no router there", async () => {
+    let celesto: string | undefined = "0123456789ab";
+    const signIns = async () => ({ github: "token", clouds: {}, ...(celesto === undefined ? {} : { celesto }) });
+    hosts({ signIns }).wants(hash);
+    const says = (...keys: string[]) =>
+      until("it to say them", () => Bun.deepEquals(hosting?.said?.celesto ?? [], keys));
+    await says("0123456789ab");
+    await hosting?.stop();
+    celesto = "ba9876543210";
+    hosts({ signIns });
+    await says("0123456789ab", "ba9876543210");
+    await hosting?.stop();
+    celesto = undefined;
+    hosts({ signIns });
+    await says("0123456789ab", "ba9876543210");
+    // For another router, none of them is.
+    hosting?.wants(await hashOf("o".repeat(43)));
+    await says();
+  });
+
   it("says why it can't, and does once it can", async () => {
     const other = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("") });
     let addresses = ["127.0.0.1"];

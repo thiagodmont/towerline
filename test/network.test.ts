@@ -1362,8 +1362,8 @@ describe("a machine that may host its router's standby", () => {
     const p = paths(home("phone"));
     mkdirSync(p.dir, { recursive: true });
     const [one, other] = ["https://127.0.0.1:1", "https://127.0.0.1:2"];
-    const joins = (address: string) =>
-      writeFileSync(p.router, JSON.stringify({ address, name: "phone", cert: makeCertificate().cert, key: "k" }));
+    const joins = (address: string, key: string) =>
+      writeFileSync(p.router, JSON.stringify({ address, name: "phone", cert: makeCertificate().cert, key }));
     let hash: string | undefined;
     const wanted: unknown[] = [];
     let stopped = false;
@@ -1376,13 +1376,14 @@ describe("a machine that may host its router's standby", () => {
           return hash === undefined ? undefined : { hash, cert: "", addresses: [] };
         },
         wants: (of: string | undefined) => {
-          wanted.push(of);
+          // An array that ends with another `undefined` is equal to one that doesn't, to a test.
+          wanted.push(of ?? "nobody");
           hash = of;
         },
         stop: async () => void (stopped = true),
       },
     } as never);
-    joins(one);
+    joins(one, "k");
     await network.follow({ router: one });
     expect([wanted, network.asksStandby]).toEqual([[], false]);
     hash = "a".repeat(64);
@@ -1390,12 +1391,25 @@ describe("a machine that may host its router's standby", () => {
     // The same router at another setting is no other one.
     await network.follow({ router: one, labels: ["gpu"] });
     expect(wanted).toEqual([]);
-    joins(other);
+    // Nor is it at another of its addresses, or while the file that says which one it is can't be read.
+    joins(other, "k");
     await network.follow({ router: other });
-    expect([wanted, network.asksStandby]).toEqual([[undefined], false]);
+    writeFileSync(p.router, "{");
+    await network.follow({ router: other }, true);
+    joins(other, "k");
+    await network.follow({ router: other }, true);
+    expect(wanted).toEqual([]);
+    joins(one, "k2");
+    await network.follow({ router: one });
+    expect([wanted, network.asksStandby]).toEqual([["nobody"], false]);
+    // Another where that one was: it may say nothing of what is hosted here.
+    hash = "b".repeat(64);
+    joins(one, "k3");
+    await network.follow({ router: one }, true);
+    expect(wanted).toEqual(["nobody", "nobody"]);
     hash = "b".repeat(64);
     await network.follow({});
-    expect([wanted, network.asksStandby]).toEqual([[undefined, undefined], false]);
+    expect([wanted, network.asksStandby]).toEqual([["nobody", "nobody", "nobody"], false]);
     await network.stop();
     expect(stopped).toBe(true);
     // One with no standby to have hosts none.

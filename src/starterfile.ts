@@ -122,20 +122,21 @@ export function keeps(file: string, its: SetUp): void {
 
 /**
  * The one aside is in use from now on, and the other is aside. Whoever asks sees to it that this one has nothing left. A pause is of
- * whichever is in use.
+ * whichever is in use. Throws with none aside.
  */
 export function swaps(file: string): void {
   const at = starterIn(file);
-  if (at.aside !== undefined) write(file, { ...at.aside, paused: at.paused, aside: only(at) });
+  if (at.aside === undefined) throw new Error("the other standby isn't set up any more");
+  write(file, { ...at.aside, paused: at.paused, aside: only(at) });
 }
 
-/** Forgets the one there: the other, when there is one, is in use from now on. The one that is in use then, or none. */
+/** Forgets the one there: the other, when there is one, is in use from now on, paused if this one was. The one that is in use then, or none. */
 export function drops(file: string, on: On): StarterAt | undefined {
   const at = keptIn(file);
   if (at === undefined || setUpOn(at, on) === undefined) return at;
   const { aside, ...rest } = at;
   if (isOn(at) !== on) write(file, rest);
-  else if (aside !== undefined) write(file, { ...aside, paused: false });
+  else if (aside !== undefined) write(file, { ...aside, paused: at.paused });
   else rmSync(file, { force: true });
   return readStarter(file);
 }

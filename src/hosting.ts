@@ -33,8 +33,15 @@ export interface Hosts {
   cert: string;
   /** Why it can't, or not at each of its addresses. */
   why?: string;
-  /** Which key of Celesto's its standby has (`hashOfKey`), when it has one: what computers that one asked for. */
-  celesto?: string;
+  /** Which keys of Celesto's its standby has had (`hashOfKey`), if any: what computers that one asked for. */
+  celesto?: readonly string[];
+}
+
+/** Those keys, as they are said or kept; nothing with none that is one. */
+export function celestoKeys(value: unknown): { celesto?: readonly string[] } {
+  const all = Array.isArray(value) ? value : [];
+  const celesto = all.filter((one): one is string => typeof one === "string" && /^[0-9a-f]{12}$/.test(one));
+  return celesto.length === 0 ? {} : { celesto };
 }
 
 /** What is kept of it: for whom, and which hosting this is. */
@@ -42,6 +49,8 @@ interface Kept {
   schema: 1;
   hash: string;
   sent: string;
+  /** Each that a standby there may have asked with, until this hosting is over: its router may not have heard of one yet. */
+  celesto?: readonly string[];
 }
 
 export interface HostingOptions
@@ -83,13 +92,16 @@ function readKept(folder: string): Kept | undefined {
   } catch {
     // Said below.
   }
-  const { schema, hash, sent } = Object(said) as Partial<Kept>;
+  const { schema, hash, sent, celesto } = Object(said) as Partial<Kept>;
   if (schema !== 1 || !/^[0-9a-f]{64}$/.test(String(hash)) || typeof sent !== "string")
     throw new Error(
       `\`${file}\` doesn't say for whom: a standby may have left work in that folder, so it isn't deleted`,
     );
-  return { schema, hash: hash as string, sent };
+  return { schema, hash: hash as string, sent, ...celestoKeys(celesto) };
 }
+
+const keep = (folder: string, kept: Kept, isNew = false) =>
+  writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, isNew);
 
 /** Those of `all` that are told, of which there may be only so many: the ones that it has `now` first. */
 export const toldFirst = (now: readonly string[], all: readonly string[]): string[] =>
@@ -98,7 +110,7 @@ export const toldFirst = (now: readonly string[], all: readonly string[]): strin
 /** One hosting, for one router: it begins at once. */
 class Its {
   readonly #o: HostingOptions;
-  readonly #hash: string;
+  #kept: Kept;
   readonly #certificate: Certificate;
   readonly #host: MachineHost;
   readonly #api: (request: Request) => Promise<Response>;
@@ -109,19 +121,24 @@ class Its {
   #now: string[] = [];
   #looks: ReturnType<typeof setInterval> | undefined;
   #looking: Promise<void> | undefined;
-  /** Which key of Celesto's the standby has, as its sign-ins were read last. */
-  #celesto: string | undefined;
   /** What was said last, in JSON: another is news. */
   #said = "";
   #closed = false;
 
-  constructor(options: HostingOptions, { hash, sent }: Kept) {
+  constructor(options: HostingOptions, kept: Kept) {
+    const { hash, sent } = kept;
     this.#o = options;
-    this.#hash = hash;
+    this.#kept = kept;
     this.#certificate = keptCertificate(files(options.folder).certificate);
     const signIns = async () => {
       const its = await options.signIns();
-      this.#celesto = its.celesto;
+      const { celesto = [] } = this.#kept;
+      if (its.celesto !== undefined && !celesto.includes(its.celesto)) {
+        const now = { ...this.#kept, celesto: [...celesto, its.celesto] };
+        // On the disk before a standby has that key.
+        if (!this.#closed) keep(options.folder, now);
+        this.#kept = now;
+      }
       this.#tells();
       return its;
     };
@@ -142,8 +159,8 @@ class Its {
     const addresses = toldFirst(this.#now, all);
     const why = [...new Set(this.#cant.values())].join("; ");
     const { cert } = this.#certificate;
-    const celesto = this.#celesto === undefined ? {} : { celesto: this.#celesto };
-    return { hash: this.#hash, addresses, cert, ...celesto, ...(why === "" ? {} : { why }) };
+    const { hash, celesto } = this.#kept;
+    return { hash, addresses, cert, ...celestoKeys(celesto), ...(why === "" ? {} : { why }) };
   }
 
   /** Has its router hear what it says now, once that is something else. */
@@ -296,7 +313,7 @@ export class Hosting {
     }
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const kept: Kept = { schema: 1, hash, sent: crypto.randomUUID() };
-    writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, true);
+    keep(folder, kept, true);
     this.#begins(kept);
   }
 
