@@ -4,6 +4,9 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## Unreleased
 
+- **A computer that wakes for a moment in its sleep no longer holds its standby up.** A Mac with its lid closed does so every few
+  minutes, and each time the standby took no push for 2 minutes more: the first status could be minutes late. Now it goes on until
+  the computer was back for a minute. Run `towerline router add cloudflare` again after the upgrade.
 - **`towerline router add cloudflare` says that a key arrived**, and tries the GitHub token as soon as it is typed: one that is good
   for nothing is asked for again. Before, it was only tried after all of the questions, and the command ended there. A key
   that the terminal has set already is named as it is taken.
