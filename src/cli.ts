@@ -161,7 +161,10 @@ Usage:
   towerline router add cloudflare                       set a standby up in your Cloudflare account: a second agent,
                                                         there while this machine is away, that runs what is pushed
                                                         meanwhile on your clouds (again: send it anew)
-  towerline router remove cloudflare                    delete it, once what it did is here
+  towerline router add <machine>                        have one of your machines host it instead: one that is
+                                                        always on, with its own sign-ins
+  towerline router use cloudflare|<machine>             with one set up on each, which of the two is in use
+  towerline router remove cloudflare|<machine>          delete the one there, once what it did is here
   towerline router keys                                 which keys it has there, by the end of each; \`keys
                                                         remove <cloud>\` deletes one
   towerline agent                                       run the agent here until stopped (the CLI starts it
@@ -322,6 +325,7 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
       dir,
       targets,
       keys: its?.keys,
+      keyOf: its?.keyOf,
       clouds,
       saving,
       self: sys.self,

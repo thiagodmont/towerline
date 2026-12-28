@@ -33,6 +33,8 @@ export interface SignIns {
   github: string | undefined;
   /** Each cloud's key, by the variable that a standby looks for it in. */
   clouds: Record<string, string>;
+  /** Which key of Celesto's a standby there has (`hashOfKey`): the one above, or its command line's own. */
+  celesto?: string;
 }
 
 export interface MachineHostOptions {

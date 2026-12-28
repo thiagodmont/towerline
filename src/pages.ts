@@ -1293,7 +1293,7 @@ ${whoPart(view, ls, whoAsked(asked))}
 <p class="said" id="standby-said" role="status"></p></section>
 ${standbyPart(view, asked, now, clock)}
 ${
-  asked.cloudflare === undefined || asked.router === undefined
+  asked.cloudflare === undefined || asked.router === undefined || asked.router.standby?.machine != null
     ? ""
     : html`${keysThere(asked.cloudflare, asked.router, asked, { now, clock })}
 ${doingPart(asked.cloudflare, isOfMachine(asked) ? {} : asked, clock)}`
@@ -1673,7 +1673,9 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
     ["Its starter answered", heard === null ? [] : [`${ago(now - heard)} ago${at}`]],
     [
       "Its GitHub token",
-      tokenEnds === null || tokenEnds - now >= TOKEN_SOON_MS ? [] : [quoted(tokenText(tokenEnds - now))],
+      tokenEnds === null || tokenEnds - now >= TOKEN_SOON_MS
+        ? []
+        : [quoted(tokenText(tokenEnds - now, standby.machine))],
     ],
   ];
   // With a token that hears nothing any more it isn't over by itself, and that is what there is to say.
@@ -1681,7 +1683,8 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
   const isFine = its.is === "ready" && its.lent === null && hears.length > 0 && !isBringing;
   const isAsked = asksToLend(router, asked);
   const whyNot = isAsked ? whyNotLent(router) : undefined;
-  const theirs = asked.cloudflare;
+  // What is on Cloudflare is nothing of one on a machine.
+  const theirs = standby.machine === null ? asked.cloudflare : undefined;
   const isRouter = routesThere(router, view);
   const buttons = [
     // Where that one routes for good, who does is chosen above.

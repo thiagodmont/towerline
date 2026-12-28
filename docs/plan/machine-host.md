@@ -1,6 +1,6 @@
 # A standby on another machine of yours
 
-Part of [the plan](../PLAN.md). Read it before you change `towerline router add <machine>`, or `src/hosting.ts` and `src/machinehost.ts`. What a standby does is docs/plan/standby.md, and how it routes for good docs/plan/cloud-router.md.
+Part of [the plan](../PLAN.md). Read it before you change `towerline router add <machine>` and `use`, or `src/hosted.ts`, `src/hosting.ts`, `src/machinehost.ts` and `src/standbychanges.ts`. What a standby does is docs/plan/standby.md, and how it routes for good docs/plan/cloud-router.md.
 
 ## One mechanism, another host (TOW-129)
 
@@ -20,9 +20,10 @@ Decided on 2026-12-28, as the owner left it to be decided (TOW-129's three quest
 
 **One standby is in use, and the other stays set up.** A user may have one on Cloudflare and one on a machine, and chooses between them as
 between who routes, back and forth, without typing a key again. Two in use would each think that the router is away. So
-`starter.json` is the one in use, and `aside.json` the other: that one's starter was told that it stands in for nobody (`paused`), and said
-so, before it was put there. Changing over is: the one in use is paused, what it did comes home, the files are changed over, and the
-other is told that it takes over. Cut short at any point, there is one in use at most, and the same command goes on.
+`starter.json` has the one in use, and the other in its `aside` (`src/starterfile.ts`): that one's starter was told that it stands in for nobody
+(`paused`), and said so, before it was put there, or never heard of this router at all. Changing over is: the one in use is paused, what it did
+comes home, the two change places in one write, and the other is told that it takes over. Cut short at any point, there is one in use, and it is as
+it was. One that is paused, or has the pushes (`lent`), isn't changed over: what its user asked for of it would be over with it, unsaid.
 
 ## What the machine that hosts it has
 
@@ -63,20 +64,29 @@ environment, and nowhere on the disk:
 
 What lacks is said on the router: for which repository, for which cloud, and what to do on that machine.
 
-**It hears of every project**, so a machine that is limited to some, or paused, is refused as the host, and one that hosts can't be limited: what a router
-doesn't tell a machine of others' jobs (docs/plan/limits.md), a standby would.
+**It hears of every project**, so a machine that is limited to some is refused as the host, and one that hosts can't be limited: what a router
+doesn't tell a machine of others' jobs (docs/plan/limits.md), a standby would. One that is paused may host: a pause is of the jobs it is given.
 
 ## How it is asked for
 
 Over the connection of that machine to its router (`POST …/next`, `src/link.ts`), as it is told of a standby:
 
-- **The router keeps what it wants** in `host.json`: which machine, by its key's hash as names change, and the starter's key. It says that key's hash to that machine alone, `host: { hash }`.
-- **The machine says what it hosts** with each ask, `hosts: { hash, addresses, cert, clouds }`, or why it can't yet. A Towerline from before this says none, and
-  the router says that it is to be upgraded.
+- **The router keeps what it wants** in `host.json` (`src/hosted.ts`): which machine, by what doesn't change with its name (`Machines.standbyId`), and the
+  starter's key. It says that key's hash to that machine alone, `host: { hash }`, and `host: null` to any other. A machine that hears null deletes what it hosts,
+  so a router that can't read `host.json` says neither.
+- **The machine says what it hosts** with each ask, `hosts: { hash, addresses, cert, celesto }`, with what is wrong there as `why`, or null. `celesto` is the hash of
+  the key that its standby asks Celesto with, by which the router knows which computers are its own. A Towerline from before this says nothing,
+  and `towerline router` says that it is to be upgraded.
 - When both have the same hash, the router writes `starter.json` with the addresses, the certificate and the key, and from there on it is a standby
-  like any. Another address of it is news in the same way, and the other machines hear of it from their router.
-- **The end**: the router says `host: null`. It takes the work home first (`pause`, then what the standby did), so a machine that can't be reached
-  is only let go by `--force`, and hears it when it is back. A machine that was removed from the router can host nothing: it is refused while it does.
+  like any: in use when there is no other, and else aside. Another address of it is news in the same way, and the other machines hear of it from their router.
+- **The end**: the router deletes `host.json` first and then its starter, and an agent that starts between the two does the rest. It took the work home before
+  (`pause`, then what the standby did), so a machine that can't be reached is only let go by `--force`, and hears it when it is back. The machine that
+  hosts can't be removed or limited meanwhile. With its key gone all the same (`machines remove --all`) it is refused, and hosts nothing from then on, as when it leaves its router.
+
+**The router's agent does it, not the command** (`src/standbychanges.ts`): a change takes a while, as nothing of what a standby did may be lost, and
+a terminal and the dashboard both ask for one and read how it goes, a line at a time (`/v1/router/standby`). There is one at a time, also with what
+sets one up on Cloudflare (`cloudflare.lock`). Ctrl-C stops it, and so does the agent's end: the standby in use is as it was then. An upgrade of
+the agent waits for it.
 
 **The certificate is pinned** (`src/starterlink.ts`): `starter.json` and what the machines are told of the standby (`ToldStandby`) have it, and no authority's is
 taken in its place. The first of its addresses to show it is asked, and again until it doesn't answer: that request fails, as it may have been heard,
@@ -91,8 +101,7 @@ It asks its own standby for jobs too, without `standby on`: that setting is for 
 
 ## In order
 
-1. A starter that is reached by a pinned certificate at several addresses, and the host with its server: tried on one computer, with real programs. Nothing
-   begins to host yet.
-2. The machine asked over its link, and `towerline router add <machine>`, `remove <machine>`.
+1. A starter that is reached by a pinned certificate at several addresses, and the host with its server: tried on one computer, with real programs (#244).
+2. The machine asked over its link, and `towerline router add <machine>`, `use` and `remove <machine>`.
 3. The dashboard: a machine of the user's among those that can stand by and route (docs/plan/router-page.md).
 4. A security review, the guide, and a trial with a real second machine, asked for first.

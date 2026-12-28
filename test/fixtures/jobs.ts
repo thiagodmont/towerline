@@ -312,6 +312,7 @@ export const routed: RouterView = {
   standby: {
     ...{ address: "https://towerline-mac-4f9c.acme.workers.dev", paused: false, heard: lsAt - 12_000, wrong: null },
     ...{
+      machine: null,
       lent: null,
       lends: true,
       works: false,
@@ -328,6 +329,7 @@ export const routed: RouterView = {
     { project: "api", repo: "https://github.com/acme/api.git" },
   ],
   missing: [{ project: "docs", why: "its `towerline.yml` watches no branch (`watch:`)" }],
+  places: [{ machine: null, inUse: true, isThere: true, why: null }],
 };
 export const standbyInfo: AgentInfo = {
   ...info,

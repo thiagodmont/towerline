@@ -466,7 +466,7 @@ To stop running that machine's jobs: `towerline config unset router`.
 
 ## router
 
-A standby is a second agent that takes the pushes of this machine's [watched branches](/docs/guides/watched-branches) while this machine is asleep or off, and runs their jobs on your cloud targets. It gives back what it did once this machine returns, and the jobs that waited for this machine run then: those of the last push of each branch, as an older one is no longer what you want. For now it can live in one place: your own Cloudflare account. Since 0.32.0. [The guide](/docs/guides/standby) sets one up step by step.
+A standby is a second agent that takes the pushes of this machine's [watched branches](/docs/guides/watched-branches) while this machine is asleep or off, and runs their jobs on your cloud targets. It gives back what it did once this machine returns, and the jobs that waited for this machine run then: those of the last push of each branch, as an older one is no longer what you want. It lives in your own Cloudflare account, or since 0.33.0 on another of your machines that is always on. Since 0.32.0. [The guide](/docs/guides/standby) sets one up step by step.
 
 ```sh
 towerline router [status] [--json]
@@ -475,7 +475,9 @@ towerline router take-back
 towerline router pause
 towerline router resume
 towerline router add cloudflare [--account <id>] [--yes]
-towerline router remove cloudflare [--force]
+towerline router add <machine> [--yes]
+towerline router use cloudflare|<machine>
+towerline router remove cloudflare|<machine> [--force]
 towerline router keys
 towerline router keys remove <github|instabox|boat|celesto>
 ```
@@ -494,6 +496,12 @@ towerline router keys remove <github|instabox|boat|celesto>
 The keys are kept as secrets of the Worker in your account. Cloudflare shows them to nobody, but whoever may change Workers in that account can get them, and so can the programs in the standby's container: Towerline, and your providers' command lines. So give it keys of its own, which you can revoke. Your machine also believes what comes back of the standby's jobs, how each ended and what it gave, and goes on with it: let nobody change what runs in that account whom you wouldn't let run a job on your machine.
 
 Run `add cloudflare` again after an upgrade, or to change a key: what you don't give stays as it is, but for the key of a cloud target that is off now, which is deleted: give it again once that target is on. The key that your machine and the standby know each other by stays too: `remove cloudflare`, then `add cloudflare`, makes a new one.
+
+`add <machine>` has one of [your other machines](/docs/targets/machine) host the standby: a second agent there, which starts while this machine is away. It says what that is and asks before it changes anything; `--yes` answers for you. There is nothing to do on that machine, and no key goes there: the standby uses the sign-ins that it has, to GitHub (`gh auth login`, or `GH_TOKEN` of its agent) and to your clouds. That machine has to be connected, with the same version of Towerline, and [not limited](/docs/targets/machine#limit-a-machine-to-some-projects) to some projects. It listens on its networks at port 7433, over TLS, for this machine and those that ask the standby for jobs. The command exits 1 when that machine hasn't begun within 30 seconds, or its standby isn't ready within 8 minutes or hears nothing: it goes on trying all the same, and `status` says how it is. Since 0.33.0.
+
+You can have one on Cloudflare and one on a machine, and one of the two is in use. The first that you add is, and `use` changes over: the one before ends its jobs and gives back what it did, then the other is told that it takes over. Neither needs its keys again for that. It exits 1 and changes nothing when the standby is paused, has the pushes that you handed over, or can't be asked. Since 0.33.0.
+
+`remove <machine>` waits in the same way, unless you say `--force`, and then that machine deletes all that the standby had there. If it is off, it does so once it is back. A machine that hosts the standby can't be removed or limited to some projects before.
 
 `remove cloudflare` waits until the standby has ended its jobs and given back what it did, then deletes all that `add` made: the Worker, its containers and their snapshots. `--force` doesn't wait, and what wasn't given back is lost. If something can't be deleted it says so, and running it again goes on from there.
 

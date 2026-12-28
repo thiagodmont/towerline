@@ -15,6 +15,8 @@ import { codeText, MOST_ADDRESSES } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import { answerFinds, answerRunners } from "./find.ts";
 import { gatewayOf, readHome, systemAsks, writeHome } from "./home.ts";
+import type { Hosted } from "./hosted.ts";
+import type { Hosting } from "./hosting.ts";
 import { labelsText } from "./labels.ts";
 import {
   askPushed,
@@ -42,6 +44,7 @@ import type { StandbyLink, StandbyLinkOptions, StandbyState } from "./standbylin
 import { Strangers } from "./strangers.ts";
 import { tailscaleName } from "./tailnames.ts";
 import { type There, toldTo } from "./toldstandby.ts";
+import { VERSION } from "./version.ts";
 
 const GONE = "this machine doesn't have that address now (`towerline config set listen` finds those it has)";
 
@@ -190,6 +193,8 @@ export class Network {
   readonly #standby: () => There;
   readonly #ofStandby: StandbyJobs["ask"] | undefined;
   readonly #asking: (its: AsksStandby) => StandbyLink;
+  readonly #hosted: Hosted | undefined;
+  readonly #hosting: Pick<Hosting, "said" | "wants" | "stop"> | undefined;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
   #config: NetworkConfig = {};
@@ -244,6 +249,9 @@ export class Network {
     ofStandby?: StandbyJobs["ask"];
     /** This router's standby, for those of its machines that ask that one too: none, or one that is paused, is nothing. */
     standby?: () => There;
+    /** Which of its machines hosts this router's standby; and the standby that this machine hosts for its own router. */
+    hosted?: Hosted;
+    hosting?: Pick<Hosting, "said" | "wants" | "stop">;
     /** Where others may reach this machine (`ownAddresses`). */
     addresses?: () => Promise<string[]>;
     /** What Tailscale calls this machine, whose address there is this one (`tailscaleName`). */
@@ -273,6 +281,8 @@ export class Network {
       asking,
       standby,
       ofStandby,
+      hosted,
+      hosting,
       addresses,
       onTailscale,
       gateway,
@@ -294,6 +304,8 @@ export class Network {
     this.#standby = standby ?? (() => undefined);
     this.#ofStandby = ofStandby;
     this.#asking = asking;
+    this.#hosted = hosted;
+    this.#hosting = hosting;
     this.#addresses = addresses ?? ownAddresses;
     this.#onTailscale = onTailscale ?? ((address) => tailscaleName(address));
     this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
@@ -325,6 +337,9 @@ export class Network {
     }
     this.#onLabels();
     if (before.listen !== listen) await this.#relisten(chosen);
+    // The router that it leaves can't say that its standby isn't wanted here any more; and with none, none is.
+    if (router === undefined || (before.router !== undefined && before.router !== router))
+      this.#hosting?.wants(undefined);
     if (before.router !== router || again) {
       await this.#unlink();
       const kept = readRouter(this.#p.router);
@@ -352,9 +367,9 @@ export class Network {
     return this.#config.router === undefined ? (this.#config.labels ?? []) : this.#said;
   }
 
-  /** Whether this machine asks its router's standby for jobs too, as its settings say. */
+  /** Whether this machine asks its router's standby for jobs too: as its settings say, and when that one is on this machine. */
   get asksStandby(): boolean {
-    return this.#config.standby === true && this.#config.router !== undefined;
+    return (this.#config.standby === true || this.#hosting?.said !== undefined) && this.#config.router !== undefined;
   }
 
   /** Connects to the router, whose jobs run here from now. */
@@ -383,6 +398,7 @@ export class Network {
       say: this.#say,
       work: { ask: () => ({ free: free(), jobs: worker.jobs }), take: (job) => worker.take(job) },
       asksStandby: () => this.asksStandby,
+      ...(this.#hosting === undefined ? {} : { hosting: this.#hosting }),
       kept: ({ name, addresses, mayPush, labels, standby, paused }) => {
         // Not one that was left meanwhile.
         if (this.#link?.link === link) {
@@ -561,6 +577,41 @@ export class Network {
     return this.#known().standbyId(name);
   }
 
+  /** The machine that is known by that, by the name that it has now. */
+  nameOf(standbyId: string): string | undefined {
+    return this.machines().find(({ name }) => this.standbyId(name) === standbyId)?.name;
+  }
+
+  /**
+   * Has one of its machines host this router's standby, or not any more, and that one hear so at once. Throws, saying why, when it
+   * can't. Whoever has it end sees to it that nothing of what a standby did is there only.
+   */
+  host(name: string, on: boolean): void {
+    const hosted = this.#hosted;
+    if (hosted === undefined) throw new Error("this machine can have no standby");
+    const its = this.machines().find((m) => m.name.toLowerCase() === name.toLowerCase());
+    if (on) {
+      if (its === undefined) throw new Error(`no machine is called \`${name}\``);
+      const why = whyNotHost(its);
+      if (why !== undefined) throw new Error(why);
+      hosted.begins(this.standbyId(its.name) as string);
+      this.#say(`${its.name} is to host this machine's standby`);
+    } else {
+      hosted.ends();
+      this.#say(`${name} hosts this machine's standby no more`);
+    }
+    if (its !== undefined) this.#work.told(its.name);
+  }
+
+  /** Throws when that machine hosts this router's standby: what it is asked to be would leave it none, unsaid. */
+  #isNoHost(name: string, what: string): void {
+    const { machine } = this.#hosted?.state ?? {};
+    if (machine !== undefined && machine === this.standbyId(name))
+      throw new Error(
+        `${name} hosts this machine's standby, so it can't be ${what}: \`towerline router remove ${name}\` first`,
+      );
+  }
+
   #known(): Machines {
     this.#machines ??= new Machines(this.#p.machines);
     return this.#machines;
@@ -595,6 +646,7 @@ export class Network {
           if (there === undefined || id === undefined) return undefined;
           return { told: await toldTo(there, id, (repo) => machines.mayRun(name, repo)), lent: there.lent };
         },
+        ...(this.#hosted === undefined ? {} : { hosted: this.#hosted }),
         codeFor: async (id) => {
           const secret = this.#known().again(id);
           return secret === undefined ? undefined : this.#code(secret, await this.#reachable());
@@ -930,8 +982,9 @@ export class Network {
     return undefined;
   }
 
-  /** Forgets a machine: its key opens nothing more, and what it runs is lost. */
+  /** Forgets a machine: its key opens nothing more, and what it runs is lost. Throws for the one that hosts the standby. */
   remove(name: string): boolean {
+    this.#isNoHost(name, "removed");
     const known = this.machines().find((m) => m.name.toLowerCase() === name.toLowerCase());
     const removed = this.#machines?.remove(name) === true;
     if (known !== undefined) this.#work.removed(known.name);
@@ -951,6 +1004,8 @@ export class Network {
     const { name: to, projects, labels, most, paused } = change;
     if (this.isOwn(name)) throw new Error(`\`${name}\` is this machine itself`);
     if (to !== undefined && this.isOwn(to)) throw new Error(`\`${to}\` is this machine's own name`);
+    // A standby hears of every project.
+    if (projects != null) this.#isNoHost(name, "limited to some projects");
     const before = this.#known().change(name, change);
     const its = to ?? before.name;
     if (its !== before.name) {
@@ -1010,6 +1065,7 @@ export class Network {
     if (router !== undefined) throw new Error(`this machine runs jobs for ${router}: it has no machines of its own`);
     // The machines first: whatever fails after, their keys open nothing.
     const names = this.#known().removeAll();
+    this.#hosted?.ends();
     for (const name of names) this.#work.removed(name);
     this.#certificate = newCertificate(this.#p.certificate);
     await this.#relisten();
@@ -1018,8 +1074,18 @@ export class Network {
   }
 
   async stop(): Promise<void> {
-    await Promise.all([this.#unlisten(), this.#unlink()]);
+    await Promise.all([this.#unlisten(), this.#unlink(), this.#hosting?.stop()]);
   }
+}
+
+/** Why a machine can't host its router's standby now; nothing when it can. */
+export function whyNotHost({ name, connected, version, projects }: MachineView): string | undefined {
+  if (!connected) return `${name} isn't connected now`;
+  if (version !== VERSION)
+    return `${name} has Towerline ${version ?? "of another version"}, and this machine ${VERSION}: both are to have the same`;
+  if (projects != null)
+    return `${name} may run only some projects, and a standby hears of all: \`towerline machines limit ${name} --off\` first`;
+  return undefined;
 }
 
 /** How this machine is with the others, a line each. */

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { httpApi } from "../src/githubtoken.ts";
 import { Hosting, type HostingOptions, toldFirst } from "../src/hosting.ts";
 import { programsOf } from "../src/programs.ts";
 import type { Answer, Beat } from "../src/starter.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { askStarter } from "../src/starterlink.ts";
 import { VERSION } from "../src/version.ts";
+import { Clock, hostsWith } from "./fixtures/hosts.ts";
 import { PACE } from "./fixtures/pair.ts";
 import { type Computer, Place } from "./fixtures/place.ts";
 import { freePort } from "./port.ts";
@@ -19,10 +19,6 @@ import { until } from "./until.ts";
  */
 
 const KEY = "k".repeat(43);
-const program = [
-  ...[process.execPath, "--preload", join(import.meta.dir, "fixtures", "github.preload.ts")],
-  join(import.meta.dir, "..", "src", "main.ts"),
-];
 const HERE = process.platform === "darwin" ? "macos-latest" : "ubuntu-latest";
 
 /** What a push runs waits for the user's own computer. */
@@ -41,49 +37,27 @@ watch: { main: all }
 `,
 };
 
-/** GitHub, as it answers a token that may do all of it. */
-const github = (() => ({
-  request: async (method: string, path: string) => {
-    if (method === "POST") return { status: 422, body: "" };
-    return { status: 200, body: path.startsWith("repos/") ? '{"permissions":{"push":true}}' : "{}" };
-  },
-  ready: async () => undefined,
-})) as unknown as typeof httpApi;
-
 let place: Place;
 let hosting: Hosting | undefined;
 let hash: string;
 let port: number;
-let time: { now: number; ticks: ReturnType<typeof setInterval> };
+let clock: Clock;
 const said: string[] = [];
 const refused: string[] = [];
-const now = () => time.now;
 
 beforeEach(async () => {
   place = new Place();
-  mkdirSync(join(place.root, "bin"));
-  writeFileSync(join(place.root, "bin", "instabox"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  clock = new Clock();
   hash = await hashOf(KEY);
   port = await freePort();
   said.length = 0;
   refused.length = 0;
-  // It goes on only while this process does (`Pair`).
-  let ticked = performance.now();
-  const its = {
-    now: 10_000_000,
-    ticks: setInterval(() => {
-      const at = performance.now();
-      its.now += Math.min(at - ticked, 50) * PACE;
-      ticked = at;
-    }, 5),
-  };
-  time = its;
 });
 afterEach(async () => {
   await hosting?.stop();
   hosting = undefined;
   await place.close();
-  clearInterval(time.ticks);
+  clock.stop();
 });
 
 const folder = () => join(place.root, "hosting");
@@ -91,16 +65,9 @@ const home = () => join(folder(), "home");
 
 function hosts(options: Partial<HostingOptions> = {}): Hosting {
   hosting = new Hosting({
-    ...{ folder: folder(), version: VERSION, self: program, now, pace: PACE, api: github, port },
-    signIns: async () => ({ github: "token", clouds: {} }),
+    ...{ folder: folder(), version: VERSION, ...hostsWith(place, clock, port) },
     say: (line) => said.push(line),
     strangers: { refused: (from, why) => refused.push(`${from}: ${why}`) },
-    addresses: async () => ["127.0.0.1"],
-    // The project's address leads to the folder that stands for it, no cloud's program is there, and nothing else is reached.
-    env: {
-      ...{ GIT_CONFIG_SYSTEM: place.gitconfig, HTTPS_PROXY: "http://127.0.0.1:9", HTTP_PROXY: "http://127.0.0.1:9" },
-      PATH: `${join(place.root, "bin")}:${process.env.PATH}`,
-    },
     ...options,
   });
   return hosting;
@@ -129,8 +96,10 @@ const answers = async (more?: Partial<Beat>) => (await beats(more)).json() as Pr
 
 /** The user's computer, whose standby is there. */
 function wakes(): Computer {
-  writeFileSync(place.laptop().starter, JSON.stringify({ ...at(), key: KEY }), { mode: 0o600 });
-  return place.router(undefined, { starterTimes: { now, pace: PACE } });
+  const [p, machine] = [place.laptop(), "ab".repeat(16)];
+  writeFileSync(p.host, JSON.stringify({ schema: 1, machine, key: KEY }), { mode: 0o600 });
+  writeFileSync(p.starter, JSON.stringify({ ...at(), key: KEY, machine }), { mode: 0o600 });
+  return place.router(undefined, { starterTimes: { now: clock.now, pace: PACE } });
 }
 
 describe("a machine that hosts its router's standby", () => {
@@ -167,8 +136,11 @@ describe("a machine that hosts its router's standby", () => {
     const env = { PATH: process.env.PATH, TOWERLINE_HOME: home() };
     const left = Bun.spawn([process.execPath, "-e", "await Bun.sleep(20_000)"], { env });
     await until("one that is left", () => programsOf(home()).length > 0);
+    // Its folder isn't said to be for anyone: it was being made, or deleted.
+    mkdirSync(home(), { recursive: true });
     hosts();
     expect(await left.exited).not.toBe(0);
+    await until("its folder to go", () => !existsSync(folder()));
   });
 
   it("says why it can't, and does once it can", async () => {

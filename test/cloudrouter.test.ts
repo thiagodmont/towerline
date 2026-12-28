@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lends } from "../src/beats.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import type { Ended, Job } from "../src/model.ts";
+import { lends } from "../src/starterfile.ts";
 import { realSystem } from "../src/system.ts";
 import { Pair } from "./fixtures/pair.ts";
 import type { Computer, Place } from "./fixtures/place.ts";

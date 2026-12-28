@@ -1,9 +1,11 @@
 ---
 title: Pushes while your computer sleeps
-description: Set up a standby in your own Cloudflare account. It runs your pushes on your cloud targets while your computer is asleep or off, and gives the work back when it returns.
+description: Set up a standby in your own Cloudflare account, or on another machine of yours. It runs your pushes on your cloud targets while your computer is asleep or off, and gives the work back when it returns.
 ---
 
 Towerline runs on your computer, so a push made while that is asleep waits for it. A **standby** takes over meanwhile: a second Towerline agent, in your own Cloudflare account, that starts when your computer goes quiet and ends when it is back (since 0.32.0).
+
+Have a machine that is always on, such as a small Linux server? Since 0.33.0 the standby can live there instead, and you need no Cloudflare account: see [On a machine of yours](#on-a-machine-of-yours). The rest of this page is about both, but for what it says of Cloudflare.
 
 A small program in that account notices that your computer is away. Cloudflare calls such a program a *Worker*, and Towerline calls this one the **starter**. It starts the standby in a *container*, a small Linux machine, and ends it again.
 
@@ -144,6 +146,44 @@ While the standby has your pushes, its container also has a clone of the reposit
 Your computer believes how the standby's jobs ended and what they gave: the jobs that need them go on with it, and their statuses are posted on GitHub. So whoever may change what runs in that Cloudflare account could have a commit say that its checks passed, in any repository that the standby hears. Let nobody do that whom you wouldn't let run a job on your computer.
 </Callout>
 
+## On a machine of yours
+
+Since 0.33.0, another of your machines can host the standby: a small Linux server, a Mac in a drawer, a phone on its charger. It costs nothing more, and does all that the one on Cloudflare does. That machine should stay awake while your computer sleeps, as nothing takes over while both do.
+
+It needs:
+
+- **To [run jobs for your computer](/docs/targets/machine) already**, with the same version of Towerline, and every project: a standby hears them all. It may have no slots, or be paused.
+- **Its own sign-ins**, as nothing is sent there. For GitHub, `gh auth login` on that machine, or `GH_TOKEN` for its agent: with the same rights as [the token above](#the-keys). For each cloud, the provider's own sign-in or [`towerline keys set`](/docs/targets/keys) there.
+- **To be reached at port 7433** by your computer, on the same network or over Tailscale.
+
+On your computer, with that machine's name as `towerline machines` says it:
+
+```sh
+towerline router add mini
+```
+
+It says what that machine will do, and asks. A moment later:
+
+```text
+✓ mini hosts it, at https://192.168.1.20:7433
+✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns
+```
+
+There is nothing to do on that machine, now or after an upgrade: the standby has its Towerline. It starts only while your computer is away or you hand your pushes over, and that machine runs the jobs that are for `machine` too, for the standby.
+
+**With one on Cloudflare too**, one of the two is in use, and the other stays set up with its keys:
+
+```sh
+towerline router use mini         # the standby is the one on mini from now on
+towerline router use cloudflare   # and back
+```
+
+The one before ends its jobs first and gives back what it did. `towerline router remove mini` deletes the one there.
+
+<Callout type="warn">
+Your computer believes the standby on that machine as it believes one on Cloudflare. So whoever can use that machine as you can have a commit say that its checks passed, and can have your computer run the jobs of a watched branch again once you [let the standby route](#let-the-standby-route-and-keep-working-here). Choose one that nobody else uses.
+</Callout>
+
 ## Hand your pushes over
 
 You don't have to close the lid to use the standby. Since 0.33.0, you can give it your new pushes while your computer is awake, to try it or to keep the computer for something else:
@@ -257,7 +297,7 @@ towerline router resume  # it does again
 
 A standby that you pause gives back the pushes that you handed over, too.
 
-To delete all that `add` made (the Worker, its container and their snapshots):
+To delete all that `add cloudflare` made (the Worker, its container and their snapshots):
 
 ```sh
 towerline router remove cloudflare
@@ -275,7 +315,8 @@ Once your computer has a new version of Towerline, the next standby gets the sam
 
 | It says | What to do |
 | --- | --- |
-| `none is set up` | `towerline router add cloudflare`. |
+| `none is set up` | `towerline router add cloudflare`, or `add` with a machine's name. |
+| `standby on mini: it isn't there yet: …` | That machine is off, has another version of Towerline, or can't listen at its port: the line says which. It begins by itself once that is over. |
 | `one was cut short: …` | The last `add` or `remove` didn't get to its end. The same command goes on from there. |
 | `not known: its starter doesn't answer (…)` | Your computer has no network, or Cloudflare can't be reached. Your pushes run here meanwhile. If it stays so, run `add cloudflare` again. |
 | `not ready yet: it is being prepared` | Wait a minute or two: it is installing Towerline in a container. |

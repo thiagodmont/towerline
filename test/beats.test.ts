@@ -2,23 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type AboutRouter,
-  Beats,
-  type BeatsOptions,
-  heardOf,
-  LET_LIE_MS,
-  lends,
-  pauses,
-  readStarter,
-  standsForOf,
-} from "../src/beats.ts";
+import { type AboutRouter, Beats, type BeatsOptions, heardOf, LET_LIE_MS, standsForOf } from "../src/beats.ts";
 import { BREAK_EVERY_MS, THERE_FOR_MS } from "../src/breaks.ts";
 import { makeCertificate } from "../src/certificate.ts";
 import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
 import { ANYWAY_MS, type Answer, BEAT_MS, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
 import { hashOf, starterApi } from "../src/starterapi.ts";
+import { lends, pauses, readStarter } from "../src/starterfile.ts";
 import { type GivenBack, Refused } from "../src/takeback.ts";
 import { type Listed, WATCH_MS, WATCHED, type Watched } from "../src/watch.ts";
 import { Told } from "./fixtures/told.ts";
@@ -28,84 +19,13 @@ const KEY = "k".repeat(43);
 const REPO = "https://github.com/acme/web.git";
 const OTHER = "https://github.com/acme/shut.git";
 const HEAD = "a".repeat(40);
+const PHONE = "0123456789abcdef".repeat(2);
 
 let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tl-beats-"));
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-describe("where a starter is", () => {
-  const written = (text: string) => {
-    const file = join(dir, "starter.json");
-    writeFileSync(file, text);
-    return readStarter(file);
-  };
-
-  it("is read from its file, and is nowhere without one", () => {
-    expect(readStarter(join(dir, "none.json"))).toBeUndefined();
-    expect(() => readStarter(dir)).toThrow("EISDIR");
-    expect(written(JSON.stringify({ address: "https://its.example/", key: KEY }))).toEqual({
-      ...{ address: "https://its.example", key: KEY, paused: false },
-    });
-    const here = { address: "http://127.0.0.1:8787", key: KEY, paused: true, celesto: ["0123456789ab"] };
-    expect(written(JSON.stringify(here))).toEqual(here);
-  });
-
-  it("keeps that the pushes are lent, or that its standby is paused: never both", () => {
-    const file = join(dir, "starter.json");
-    expect(() => lends(file, 5)).toThrow("no standby is set up from this machine");
-    expect(() => pauses(file, true)).toThrow("no standby is set up from this machine");
-    const its = { address: "https://its.example", key: KEY, paused: false, celesto: ["0123456789ab"] };
-    written(JSON.stringify(its));
-    lends(file, 5);
-    expect(readStarter(file)).toEqual({ ...its, lent: 5 });
-    pauses(file, false);
-    expect(readStarter(file)).toEqual({ ...its, lent: 5 });
-    pauses(file, true);
-    expect(readStarter(file)).toEqual({ ...its, paused: true });
-    expect(() => lends(file, 6)).toThrow("the standby is paused: `towerline router resume` first");
-    lends(file, undefined);
-    pauses(file, false);
-    lends(file, 7);
-    lends(file, undefined);
-    expect(readStarter(file)).toEqual(its);
-    // That this router goes on running jobs is so for as long as they are lent, and no longer.
-    lends(file, 8, true);
-    pauses(file, false);
-    expect(readStarter(file)).toEqual({ ...its, lent: 8, works: true });
-    lends(file, 8);
-    expect(readStarter(file)).toEqual({ ...its, lent: 8 });
-    lends(file, 9, true);
-    lends(file, undefined);
-    expect(readFileSync(file, "utf8")).not.toContain("works");
-    lends(file, 9, true);
-    pauses(file, true);
-    expect(readFileSync(file, "utf8")).not.toContain("works");
-    pauses(file, false);
-    expect(readStarter(file)).toEqual(its);
-    written(JSON.stringify({ ...its, works: true }));
-    expect(readStarter(file)).toEqual(its);
-  });
-
-  it("is over https, with a key, or refused", () => {
-    const its = { address: "https://its.example", key: KEY };
-    for (const [change, why] of [
-      [{ address: "http://its.example" }, "over https"],
-      [{ address: "https://its.example/a/path" }, "over https"],
-      [{ address: 1 }, "over https"],
-      [{ key: "short" }, "`key`"],
-      [{ key: `${KEY}\n` }, "`key`"],
-      [{ paused: "yes" }, "`paused`"],
-      [{ lent: true }, "`lent`"],
-      [{ lent: 5, works: false }, "`works`"],
-      [{ celesto: 5 }, "`celesto`"],
-      [{ celesto: [5] }, "`celesto`"],
-    ] as const)
-      expect(() => written(JSON.stringify({ ...its, ...change }))).toThrow(why);
-    expect(() => written("{")).toThrow("isn't JSON");
-  });
-});
 
 describe("what a standby would need", () => {
   const machine = (change: Partial<MachineView> = {}) =>
@@ -327,6 +247,7 @@ describe("a router's beats", () => {
       address,
       paused: false,
       lent: null,
+      machine: null,
       lends: false,
       works: false,
       brings: false,
@@ -1003,13 +924,14 @@ describe("a router's beats", () => {
     const other = new Told(await hashOf(KEY), another);
     for (const its of all) Object.assign(its, { parcels: { w1: "{}" }, answers });
     const is = ({ address }: Told, { cert } = on, more: Told[] = []) => ({
-      ...{ address, cert, addresses: [address, ...more.map((its) => its.address)] },
+      ...{ address, cert, addresses: [address, ...more.map((its) => its.address)], machine: PHONE },
     });
     at(is(all[0]));
     const repositories = [{ project: "web", repo: REPO, watch: {}, heads: {} }];
     const its = starts({ standsFor: async () => ({ repositories }) as unknown as StandsFor });
     await until("it to say its round", () => all[0].beats.at(-1)?.took === "w1");
-    expect(its.there).toMatchObject({ ...is(all[0]), key: KEY });
+    const { machine, ...where } = is(all[0]);
+    expect([its.there, machine]).toEqual([expect.objectContaining({ ...where, key: KEY }), PHONE]);
     await all[0].server.stop(true);
     at(is(all[1]));
     await until("it to be heard there", () => all[1].beats.length > 0);

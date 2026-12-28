@@ -1,4 +1,4 @@
-import { lends, pauses, type RouterView, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
+import { type RouterView, type StandbyPlace, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { addCloudflare, removeCloudflare, removeCloudflareKey } from "./cloudflare/command.ts";
 import { type Made, readMade, type SentKey, sentKeys } from "./cloudflare/made.ts";
@@ -7,7 +7,9 @@ import { ago } from "./history.ts";
 import { folder, paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { routerView } from "./routerview.ts";
-import { CLOUD_NAMES, GITHUB } from "./routing.ts";
+import { CLOUD_NAMES, GITHUB, MACHINE_NAME } from "./routing.ts";
+import { changeStandby } from "./standbycommand.ts";
+import { lends, pauses } from "./starterfile.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
 import { jobsThere, tokenText } from "./views.ts";
@@ -19,7 +21,8 @@ import { jobsThere, tokenText } from "./views.ts";
 
 const USAGE = [
   "usage: towerline router [status] [--json] | router hand-over [--keep-working] | router take-back | router pause | router resume",
-  "router add cloudflare [--account <id>] [--yes] | router remove cloudflare [--force]",
+  "router add cloudflare [--account <id>] [--yes] | router add <machine> [--yes] | router use cloudflare|<machine>",
+  "router remove cloudflare|<machine> [--force]",
   `router keys | router keys remove <${CLOUD_NAMES.join("|")}>`,
 ].join(" | ");
 
@@ -29,14 +32,19 @@ type Asked =
   | { what: "pause" | "resume" | "take-back" }
   | { what: "hand-over"; works: boolean }
   | { what: "keys"; remove?: string }
-  | { what: "add"; account?: string; yes: boolean }
-  | { what: "remove"; force: boolean };
+  | { what: "add"; on: string | null; account?: string; yes: boolean }
+  | { what: "use"; on: string | null }
+  | { what: "remove"; on: string | null; force: boolean };
+
+/** Where a standby is: Cloudflare, as null, or a machine, by its name. */
+const placeIn = (word: string): string | null => (word.toLowerCase() === "cloudflare" ? null : word);
 
 function parse(args: readonly string[]): Asked | undefined {
   const [what = "status", ...rest] = args[0] === "--json" ? ["status", ...args] : args;
-  const flags = what === "add" || what === "remove" ? rest.slice(1) : rest;
-  // Cloudflare is the one place there is.
-  if (flags.length < rest.length ? rest[0] !== "cloudflare" : what === "add" || what === "remove") return undefined;
+  const isPlaced = what === "add" || what === "use" || what === "remove";
+  const flags = isPlaced ? rest.slice(1) : rest;
+  if (isPlaced && !MACHINE_NAME.test(rest[0] ?? "")) return undefined;
+  const on = placeIn(rest[0] ?? "");
   const isOnly = (flag: string) => flags.every((one) => one === flag) && flags.length <= 1;
   if (what === "status" && isOnly("--json")) return { what, json: flags.length === 1 };
   if (what === "pause" || what === "resume" || what === "take-back") return flags.length === 0 ? { what } : undefined;
@@ -48,12 +56,14 @@ function parse(args: readonly string[]): Asked | undefined {
       ? { what, remove: cloud }
       : undefined;
   }
-  if (what === "remove" && isOnly("--force")) return { what, force: flags.length === 1 };
+  if (what === "use") return flags.length === 0 ? { what, on } : undefined;
+  if (what === "remove" && isOnly("--force")) return { what, on, force: flags.length === 1 };
   if (what !== "add") return undefined;
+  if (on !== null) return isOnly("--yes") ? { what, on, yes: flags.length === 1 } : undefined;
   const at = flags.indexOf("--account");
   const [, account] = at < 0 ? [] : flags.splice(at, 2);
   if ((at >= 0 && !/^[0-9a-f]{32}$/.test(account ?? "")) || !isOnly("--yes")) return undefined;
-  return { what, yes: flags.length === 1, ...(account === undefined ? {} : { account }) };
+  return { what, on, yes: flags.length === 1, ...(account === undefined ? {} : { account }) };
 }
 
 export async function router(
@@ -70,6 +80,15 @@ export async function router(
   }
   const dir = folder(sys.env, sys.platform, sys.home);
   try {
+    const { pollMs } = options;
+    const how = pollMs === undefined ? {} : { pollMs };
+    if (asked.what === "use" || ("on" in asked && asked.on !== null)) {
+      const { what, on } = asked;
+      const force = asked.what === "remove" && asked.force;
+      const yes = asked.what === "add" && asked.yes;
+      const isReady = await changeStandby(io, sys, { what, on, ...(force ? { force } : {}) }, { yes, ...how });
+      return isReady ? EXIT.ok : EXIT.error;
+    }
     if (asked.what === "add") return (await addCloudflare(io, sys, { ...asked, ...options })) ? EXIT.ok : EXIT.error;
     if (asked.what === "remove") await removeCloudflare(io, sys, { ...asked, ...options });
     else if (asked.what === "keys") {
@@ -176,10 +195,15 @@ export function keysText(keys: SentKey[] | null, now: number): string {
 }
 
 /** Whose the pushes are now, how the standby is, and which projects it doesn't hear. */
-export function routerText({ takes, standby, hears, missing }: RouterView, now: number, made?: Made): string {
+export function routerText(its: RouterView, now: number, made?: Made): string {
+  const { takes, standby, hears, missing } = its;
+  // Neither is said by an agent from before 0.33.0, which runs until its jobs ended after an upgrade.
+  const places = its.places ?? [];
+  const machine = standby?.machine ?? null;
   if (standby === null) {
     const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
-    return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
+    const none = made === undefined ? "none is set up" : left;
+    return `${["pushes: this machine's", ...(places.length === 0 ? [`standby: ${none}`] : places.map(placeText))].join("\n")}\n`;
   }
   const { address, heard, lent, works, brings, wrong, stands, prepared, tokenEnds } = standby;
   // As what that one did comes here; and they are its again once one can start, and hears any.
@@ -207,18 +231,30 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
     `standby: ${standbyText(standby, now, hears.length === 0)}`,
     ...(address === null
       ? []
-      : [`starter: ${address}${heard === null ? "" : `, which answered ${ago(now - heard)} ago`}`]),
+      : [
+          `starter: ${address}${machine === null ? "" : `, on ${machine}`}${heard === null ? "" : `, which answered ${ago(now - heard)} ago`}`,
+        ]),
+    ...places.filter(({ inUse, why }) => !inUse || why !== null).map(placeText),
     ...(hears.length === 0
       ? []
       : [`hears: the pushes of ${hears.map(({ project }) => printable(project)).join(", ")}`]),
     ...missing.map(({ project, why }) => `doesn't hear: those of ${printable(project)}: ${printable(why)}`),
-    ...(tokenEnds === null ? [] : [`its GitHub token ${tokenText(tokenEnds - now)}`]),
+    ...(tokenEnds === null ? [] : [`its GitHub token ${tokenText(tokenEnds - now, machine)}`]),
   ];
-  if (made !== undefined && made.version !== VERSION)
+  if (machine === null && made !== undefined && made.version !== VERSION)
     lines.push(
       `its starter is Towerline ${printable(made.version)}'s: \`towerline router add cloudflare\` sends this one's`,
     );
   return `${lines.join("\n")}\n`;
+}
+
+/** Of the place that isn't in use, or of what is wrong with the one that is. */
+function placeText({ machine, inUse, isThere, why }: StandbyPlace): string {
+  const name = machine ?? "Cloudflare";
+  const but = why === null ? "" : `: ${printable(why)}`;
+  if (inUse) return `on ${name}${but}`;
+  if (!isThere) return `standby on ${name}: it isn't there yet${but}`;
+  return `also set up: one on ${name}, which \`towerline router use ${machine ?? "cloudflare"}\` changes over to${but}`;
 }
 
 function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now: number, isDeaf: boolean): string {

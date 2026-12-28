@@ -1,5 +1,6 @@
 import { type ByName, NONCE } from "./byname.ts";
 import { type Certificate, TLS_1_3 } from "./certificate.ts";
+import type { Hosted } from "./hosted.ts";
 import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
 import { type About, type Machines, parseAbout } from "./machines.ts";
 import { answerPushed, type PushedJobs, type Pusher } from "./pushed.ts";
@@ -73,6 +74,8 @@ export function serveRunners(options: {
    * the pushes are lent. Nothing with no standby to ask, and what it has holds while that isn't known.
    */
   standby?: (name: string) => Promise<{ told: ToldStandby; lent: boolean } | "unknown" | undefined>;
+  /** Which machine is to host this router's standby: that one hears so as it asks, and says there where it is. */
+  hosted?: Pick<Hosted, "hears" | "wants">;
   /** A code for the machine that joins by name, for the `machines add` of this `id`. */
   codeFor: (id: string) => Promise<string | undefined>;
   holdMs?: number;
@@ -95,6 +98,8 @@ export function serveRunners(options: {
     joinMs = JOIN_MS,
   } = options;
   const ending = new AbortController();
+  /** For whom a machine is to host a standby, when that is known (`Hosted.wants`). */
+  const host = (name: string) => options.hosted?.wants(machines.standbyId(name));
   /** A no to one with no key, said in the log. */
   const refuses =
     (address: string) =>
@@ -231,6 +236,7 @@ export function serveRunners(options: {
       const ask = parseAsk(body);
       if (typeof ask === "string") return says(400, { error: ask });
       machines.heard(name, about);
+      options.hosted?.hears(machines.standbyId(name), body.hosts);
       // What it has of its standby, by its id, as it says itself: only one that asks that one too.
       const { standby: has, lent = false } = body;
       const there = typeof has === "string" ? await options.standby?.(name) : "unknown";
@@ -239,11 +245,14 @@ export function serveRunners(options: {
       if (name === undefined) return refused(401, "no machine has this key");
       const standby = there === "unknown" ? undefined : there;
       const isOther = there !== "unknown" && has !== (standby?.told.id ?? "");
+      const wants = host(name);
       // It heard otherwise last: that changed between two of its asks, or the answer that said so was lost.
       const isNews =
         (body.labels !== undefined && !Bun.deepEquals(body.labels, machines.labels(name))) ||
         (body.paused !== undefined && body.paused !== machines.isPaused(name)) ||
         isOther ||
+        // One from before this says nothing of what it hosts, and can't be told.
+        (body.hosts !== undefined && wants !== undefined && wants?.hash !== Object(body.hosts).hash) ||
         (there !== "unknown" && lent !== (standby?.lent ?? false));
       // That is answered at once, and so is its first ask: it learns that it is connected.
       const over =
@@ -256,6 +265,8 @@ export function serveRunners(options: {
       // Removed while it waited, or named otherwise: it is told its name each time.
       name = machines.of(key);
       if (name === undefined) return refused(401, "no machine has this key");
+      // As it is by now: it may be what ended the wait.
+      const hosts = body.hosts === undefined ? undefined : host(name);
       return says(200, {
         name,
         router: router(name),
@@ -265,6 +276,7 @@ export function serveRunners(options: {
         ...(machines.isPaused(name) ? { paused: true } : {}),
         ...(isOther ? { standby: standby?.told ?? null } : {}),
         ...(standby?.lent === true ? { lent: true } : {}),
+        ...(hosts === undefined ? {} : { host: hosts }),
         ...(job === undefined ? {} : { job }),
       });
     },

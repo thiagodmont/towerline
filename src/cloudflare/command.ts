@@ -7,9 +7,9 @@ import { printable } from "../printable.ts";
 import { lookNow, routerView } from "../routerview.ts";
 import { GITHUB } from "../routing.ts";
 import { starter } from "../service.ts";
+import { alone, unlessStopped } from "../standbychanges.ts";
 import type { System } from "../system.ts";
 import {
-  alone,
   type Heard,
   type Here,
   heardWith,
@@ -27,7 +27,6 @@ import {
   TOKEN_DAYS,
   TokenError,
   tokenPage,
-  unlessStopped,
   type Wanted,
   wantedOf,
   withWrangler,

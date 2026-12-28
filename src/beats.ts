@@ -1,6 +1,4 @@
-import { readFileSync } from "node:fs";
 import { Breaks, type Lending } from "./breaks.ts";
-import { writeSecret } from "./certificate.ts";
 import type { SentKey } from "./cloudflare/made.ts";
 import { hostOf } from "./codehost.ts";
 import type { Copy } from "./copy.ts";
@@ -12,7 +10,8 @@ import { printable } from "./printable.ts";
 import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
-import { askStarter, pinnedOf, type StarterPlace } from "./starterlink.ts";
+import { isSame, lends, NO_STANDBY, PAUSED, readStarter, type StarterAt } from "./starterfile.ts";
+import { askStarter } from "./starterlink.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
 import { ownId, pinning, type There } from "./toldstandby.ts";
 import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.ts";
@@ -22,19 +21,6 @@ import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.t
  * standby would need, and does what the answer says. Whether it takes new pushes is `Holding`'s to know. With no
  * `starter.json` there is no standby, and nothing here has a say.
  */
-
-/** Where the starter of this router's standby is, and the key that it knows this router by (`starter.json`). */
-export interface StarterAt extends StarterPlace {
-  key: string;
-  /** Whether a standby is to stand in for it no more, until it is told to again. */
-  paused: boolean;
-  /** Since when this router lends it its pushes though it is there (ms since 1970), until it takes them back. */
-  lent?: number;
-  /** Whether this router goes on running jobs meanwhile, which its standby gives it (docs/plan/cloud-router.md). */
-  works?: true;
-  /** Which keys of Celesto's the standby was given (`hashOfKey`): what it says it asked for with another isn't its own. */
-  celesto?: readonly string[];
-}
 
 /** How long an answer may take, and a log or a copy that is given back. */
 const ANSWER_MS = 10_000;
@@ -63,86 +49,6 @@ const REFUSED_MOST_MS = 3600_000;
 
 /** How long whether this machine makes containers is known for. */
 const CONTAINERS_MS = 10 * 60_000;
-
-/** The starter that `file` says, or none when there is no such file. Throws when it can't be read, or says none. */
-export function readStarter(file: string): StarterAt | undefined {
-  let text: string;
-  try {
-    text = readFileSync(file, "utf8");
-  } catch (error) {
-    if ((error as { code?: string }).code === "ENOENT") return undefined;
-    throw error;
-  }
-  const said = parseStarter(text);
-  if (typeof said === "string") throw new Error(`\`${file}\`: ${said}`);
-  return said;
-}
-
-/** Keeps in `file` whether its standby is to take over: said to the starter with the next beat. A paused one is lent nothing. */
-export function pauses(file: string, paused: boolean): void {
-  const { lent, works, ...at } = starterIn(file);
-  writeSecret(file, `${JSON.stringify({ ...at, paused, ...(paused ? {} : { lent, works }) })}\n`);
-}
-
-/**
- * Keeps in `file` that the pushes are lent to its standby since then, or are this router's again: said with the next beat. `works`:
- * whether that one gives this router jobs meanwhile.
- */
-export function lends(file: string, since: number | undefined, works = false): void {
-  const { works: _, ...at } = starterIn(file);
-  if (since !== undefined && at.paused) throw new Error(PAUSED);
-  writeSecret(file, `${JSON.stringify({ ...at, lent: since, ...(works ? { works } : {}) })}\n`);
-}
-
-function starterIn(file: string): StarterAt {
-  const at = readStarter(file);
-  if (at === undefined) throw new Error(NO_STANDBY);
-  return at;
-}
-
-/** Whether two are the same starter: one on a machine is at another of its addresses too, by its certificate. */
-const isSame = (one: StarterAt | undefined, other: StarterAt | undefined): boolean =>
-  one?.key === other?.key && one?.cert === other?.cert && (one?.cert !== undefined || one?.address === other?.address);
-
-const NO_STANDBY = "no standby is set up from this machine";
-const PAUSED = "the standby is paused: `towerline router resume` first";
-
-function parseStarter(text: string): StarterAt | string {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return "it isn't JSON";
-  }
-  const {
-    address,
-    cert,
-    addresses,
-    key,
-    paused = false,
-    lent,
-    works,
-    celesto,
-  } = Object(value) as Record<string, unknown>;
-  const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : undefined;
-  // Its key goes with each request: over nothing that others can read.
-  const here = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
-  if (url === undefined || (url.protocol !== "https:" && !here) || url.pathname !== "/")
-    return "`address` is the starter's, over https";
-  if (typeof key !== "string" || !/^[\w-]{32,200}$/.test(key)) return "`key` is what the starter knows this router by";
-  if (typeof paused !== "boolean") return "`paused` is true or false";
-  if (lent !== undefined && !Number.isSafeInteger(lent)) return "`lent` says since when the pushes are its standby's";
-  if (works !== undefined && works !== true) return "`works` is true, or not there";
-  if (celesto !== undefined && !(Array.isArray(celesto) && celesto.every((hash) => typeof hash === "string")))
-    return "`celesto` says which keys its standby was given";
-  const pinned = pinnedOf({ address: url.origin, cert, addresses });
-  if (typeof pinned === "string") return pinned;
-  return {
-    ...{ address: url.origin, ...pinned, key, paused },
-    ...(lent === undefined ? {} : { lent: lent as number, ...(works === true ? { works } : {}) }),
-    ...(celesto === undefined ? {} : { celesto }),
-  };
-}
 
 export interface AboutRouter {
   /** This machine first, then the others (`Network.view`). */
@@ -327,6 +233,17 @@ export interface RouterView {
   hears: { project: string; repo: string }[];
   /** This machine's other projects, whose pushes it doesn't hear, and why. `repo`: when only its GitHub token isn't enough. */
   missing: { project: string; why: string; repo?: string }[];
+  /** Where a standby is set up, or is to be: one is in use at most (docs/plan/machine-host.md). */
+  places: StandbyPlace[];
+}
+
+export interface StandbyPlace {
+  /** The machine that it is on, by the name that it has here; null: Cloudflare. */
+  machine: string | null;
+  inUse: boolean;
+  /** Whether its starter is known, and why it isn't, or what else is wrong with that machine: null when nothing is. */
+  isThere: boolean;
+  why: string | null;
 }
 
 /** Why the pushes can't be lent to a standby now, by what there is to say of it: nothing when they can. */
@@ -343,11 +260,15 @@ export function whyNotLent({ standby, hears }: Pick<RouterView, "standby" | "hea
   return hears.length === 0 ? "the standby hears no push: `towerline router` says why" : undefined;
 }
 
+/** What a machine is called that this router has no name of. */
+export const UNNAMED = "another machine";
+
 const jobsOf = (jobs: Looked["jobs"]) => (jobs === undefined ? null : { running: jobs.running, waiting: jobs.waiting });
 
 export interface StandbyView {
-  /** Where its starter is, or null when `starter.json` can't be read. */
+  /** Where its starter is, or null when `starter.json` can't be read; and the machine that it is on, by its name: null on none. */
   address: string | null;
+  machine: string | null;
   paused: boolean;
   /** Since when this machine lends it its pushes, as its user asked, or null; and whether its starter knows of that at all. */
   lent: number | null;
@@ -390,6 +311,8 @@ export interface BeatsOptions {
   /** Resolves once no push is being started that this router took. */
   settled: () => Promise<void>;
   say: (line: string) => void;
+  /** What one of this router's machines is called now, by its `Machines.standbyId`. */
+  nameOf?: (standbyId: string) => string | undefined;
   /** The time, by a clock that goes on as the computer sleeps, and a wait by it: for tests. */
   now?: () => number;
   /** How many of its milliseconds one of the computer's is. */
@@ -542,6 +465,7 @@ export class Beats {
     const { standby, parcel, prepared, yours, lent } = this.#last ?? {};
     return {
       address: this.#at?.address ?? null,
+      machine: this.#machine,
       paused: this.#at?.paused === true,
       lent: this.#lent ?? null,
       lends: this.#last?.turn !== undefined,
@@ -560,6 +484,11 @@ export class Beats {
         prepared === undefined ? null : { version: prepared.version, sent: prepared.sent, why: prepared.why ?? null },
       tokenEnds: prepared?.keys?.ends ?? null,
     };
+  }
+
+  get #machine(): string | null {
+    const { machine } = this.#at ?? {};
+    return machine === undefined ? null : (this.#o.nameOf?.(machine) ?? UNNAMED);
   }
 
   /** Why its standby's GitHub token isn't enough for a repository, by the address of each where it isn't. */

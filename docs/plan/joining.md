@@ -124,6 +124,7 @@ its runners, so one must never join a router that isn't its owner's.
 | A runner that says what isn't so            | All it says is checked, and shown as text; its slots count up to 1000; and its free slots to those         |
 | A runner that wants another project's code  | Its limit, when it has one, asked again where the commit leaves it (› Limiting a machine to some projects) |
 | One that may push, after others' jobs       | Each job says which machine pushed it; any other is answered as one that isn't there                       |
+| One that would host the router's standby    | Only the one that the router's user chose is told for whom, and is believed (docs/plan/machine-host.md)    |
 
 - **The secret is in a header, checked before the body**: a join whose secret isn't good is refused unread, so no stranger's
   takes the place of a real one. With a good one, the body is 16 KB at most and has 5 seconds, and doesn't use the code
