@@ -86,8 +86,10 @@ Three names say which of your machines a job may run on:
 | Target | Machines |
 | ------ | -------- |
 | `local` | Any of yours: this one first, then [those connected to it](/docs/targets/machine), when one has room. With none connected, this one. |
-| `here` | This one only. For a job that needs what is only here: a sign-in, a device, a file. Since 0.20.0. |
 | `machine` | The others only. To say where they come in the list: `[local, boat, machine]`. Since 0.18.0. |
+| `here` | This one only. Use [`labels`](#what-a-machine-must-have) in its place. Since 0.20.0. |
+
+For a job that needs what only one of them has, such as a sign-in or a database, use `local` with [`labels`](#what-a-machine-must-have). `here` means the machine whose queue it is, which may be another one when [your router](/docs/targets/machine) changes. A later version won't take it in `towerline.yml` (`towerline run --on here` stays).
 
 Before 0.20.0, `local` was this machine only.
 
@@ -120,6 +122,18 @@ towerline machines label mac-mini chrome cloudflare
 ```
 
 Or on the dashboard's Router page, choose **Edit** beside the machine and write them there (before 0.33.0, on the Machines page, click its labels).
+
+When all of a project's jobs need the same machine, the one with its database and its tools, say it once under `defaults`:
+
+```yaml title=".towerline/towerline.yml"
+defaults:
+  targets: [local]
+  labels: [dev-stack] # a word of mine: my computer has it, my old laptop doesn't
+jobs:
+  ci/e2e: { targets: [local, instabox] } # may go to a box too
+```
+
+The jobs wait for that machine when it is full or asleep, and your others get none of them. If you label a second machine later, check the steps that set things up: [name both `local` and `machine`](/docs/guides/workflow-jobs#tell-your-machine-from-ci) in those that your own machines don't need.
 
 - The job runs on the first of its targets with room, and of your machines, only on one that has all of its labels.
 - The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too may run there, first when the cloud comes first, or when your machines that have its labels are busy or asleep.

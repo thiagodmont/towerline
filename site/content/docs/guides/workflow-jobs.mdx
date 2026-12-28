@@ -168,10 +168,12 @@ steps:
   - name: Upload coverage
     if: ${{ !env.TOWERLINE }}          # never through Towerline
     run: ./upload-coverage.sh
-  - name: Start the database
-    if: env.TOWERLINE_TARGET != 'local' # everywhere but this machine
+  - name: Start the database            # my own machines have it already
+    if: env.TOWERLINE_TARGET != 'local' && env.TOWERLINE_TARGET != 'machine'
     run: docker compose up -d db
 ```
+
+Name both `local` and `machine` for what your own machines have already. With `local` alone, the step still runs on [another machine of yours](/docs/targets/machine), beside the database that is there.
 
 ## Settings per job
 

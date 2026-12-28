@@ -15,7 +15,7 @@ A target is a place a job can run. This page explains how a project lists a job'
 | `boat`     | A new [Boat](https://boat.dev) Linux box per job        | Your Boat account and its plan                         | When the machine says so       |
 | `celesto`  | A new [Celesto](https://celesto.ai) Linux box per job   | Your Celesto account and its credit                    | When the machine says so       |
 
-Two more names are for a job that can't run on just any of yours: `here` is this machine only, and `machine` the others only ([which is which](/docs/reference/towerline-yml#your-own-machines)).
+When a job can't run on just any of yours, say what it needs with [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have) (since 0.32.0). Two more names say which machine: `machine` is the others only, and `here` this one only, which labels replace ([which is which](/docs/reference/towerline-yml#your-own-machines)).
 
 This machine runs commands and workflow jobs, of your working tree as it is. Everywhere else a job runs a commit that is pushed, from a clean working tree. Your other machines run workflow jobs, and the one-command jobs (`run:` in `towerline.yml`) that say `runs-on` or `labels`. The cloud targets run workflow jobs only. `towerline run -- …` always runs here.
 
