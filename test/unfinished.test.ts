@@ -718,6 +718,14 @@ describe("the runs to finish", () => {
     connected.add("r");
     await Bun.sleep(0);
     expect([asked.length, its.none]).toEqual([4, true]);
+    // It went on for long and rests again, and a machine is there at once: what failed before that is over too.
+    connected.delete("r");
+    clock += 20 * 60_000;
+    its.add(["r"]);
+    answer = { code: 2, out: "", err: "towerline run: the disk is full\n" };
+    its.look();
+    await Bun.sleep(0);
+    expect([asked.length, its.has("r"), store.isOpen("r")]).toEqual([5, true, true]);
   });
 
   it("are looked at again once the process that went on with one ended for now", async () => {

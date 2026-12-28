@@ -89,12 +89,12 @@ export class Unfinished {
     for (const id of ids) {
       // The process this agent started for it ended too, or isn't its own any more: it is looked at again.
       this.#started.delete(id);
+      // It could be started: were it not to be the next time, that is another failure.
+      this.#failed.delete(id);
       for (const run of this.#o.store.openRuns(id)) {
         this.#runs.set(id, run);
         if (!later) continue;
         this.#later.set(id, (this.#o.now ?? Date.now)() + AGAIN_MS);
-        // It could be started: were it not to be the next time, that is another failure.
-        this.#failed.delete(id);
         this.#o.say(`${at(run)}: its run ended before it was over: it is gone on with in ${AGAIN_MS / 1000} s`);
       }
     }

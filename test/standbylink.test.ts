@@ -175,7 +175,8 @@ describe("a machine that its router leaves to the standby", () => {
       return gives();
     };
     await until("a job to come late", () => late === 1);
-    await until("it to ask no more", () => !its.state.asks);
+    // It was connected with that, and is no more.
+    await until("it to ask no more", () => said.length === 2);
     // The same once its router has it rest, or is back.
     told = there;
     says = () => {
@@ -184,8 +185,8 @@ describe("a machine that its router leaves to the standby", () => {
       return gives();
     };
     await until("another to come late", () => late === 2);
-    await until("it to ask no more", () => !its.state.asks);
-    expect(work.took).toEqual([]);
+    await until("it to ask no more", () => said.length === 4);
+    expect([work.took, its.state.asks]).toEqual([[], false]);
   });
 
   it("says what is free as it asks, not as it began to look what it can read", async () => {
