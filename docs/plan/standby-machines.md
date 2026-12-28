@@ -14,7 +14,8 @@ Such a job waits for the router, unless the machine that it is for asks the stan
   checked already (docs/plan/joining.md › What protects it): the starter's address, a key of this machine's own, and the
   repositories that the router watches, each with its branches, as far as the machine may have their jobs (docs/plan/limits.md ›
   Limiting a machine to some projects). The machine says the id of what it heard last, so it hears it again only when it is
-  another, and keeps it with what else it knows of its router (`router.json`) until its user turns the setting off. A standby that
+  another, and keeps it with what else it knows of its router (`router.json`) until its user turns the setting off. A change is told at
+  once, to an ask that is held too (`onThere` in `src/beats.ts`): this router may be away from the next moment on, and nobody else can tell. A standby that
   is paused is said to be none. A router whose starter hasn't answered since its agent started doesn't know, and says nothing.
 - **It asks its router first.** It asks the standby (`src/standbylink.ts`) only while its router doesn't answer, or says that its
   pushes are lent (docs/plan/hand-over.md), and never while its router has it paused, as that one said last. Both sides' jobs are in the machine's one

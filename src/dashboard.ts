@@ -57,6 +57,7 @@ import type { Queue } from "./queue.ts";
 import { CLOUD_NAMES, type KnownTarget, LOCAL } from "./routing.ts";
 import { KEY_NAMES, type KeysHere, keyProblem } from "./savedkeys.ts";
 import { signalsView } from "./signals.ts";
+import { parseChange, type StandbyChanges } from "./standbychanges.ts";
 import { type BackJobs, LOG_GONE, type LsView, NO_LOG, pushedShown, statusView } from "./views.ts";
 import { isToCome } from "./wait.ts";
 import app from "./web/app.js" with { type: "text" };
@@ -72,7 +73,8 @@ import style from "./web/style.css" with { type: "text" };
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It only reads, but for this machine's settings (`POST /api/settings`), the machines
  * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, edit, pause,
- * remove), its standby there, which it pauses, and sets up, changes and deletes on Cloudflare (`POST /api/cloudflare/…`), its
+ * remove), its standby there, which it pauses, and sets up, changes and deletes on Cloudflare (`POST /api/cloudflare/…`) or on one of
+ * those machines (`POST /api/standby/…`), its
  * clouds' API keys (`POST /api/keys/…`: save, test, remove; none is ever given back), and a job that didn't pass, which it runs
  * again (`POST /api/runs/<id>/again`): each with its key and from its own page. With the key, one can do what `towerline
  * machines` and `towerline router` do, but give a machine the permission to push; and start again what ran here already, for the
@@ -106,6 +108,8 @@ export interface DashboardSource {
   again?(id: string): Promise<void>;
   /** The standby on Cloudflare (`towerline router add cloudflare`); none where there can be no standby, or that only shows. */
   cloudflare?(): OnPage | undefined;
+  /** What changes which standby there is (`towerline router add`, `use` and `remove`): none, as for that. */
+  standby?(): Pick<StandbyChanges, "begin" | "seen" | "stop" | "view"> | undefined;
   /** Turns a cloud on or off, or changes its limit or its machines' size, or throws why it can't. */
   changeCloud?(name: string, change: CloudChange): Promise<Pick<ConfigChanged, "waiting">>;
   /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
@@ -298,6 +302,7 @@ const KEY_CHANGE = new RegExp(`^/api/keys/(${KEY_NAMES.join("|")})(?:/(test|remo
 const CLOUD_CHANGE = new RegExp(`^/api/clouds/(${CLOUD_NAMES.join("|")})$`);
 const CLOUDFLARE_CHANGE =
   /^\/api\/cloudflare\/(look|token|cloud-key|forget|send|update|replace|remove-key|remove|stop|seen|close)$/;
+const STANDBY_CHANGE = /^\/api\/standby\/(add|use|remove|stop|seen)$/;
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 const AGAIN = /^\/api\/runs\/([^/]+)\/again$/;
 const PUSHED = /^\/api\/pushed\/([A-Za-z0-9-]{1,64})(?:\/(log))?$/;
@@ -314,8 +319,9 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   const keys = KEY_CHANGE.test(url.pathname);
   const cloud = CLOUD_CHANGE.exec(url.pathname)?.[1];
   const cloudflare = CLOUDFLARE_CHANGE.exec(url.pathname)?.[1];
+  const standby = STANDBY_CHANGE.exec(url.pathname)?.[1];
   // A change that is never a page: only a settings' address is both.
-  const only = machines || keys || [cloud, cloudflare, again].some((its) => its !== undefined);
+  const only = machines || keys || [cloud, cloudflare, standby, again].some((its) => its !== undefined);
   const changes = (settings || only) && req.method === "POST";
   if (req.method !== "GET" && req.method !== "HEAD" && !changes)
     return text(
@@ -349,6 +355,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
     if (again !== undefined) return runAgain(decoded(again), source);
     if (keys) return changeKey(url.pathname, await req.text(), source, req.signal);
     if (cloudflare !== undefined) return changeCloudflare(cloudflare, await req.text(), source, req.signal);
+    if (standby !== undefined) return changeStandby(standby, await req.text(), source);
     if (cloud !== undefined) return changeCloud(cloud, await req.text(), source);
     return machines ? changeMachines(url.pathname, await req.text(), source) : change(await req.text(), source, now);
   }
@@ -618,7 +625,7 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
   );
   const changes = source.changeMachines;
   const view = source.machines();
-  const cloudflare = source.cloudflare?.();
+  const [cloudflare, standby] = [source.cloudflare?.(), source.standby?.()];
   if (cloudflare !== undefined && router !== undefined && change === SET_UP) {
     cloudflare.opened();
     return setUpPage(cloudflare.view(), router, cloud).text;
@@ -631,6 +638,7 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
     ...(router === undefined ? {} : { router, pauses: changes !== undefined }),
     ...(back === undefined ? {} : { back }),
     ...(cloudflare === undefined ? {} : { cloudflare: cloudflare.view() }),
+    ...(standby === undefined ? {} : { changing: standby.view() }),
     ...(there === undefined ? {} : { there }),
     clouds: cloudsOf(source),
     edits: source.changeCloud !== undefined,
@@ -735,6 +743,30 @@ async function changeCloudflare(
   };
   try {
     await does[what]?.();
+    return text(200, "{}", "application/json");
+  } catch (error) {
+    return text(409, (error as Error).message);
+  }
+}
+
+/** Begins to change which standby there is, as the page asks, or stops that: JSON with nothing of it, or why nothing was begun. */
+async function changeStandby(what: string, body: string, source: DashboardSource): Promise<Response> {
+  const its = source.standby?.();
+  if (its === undefined) return text(404, "no such page");
+  let asked: unknown;
+  try {
+    asked = JSON.parse(body === "" ? "{}" : body);
+  } catch {
+    return text(400, "a change is JSON");
+  }
+  try {
+    if (what === "stop") await its.stop();
+    else if (what === "seen") its.seen();
+    else {
+      const change = parseChange({ ...Object(asked), what });
+      if (typeof change === "string") return text(400, change);
+      its.begin(change);
+    }
     return text(200, "{}", "application/json");
   } catch (error) {
     return text(409, (error as Error).message);

@@ -91,6 +91,12 @@ export function targetName(target: string): string {
   return TARGETS[target] ?? target;
 }
 
+/** The systems' names, in words. */
+const SYSTEM_NAMES: Readonly<Record<string, string>> = { macos: "macOS", linux: "Linux" };
+/** A system by its name, or as the machine says it. */
+export const systemName = (system: string) =>
+  (Object.hasOwn(SYSTEM_NAMES, system) ? SYSTEM_NAMES[system] : system) as string;
+
 /** Words of the CLI's, with what they quote in backticks as code. */
 export function quoted(text: string): Part {
   return text.split("`").map((piece, i) => (i % 2 === 1 ? html`<code>${piece}</code>` : piece));

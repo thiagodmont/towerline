@@ -3,7 +3,7 @@
 // `#` (or a ticket for it, good once: what `towerline dashboard` opens), and is kept by the browser for this address
 // only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved,
 // the machines: it adds one, sends the number typed for one that asks by name, edits, pauses and removes them; their router's
-// standby, which it pauses, and sets up, changes and removes on Cloudflare; the clouds' API keys, which it saves, tries and
+// standby, which it pauses, and sets up, changes and removes, on Cloudflare or on one of them; the clouds' API keys, which it saves, tries and
 // removes; and a job that didn't pass, which it asks to run again. The code that adds a machine is only in this page's memory:
 // never kept, nor in an address. A key is only in its field, until it is saved: no answer has one.
 "use strict";
@@ -511,7 +511,7 @@ view.addEventListener("submit", (event) => {
     const there = event.target.dataset.to === "there";
     lend(event.submitter, there ? { lent: true, works: true } : { lent: false }, "route-said");
   } else if (event.target.matches("form[data-cloud]")) changeCloud(event.target, event.submitter);
-  else if (event.target.matches("form[data-cloudflare]")) changeThere(event.target, event.submitter);
+  else if (event.target.matches(THERE)) changeThere(event.target, event.submitter);
   else filter(event.target);
 });
 view.addEventListener("keydown", (event) => {
@@ -972,6 +972,9 @@ async function changeCloud(form, submitter) {
   }
 }
 
+/** What asks something of the standby: of the one on Cloudflare, or of which one there is. */
+const THERE = "form[data-cloudflare], form[data-standby]";
+
 /** A key's form as it is typed in: what was said of it before is over, and Save is there once something is. */
 function typedThere(form) {
   const said = form.querySelector(".said");
@@ -983,8 +986,9 @@ function typedThere(form) {
 }
 
 /**
- * Asks something of the standby on Cloudflare: what, by its button's name. A key is tried first, for as long as its page is
- * there, and nothing of it stays. What is begun there goes on without the page, which says how it goes.
+ * Asks something of the standby on Cloudflare, or of which one there is (`data-standby`, `data-on` a machine, or Cloudflare with
+ * none): what, by its button's name. A key is tried first, for as long as its page is there, and nothing of it stays. What is begun
+ * goes on without the page, which says how it goes.
  */
 async function changeThere(form, submitter) {
   const button = submitter ?? form.querySelector("button[name]");
@@ -1017,6 +1021,7 @@ async function changeThere(form, submitter) {
   const trying = field === undefined ? undefined : tries();
   try {
     const asked = {
+      ...(form.dataset.on === undefined ? {} : { on: form.dataset.on === "" ? null : form.dataset.on }),
       ...(form.dataset.of === undefined ? {} : { cloud: form.dataset.of }),
       ...(field === undefined ? {} : { key: field.value.trim() }),
       ...(name === "look" && value !== "" ? { account: value } : {}),
@@ -1028,7 +1033,8 @@ async function changeThere(form, submitter) {
       field === undefined
         ? {}
         : { signal: trying.signal, silent: "The agent didn't answer: it may have it still. Look again in a moment." };
-    const done = await change(`cloudflare/${name}`, asked, said, otherwise);
+    const its = form.dataset.standby === undefined ? "cloudflare" : "standby";
+    const done = await change(`${its}/${name}`, asked, said, otherwise);
     if (done === undefined) {
       if (location.hash === hash) field?.setAttribute("aria-invalid", "true");
       else if (field !== undefined) field.value = "";

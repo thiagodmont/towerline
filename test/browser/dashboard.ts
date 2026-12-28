@@ -22,7 +22,9 @@ import { realSystem, type System } from "../../src/system.ts";
 import { VERSION } from "../../src/version.ts";
 import { lsView } from "../../src/views.ts";
 import { Account } from "../fixtures/account.ts";
+import { Clock, hostsWith } from "../fixtures/hosts.ts";
 import { info, lsAt, pushed } from "../fixtures/jobs.ts";
+import { PACE } from "../fixtures/pair.ts";
 import { Told } from "../fixtures/told.ts";
 import { freePort } from "../port.ts";
 import { until } from "../until.ts";
@@ -691,6 +693,104 @@ for (const hand of ["pointer", "keyboard"] as const) {
         ]);
         expect(await at()).toContain("route-there");
       } finally {
+        await starter.server.stop(true);
+      }
+    });
+
+    it("its standby goes to another of its machines and back, as that is asked for sure", async () => {
+      const key = "k".repeat(43);
+      const starter = new Told(await hashOf(key));
+      let owes = false;
+      starter.answers = [
+        () => ({
+          prepared: { version: VERSION, sent: "s" },
+          ...(owes ? { yours: false, standby: { since: Date.now(), jobs: { running: 1, waiting: 0 } } } : {}),
+        }),
+      ];
+      const file = paths(home("mac")).starter;
+      mkdirSync(home("mac"), { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify({ address: starter.address, key }), { mode: 0o600 });
+      const inUse = () => (JSON.parse(readFileSync(file, "utf8")) as { machine?: string }).machine;
+      const clock = new Clock();
+      try {
+        const web = { project: "web", root, repo: "https://github.com/acme/web.git", watch: { main: "all" } };
+        const git = async () => ({ code: 1, out: "", err: "no network" });
+        machine("mac", 0, {
+          branches: { self: ["false"], env: {}, git, watched: async () => [web] },
+          ...{ starterTimes: { now: clock.now, pace: PACE }, changeTimes: { pollMs: 5 } },
+          ...{ keys: await noKeys(), cloudflare: { exec: new Account().exec } },
+        });
+        const page = await open((await dashboard("router")).open, hand);
+        const [who, at] = ["[data-part='who']", () => page.js<string>("document.activeElement.outerHTML")];
+        await page.sees("Your standby", who);
+        // With no other machine there is nothing to choose.
+        expect(await page.text(who)).not.toContain("Another machine");
+        const hosts = hostsWith({ root, gitconfig: "/dev/null" }, clock, await freePort());
+        await joined("pixel", 1, { hosting: hosts, standbyTimes: { pace: PACE } });
+        await page.sees("such as pixel, can stand by in place of Cloudflare", who);
+
+        const chooses = "a[href='#/router?do=standby-there']";
+        await page.use(chooses);
+        await page.sees("Which machine is to stand by?", who);
+        expect(await at()).toContain("Which machine is to stand by?");
+        await page.use(`${who} .panel a[href='#/router']`);
+        await until("the question to be gone", async () => !(await page.text(who)).includes("Which machine"));
+        expect([await at(), inUse()]).toEqual([expect.stringContaining("Another machine"), undefined]);
+        await page.use(chooses);
+        await page.use("form[data-on='pixel'] [name='add']");
+        // As it goes on, then how it ended, till that is read: the question is gone.
+        await page.sees("It is set up on pixel", ".work");
+        expect(await page.address()).toBe("/#/router");
+        await page.sees("✓ pixel hosts it, at https://127.0.0.1:", ".work .lines");
+        await page.use(".work [name='seen']");
+        await until("it to be closed", async () => !(await page.shown(".work")));
+        await page.sees("Also set up pixel, which takes over nothing", ".standby");
+        await page.sees("hosts your standby", "tr[data-key='pixel']");
+        // It stays a machine for as long as it does.
+        await page.use("a[href='#/router?machine=pixel&do=remove']");
+        await page.sees("It hosts your standby. Remove that one first", "tr.ask");
+        await page.use("tr.ask a[href='#/router']");
+
+        // Changed over: stopped, nothing is.
+        const over = `${who} .routers a[href='#/router?do=change-over']`;
+        owes = true;
+        await page.use(over);
+        await page.sees("Change over to pixel?", who);
+        expect([await at(), inUse()]).toEqual([expect.stringContaining("Change over to pixel?"), undefined]);
+        await page.use(`${who} [name='use']`);
+        await page.sees("Changing over to pixel…", ".work");
+        await page.sees("Waiting for the standby to end its jobs", ".work .lines");
+        await page.use(".work [name='stop']");
+        await page.sees("Nothing was changed over", ".work");
+        await page.sees("Stopped", ".work .why");
+        await page.use(".work [name='seen']");
+        await until("it to be closed", async () => !(await page.shown(".work")));
+        owes = false;
+        await page.use(over);
+        await page.use(`${who} [name='use']`);
+        await page.sees("pixel stands by now", ".work");
+        expect(inUse()).toMatch(/^[0-9a-f]{32}$/);
+        await page.use(".work [name='seen']");
+        await page.sees("pixel your standby, ready with Towerline", ".standby");
+        await page.sees("Also set up Cloudflare, which takes over nothing", ".standby");
+
+        // And removed, once that is asked for sure.
+        const removes = ".standby .bar a[href='#/router?do=remove-there']";
+        await page.use(removes);
+        await page.sees("Remove the standby on pixel?", ".doing");
+        expect(await at()).toContain("Remove the standby on pixel?");
+        await page.use(".doing a[href='#/router']");
+        await until("the question to be gone", async () => !(await page.shown(".doing .panel")));
+        expect([await at(), inUse() !== undefined]).toEqual([expect.stringContaining("Remove…"), true]);
+        await page.use(removes);
+        await page.use(".doing [name='remove']");
+        await page.sees("It is removed from pixel", ".work");
+        expect(inUse()).toBeUndefined();
+        await page.use(".work [name='seen']");
+        await page.sees("such as pixel, can stand by in place of Cloudflare", who);
+        expect(await page.text("tr[data-key='pixel']")).not.toContain("hosts your standby");
+      } finally {
+        clock.stop();
         await starter.server.stop(true);
       }
     });
@@ -1406,13 +1506,20 @@ for (const hand of ["pointer", "keyboard"] as const) {
 }
 
 /** Has another machine join this one, with so many slots. */
-async function joined(name: string, slots: number) {
+async function joined(name: string, slots: number, more: Parameters<typeof machine>[2] = {}) {
   await post("/v1/config", { listen: `127.0.0.1:${await freePort()}` });
   const { code } = await post<{ code: string }>("/v1/machines", { name });
-  machine(name, 0, { slots, workerTimes: { reportMs: 30 } });
+  machine(name, 0, { slots, workerTimes: { reportMs: 30 }, ...more });
   const res = await new AgentClient(paths(home(name)).socket).request("POST", "/v1/config", { router: code });
   if (!res.ok) throw new Error(await res.text());
   await until("it to connect", async () => (await machines())[1]?.connected);
+}
+
+/** What keeps the clouds' keys, as on a machine that has none. */
+async function noKeys(): Promise<Keys> {
+  const saved = new SavedKeys(join(root, "keys.json"), {});
+  await saved.load();
+  return new Keys({ saved, given: () => ({ variable: "CI_KEY" }), tries: async () => "no cloud is asked here" });
 }
 
 /** Queues these jobs for another machine alone, each of which runs until it is ended: their ids. */

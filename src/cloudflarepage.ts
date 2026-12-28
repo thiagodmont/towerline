@@ -213,22 +213,19 @@ export interface AskedThere {
 }
 
 /** What is asked or being done on Cloudflare, under the standby: nothing at most times. */
-export function doingPart(view: CloudflareView, { change }: AskedThere, clock: Clock): Html {
-  const asks = (): Part => {
-    if (view.work !== null) return workPanel(view.work, false);
-    if (change === "log")
-      return html`<div class="panel"><h2 data-first tabindex="-1">What was said of it</h2>${
-        view.said.length === 0
-          ? html`<p>Nothing, since the agent started.</p>`
-          : html`<ul class="lines">${view.said.map(({ at, line }) => html`<li><time>${clock(at, true)}</time> ${quoted(line)}</li>`)}</ul>`
-      }<p class="do"><a class="b" href="${route(ROUTER)}">Close</a></p></div>`;
-    if (change === "remove" && view.made !== null)
-      return html`<form class="panel" data-cloudflare aria-labelledby="remove-title"><h2 id="remove-title" data-first tabindex="-1">Remove Cloudflare?</h2>
+export function doingThere(view: CloudflareView, { change }: AskedThere, clock: Clock): Part {
+  if (view.work !== null) return workPanel(view.work, false);
+  if (change === "log")
+    return html`<div class="panel"><h2 data-first tabindex="-1">What was said of it</h2>${
+      view.said.length === 0
+        ? html`<p>Nothing, since the agent started.</p>`
+        : html`<ul class="lines">${view.said.map(({ at, line }) => html`<li><time>${clock(at, true)}</time> ${quoted(line)}</li>`)}</ul>`
+    }<p class="do"><a class="b" href="${route(ROUTER)}">Close</a></p></div>`;
+  if (change === "remove" && view.made !== null)
+    return html`<form class="panel" data-cloudflare aria-labelledby="remove-title"><h2 id="remove-title" data-first tabindex="-1">Remove Cloudflare?</h2>
 <p>What it did is brought here first, once its jobs ended. Then its program, its computer and its keys there are deleted. The keys themselves go on working until you end them at GitHub and at each cloud.</p>
 <p class="do"><button class="b red" name="remove" data-go="/router">Remove it</button> <a class="b" href="${route(ROUTER)}">Keep it</a></p><p class="said" id="remove-said" role="status"></p></form>`;
-    return "";
-  };
-  return html`<div data-part="doing" class="standby doing">${asks()}</div>`;
+  return "";
 }
 
 /** What is at the right of its name, beside handing the pushes over: each but what is open. */
@@ -259,7 +256,9 @@ export function keysThere(
   { now, clock }: { now: number; clock: Clock },
 ): Html {
   const { keys, standby, hears, missing } = router;
-  if (standby === null || view.made === null) return html`<div data-part="there" hidden></div>`;
+  // One on a machine has that one's own sign-ins, whatever is set up on Cloudflare too.
+  if (standby === null || standby.machine !== null || view.made === null)
+    return html`<div data-part="there" hidden></div>`;
   if (keys == null)
     return html`<div data-part="there" class="keys"><p class="quiet">Which keys it has isn't known: a Towerline before 0.33.0 sent them. Once it is brought up to date, they are listed here.</p></div>`;
   const on = [GITHUB, ...view.clouds];

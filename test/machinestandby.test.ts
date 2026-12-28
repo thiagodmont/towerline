@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cli } from "../src/cli.ts";
+import { readRouter } from "../src/link.ts";
 import { type Paths, paths } from "../src/paths.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { keeps, readStarter } from "../src/starterfile.ts";
@@ -56,7 +57,8 @@ afterEach(async () => {
   clock.stop();
 });
 
-const quick = { addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20 };
+/** An ask is held for longer than anything here is waited for: what a machine is to hear at once, it doesn't hear by its next. */
+const quick = { addresses: async () => [], holdMs: 100_000, retryMs: 10, listenAgainMs: 20 };
 const mac = (): Computer =>
   place.router(undefined, {
     network: { name: "mac", ...quick },
@@ -122,6 +124,15 @@ describe("a router whose standby is on another of its machines", () => {
       const { router: its } = JSON.parse((await towerline(machine.p, "agent", "status", "--json")).out).agent;
       return its.standby !== undefined;
     });
+    // It hears of each change as that is made, and not with its next ask: this router may be away from the next moment on.
+    const knows = () => readRouter(machine.p.router)?.standby !== undefined;
+    for (const [its, does] of [
+      ["pause", false],
+      ["resume", true],
+    ] as const) {
+      expect((await towerline(router.p, "router", its)).code).toBe(0);
+      await until(`the phone to hear of ${its}`, () => knows() === does);
+    }
 
     await router.crash();
     const pushed = place.push({ "x.txt": "1" });

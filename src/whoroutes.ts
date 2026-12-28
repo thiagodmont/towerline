@@ -17,6 +17,17 @@ import {
 } from "./html.ts";
 import type { MachinesView, MachineView } from "./machines.ts";
 import { CLOUD_NAMES, GITHUB } from "./routing.ts";
+import type { ChangeView } from "./standbychanges.ts";
+import {
+  CHOOSE,
+  canChoose,
+  changeOverPanel,
+  choosePanel,
+  otherPlace,
+  type PlaceCard,
+  REMOVE_THERE,
+  standbyHost,
+} from "./standbyplaces.ts";
 import { ANYWAY_MS, SILENT_MS } from "./starter.ts";
 import { type LsView, placeOf } from "./views.ts";
 
@@ -66,13 +77,15 @@ export interface WhoAsked {
   pauses?: boolean;
   change?: string | undefined;
   cloudflare?: CloudflareView;
+  /** What is being changed of which standby there is, or was last; none on a page that can't change it. */
+  changing?: ChangeView | null;
   /** The clouds that are on, when that is known. */
   clouds?: readonly string[];
 }
 
 /** Who has the queue, to be chosen where it can be; and what becomes of it while that one is away. */
 export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued">, asked: WhoAsked): Html {
-  const { router: its, pauses = false, cloudflare } = asked;
+  const { router: its, pauses = false, cloudflare, changing } = asked;
   const router = view.machines.find((m) => m.role.router);
   const here = view.machines.find((m) => m.here);
   const name = here?.name ?? THIS;
@@ -100,24 +113,33 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
       }${turn}</div>`;
     const wants = asked.change === TO_THERE ? !isThere : asked.change === TO_HERE ? isThere : false;
     const said = standby.lent !== null && !isThere ? " Its new pushes are handed over for now." : "";
-    const cards = routers(wants ? !isThere : isThere, isThere, [
-      [
-        name,
-        TO_HERE,
-        isThere
+    // While one is being changed, nothing else is asked of which there is.
+    const isBusy = cloudflare?.work?.ended === null || changing?.ended === null;
+    const other = changing === undefined || isBusy ? undefined : otherPlace(view, its, cloudflare);
+    const over =
+      other?.to === undefined || asked.change !== other.to
+        ? ""
+        : other.to === CHOOSE
+          ? choosePanel(view)
+          : changeOverPanel(view, its);
+    const [first, second] = [isThere ? 1 : 0, isThere ? 0 : 1];
+    const cards = routers(over !== "" ? 2 : wants ? second : first, first, [
+      {
+        ...{ name, to: TO_HERE },
+        what: isThere
           ? `It would have the queue again, and ${on} would take over only while it is away.`
           : `It has the queue, and says where each job goes. ${runs}${said}`,
-      ],
-      [
-        starts(on),
-        TO_THERE,
-        isThere
+      },
+      {
+        ...{ name: starts(on), to: TO_THERE },
+        what: isThere
           ? `${awake}, and has the queue. ${name} is one of the machines that it sends jobs to.`
           : `${awake}. ${name} is then one of the machines that it sends jobs to.`,
-      ],
+      },
+      ...(other === undefined ? [] : [other]),
     ]);
     const panel = !wants
-      ? ""
+      ? over
       : isThere
         ? herePanel(name, on)
         : // Those that are handed over for now are there already.
@@ -127,20 +149,35 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
   }
   const who = html`<p><b>${name}</b> ${does}. ${runs}</p>`;
   // One is being made, or deleted: how that goes is below.
-  if (cloudflare?.work?.ended === null)
+  if (cloudflare?.work?.ended === null || changing?.ended === null)
     return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away now.</p></div>`;
   const nothing = "Nothing takes over while it is away: jobs wait for it.";
+  const host = standbyHost(its);
+  if (changing !== undefined && host !== undefined) {
+    const why = its?.places.find(({ machine }) => machine === host)?.why ?? null;
+    const left =
+      cloudflare === undefined || cloudflare.made === null
+        ? ""
+        : html`<p class="quiet">Something is on Cloudflare still: setting one up there, or deleting it, was cut short.</p><p class="do"><a class="b" href="${route(ROUTER, { do: SET_UP })}">Go on with Cloudflare</a> <a class="b" href="${route(ROUTER, { do: "remove" })}">Remove Cloudflare…</a></p>`;
+    return html`<div data-part="who">${who}<p class="quiet">${nothing} ${host} is to host a standby, and isn't there yet${why === null ? "" : html`: ${quoted(why)}`}. It goes on trying. ${GUIDE}</p><p class="do"><a class="b" href="${route(ROUTER, { do: REMOVE_THERE })}">Remove…</a></p>${left}</div>`;
+  }
+  if (changing !== undefined && asked.change === CHOOSE && canChoose(view))
+    return html`<div data-part="who">${who}<p class="quiet">${nothing} ${GUIDE}</p>${choosePanel(view)}</div>`;
   if (cloudflare === undefined)
     return html`<div data-part="who">${who}<p class="quiet">${nothing} In a terminal, <code>towerline router add cloudflare</code> sets up a standby in your Cloudflare account that does. ${GUIDE}</p></div>`;
   const isCut = cloudflare.made !== null;
   const to = html`<a class="b solid" href="${route(ROUTER, { do: SET_UP })}">${isCut ? "Go on" : "Set up Cloudflare…"}</a>`;
+  const others =
+    changing !== undefined && canChoose(view)
+      ? html` <a class="b" href="${route(ROUTER, { do: CHOOSE })}">Use another machine…</a>`
+      : "";
   return html`<div data-part="who">${who}<p class="quiet">${nothing} ${
     isCut
       ? "Setting one up in your Cloudflare account was cut short, and something of it is there."
-      : `A standby in your Cloudflare account does. Once it is set up it can be the router too, with ${name} as one of its machines.`
+      : `${others === "" ? "A standby in your Cloudflare account does." : "A standby does, in your Cloudflare account or on another machine of yours that is always on."} Once it is set up it can be the router too, with ${name} as one of its machines.`
   } ${GUIDE}</p><p class="do">${to}${
     isCut ? html` <a class="b" href="${route(ROUTER, { do: "remove" })}">Remove…</a>` : ""
-  }</p></div>`;
+  }${others}</p></div>`;
 }
 
 /** What becomes of the pushes while the one that routes can't. */
@@ -148,14 +185,17 @@ const withoutIt = (on: string, name: string) =>
   `While ${on} can't be reached, ${name} takes the new pushes. When it can't run for ${plural(ANYWAY_MS / 60_000, "minute")}, ${name} is the router again by itself.`;
 
 /**
- * Those that can route, this machine first: the one that does, or that is asked for, is `picked`. The other leads to its question,
- * and from there back to what is so.
+ * Those that can route, this machine first, and what could stand by in place of its standby: the one that does, `now`, or that is
+ * asked for, is `picked`. Each other leads to its question, and from there the one that routes back to what is so.
  */
-function routers(isPicked: boolean, isThere: boolean, all: [name: string, to: string, what: string][]): Html {
-  return html`<ul class="routers" aria-label="Who can route">${all.map(([name, to, what], i) => {
-    const picked = (i === 1) === isPicked;
-    const routes = (i === 1) === isThere;
-    const called = picked ? name : html`<a href="${route(ROUTER, routes ? {} : { do: to })}">${name}</a>`;
+function routers(picks: number, now: number, all: readonly PlaceCard[]): Html {
+  return html`<ul class="routers" aria-label="Who can route">${all.map(({ name, to, what }, i) => {
+    const picked = i === picks;
+    const routes = i === now;
+    const called =
+      picked || (!routes && to === undefined)
+        ? name
+        : html`<a href="${route(ROUTER, routes ? {} : { do: to as string })}">${name}</a>`;
     return html`<li${picked ? html` class="picked"` : ""}><h3>${called}${
       routes ? html`<span class="sr">, which routes now</span>` : ""
     }</h3><p>${what}</p></li>`;
