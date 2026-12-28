@@ -2,10 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startAgent } from "../src/agent.ts";
+import { LENT_LIE_MS } from "../src/heard.ts";
 import { type Looked, parseLook } from "../src/look.ts";
 import type { Ended, Job } from "../src/model.ts";
 import { cloneOf } from "../src/pushes.ts";
 import type { StandsFor } from "../src/standby.ts";
+import { startCommand } from "../src/watch.ts";
 import { Keeper } from "./fixtures/keeper.ts";
 import { type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
@@ -167,6 +169,49 @@ describe("a standby", () => {
     expect([last(commit), last(later), place.cloud.started.length]).toEqual([before, {}, 1]);
   });
 
+  it("gives its work while a cloud's jobs go on, to whoever goes on from it, once nothing is being started", async () => {
+    const goes = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const reached = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const holds = async (at: number) => {
+      reached[at]?.resolve();
+      await goes[at]?.promise;
+    };
+    const { start: starts } = place.cloud;
+    place.cloud.start = async (...its) => {
+      await holds(1);
+      return starts.apply(place.cloud, its);
+    };
+    const env = () => ({ ...process.env, GIT_CONFIG_GLOBAL: place.gitconfig, TOWERLINE_HOME: container.p.dir });
+    const run = async (command: readonly string[], cwd: string) => {
+      await holds(0);
+      return startCommand(command, cwd, { ...env(), TOWERLINE_NOTIFY: "0", TOWERLINE_JOB: "" });
+    };
+    container = place.standby({ standsFor: standsFor({ main: push() }) }, {}, { start: run });
+    keeper.start();
+    push();
+    const asks = async () => (await keeper.once({ take: false, hand: true, goesOn: true })).handed;
+    // The push's run is being started, and then its job is, on its cloud.
+    for (const at of [0, 1]) {
+      await reached[at]?.promise;
+      // What it says of it is kept: that isn't what it waits for.
+      await Bun.sleep(300);
+      await keeper.stop();
+      expect([at, await asks(), await asks()]).toEqual([at, undefined, undefined]);
+      keeper.start();
+      goes[at]?.resolve();
+    }
+    const build = await start("ci/build");
+    await keeper.stop();
+    const handed = await until("it to be given", async () => (await asks()) && keeper.last);
+    expect([handed.quiet, container.agent.queue.get(build.id)?.state]).toEqual([false, "running"]);
+    // One that goes on from it has the job, and how it ends.
+    boot(standsFor({ main: "0".repeat(40) }));
+    keeper.start();
+    place.cloud.end(build.id, passed({ word: "yes" }), "built\n");
+    await start("ci/test");
+    expect(place.cloud.started).toHaveLength(2);
+  });
+
   it("has a job's log kept before what the job has on a cloud goes", async () => {
     const cleared: [string, boolean][] = [];
     const clear = async (job: Pick<Job, "id" | "name">) =>
@@ -236,6 +281,27 @@ describe("a standby", () => {
     ]).toEqual([[], true]);
   });
 
+  it("has a new push lie while its router is there too, whose own hook may be starting it", async () => {
+    let now = Date.now();
+    const before = push();
+    container = place.standby({ standsFor: standsFor({ main: before }) }, { starterTimes: { now: () => now } });
+    keeper = new Keeper(look);
+    keeper.start({ lies: true });
+    const commit = push();
+    await until("it to be asked after", () => place.asked.includes(commit));
+    now += LENT_LIE_MS - 1;
+    await Bun.sleep(300);
+    expect([container.jobs(), place.said]).toEqual([[], []]);
+    now += 1;
+    expect((await start("ci/build")).commit).toBe(commit);
+    // Once its router is away none lies.
+    await keeper.stop();
+    keeper.start();
+    await until("it to hear that", () => container.agent.queue.list("running").length === 1 && keeper.last?.takes);
+    const next = push();
+    await until("it to be started", () => place.cloud.started.some((job) => job.commit === next));
+  });
+
   it("watches no repository that its login may not push to, or that no code host it knows has", async () => {
     place.mayPush = false;
     const before = push();
@@ -282,8 +348,9 @@ describe("a standby", () => {
 describe("what a look asks", () => {
   it("is read whole, or refused", () => {
     expect(parseLook({ hand: false })).toEqual({ hand: false });
-    expect(parseLook({ take: 2, hand: true, has: { boot: "a", at: 3, more: 1 } })).toEqual({
-      ...{ take: 2, hand: true },
+    expect(parseLook({ take: 2, lies: 1, hand: true })).toEqual({ take: 2, hand: true });
+    expect(parseLook({ take: 2, lies: true, hand: true, has: { boot: "a", at: 3, more: 1 } })).toEqual({
+      ...{ take: 2, lies: true, hand: true },
       has: { boot: "a", at: 3 },
     });
     for (const wrong of [null, [], {}, { take: true, hand: false }, { hand: 1 }, { hand: true, has: {} }]) {

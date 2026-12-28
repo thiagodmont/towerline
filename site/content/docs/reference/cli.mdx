@@ -469,6 +469,8 @@ A standby is a second agent that takes the pushes of this machine's [watched bra
 
 ```sh
 towerline router [status] [--json]
+towerline router hand-over
+towerline router take-back
 towerline router pause
 towerline router resume
 towerline router add cloudflare [--account <id>] [--yes]
@@ -477,7 +479,9 @@ towerline router remove cloudflare [--force]
 
 `status` says whose the pushes are now, how the standby is (ready, being prepared, there for how long, or why it doesn't work), when its starter answered last, which projects' pushes it doesn't hear, with the reason, and when its GitHub token ends.
 
-`pause` has the standby take over no more, until `resume`. One that has the pushes just then finishes the jobs it runs first. What you chose is kept even when the starter doesn't answer: the command exits 1 then, and the starter is told as soon as it does.
+`hand-over` gives the standby your new pushes though this machine is awake, until `take-back`, also through a restart. What runs here goes on to its end, and what a pre-push hook or a terminal here starts still runs here. It says which projects' pushes the standby doesn't hear: those wait until then, and so does a job that only your own machines can run. It exits 1 and changes nothing when the standby is paused, isn't ready or hears nothing, or when its starter doesn't answer or is from before 0.33.0 (`add cloudflare` again sends the new one). When the starter stops answering just as it is told, the command exits 1 too, but what you asked is kept, as with `pause`: it says so, and `take-back` undoes it. This machine takes them back by itself when no standby works for 10 minutes. `take-back` takes about a minute, and what the standby did is here once none of its jobs runs. Since 0.33.0. See [Hand your pushes over](/docs/guides/standby#hand-your-pushes-over).
+
+`pause` has the standby take over no more, until `resume`, and takes back what you handed over. One that has the pushes just then finishes the jobs it runs first. What you chose is kept even when the starter doesn't answer: the command exits 1 then, and the starter is told as soon as it does.
 
 `add cloudflare` sets the standby up through [`wrangler`](https://developers.cloudflare.com/workers/wrangler/), Cloudflare's command line (4.177.0 or later, signed in with `wrangler login`). It says what it makes and what that costs, and asks before it makes anything; `--yes` answers for you. With several accounts, `--account` says which. It needs:
 
@@ -490,7 +494,7 @@ Run `add cloudflare` again after an upgrade, or to change a key: what you don't 
 
 `remove cloudflare` waits until the standby has ended its jobs and given back what it did, then deletes all that `add` made: the Worker, its containers and their snapshots. `--force` doesn't wait, and what wasn't given back is lost. If something can't be deleted it says so, and running it again goes on from there.
 
-All of them start the agent when none runs. With no standby set up, `status` says so, and `pause`, `resume` and `remove` exit 1.
+All of them start the agent when none runs. With no standby set up, `status` says so, and the others but `add` exit 1.
 
 ### The standby's GitHub token
 

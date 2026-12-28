@@ -1,4 +1,4 @@
-import type { RouterView } from "./beats.ts";
+import { type RouterView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { RIGHT } from "./byname.ts";
 import { sizeText } from "./clouds.ts";
 import { isRelativePath } from "./codehost.ts";
@@ -64,6 +64,7 @@ import { SILENT_MS } from "./starter.ts";
 import {
   type BackJobs,
   backInOrder,
+  jobsThere,
   type LsJob,
   type LsStandby,
   type LsTarget,
@@ -568,12 +569,21 @@ function pushedPart({ router, why, waiting, jobs, toCome }: PushedView, since: s
     )}</div></div></section>`;
 }
 
-/** That the standby has the pushes now: for the minute that this machine is back, and what it did isn't here yet. */
-function holdsPart({ on, takes, is, since }: LsStandby, now: number): Html | string {
+/** That the standby has the pushes now: lent to it, or for the minute that this machine is back, and what it did isn't here yet. */
+function holdsPart({ on, takes, is, since, lent, jobs }: LsStandby, now: number): Html | string {
   if (takes || is !== "there" || since === null) return "";
+  const there = `${on === null ? "For" : `On ${on} for`} ${lent === null ? span(now - since) : lentFor(now - lent)}`;
+  const does = jobsThere(jobs);
   return html`<section class="standby strip"><h2>The standby has your pushes</h2><p>${
-    on === null ? "" : `On ${on} `
-  }${on === null ? "For" : "for"} ${span(now - since)}. This machine takes them back in a minute, with all that it did.</p></section>`;
+    lent === null
+      ? `${there}. This machine takes them back in a minute, with all that it did.`
+      : html`${there}, as you asked${does === undefined ? "" : `: ${does}`}. <a href="${route(ROUTER)}">Take them back on the Router page</a>`
+  }</p></section>`;
+}
+
+/** How long the pushes are lent: no seconds, as the page isn't drawn again for them. */
+function lentFor(ms: number): string {
+  return ms < 60_000 ? ago(ms) : minutes(ms);
 }
 
 /** How many of a standby's jobs the page has behind that button, at most. */
@@ -1447,14 +1457,17 @@ function mapPart(
   const more = projects.length - named.length;
   const standby = its?.standby == null ? undefined : lsStandby(its.standby, its.takes, 0);
   const away = standby?.is === "there" && !standby.takes;
+  const isLent = standby?.takes === false && standby.lent !== null && standby.is !== "silent";
   // One that had the pushes, and doesn't answer now, has them until it is sure to have stopped.
   const rests = away || (standby?.is === "silent" && !standby.takes);
   const [is, on] =
     router?.connected === false
       ? ["Not connected", false]
-      : rests
-        ? ["Routes again in a minute", false]
-        : ["Routes now", true];
+      : isLent
+        ? ["Handed its new pushes over", false]
+        : rests
+          ? ["Routes again in a minute", false]
+          : ["Routes now", true];
   const name = router === undefined ? "No router" : router.here ? capital(itself(router)) : router.name;
   return html`<section class="map${projects.length === 0 ? " bare" : ""}" data-part="map" aria-labelledby="map-title"><h2 class="sr" id="map-title">Where jobs go</h2>
 ${
@@ -1476,13 +1489,14 @@ ${
 }
 
 /** How a standby is, in the few words beside its station. */
-function standbyShort({ is, takes, why }: LsStandby, isDeaf: boolean, here: string): Part {
+function standbyShort({ is, takes, lent, why }: LsStandby, isDeaf: boolean, here: string): Part {
   if (is === "silent") return html`<span class="bad">Doesn't answer</span>`;
   if (is === "there" && why !== null) return html`<span class="bad">Is there, and doesn't work</span>`;
   if (is === "there") return takes ? "Ends what it began" : "Has your pushes now";
   if (is === "paused") return "Paused";
   if (is === "preparing") return "Not ready yet";
   if (is === "broken") return html`<span class="bad">Can't start</span>`;
+  if (lent !== null && !takes) return "Is starting";
   return isDeaf ? html`<span class="bad">Hears no push</span>` : `Takes over when ${here} is away`;
 }
 
@@ -1652,8 +1666,36 @@ ${
 <p class="do"><button class="b solid" name="save" aria-disabled="true">Save</button> ${cancel("Cancel")}</p>`;
 }
 
+/** To have the standby take the new pushes now, or to take them back: what is at the right of its name. */
+function lendButton(router: RouterView, asked: RouterAsked, isAsked: boolean): Html | "" {
+  if (asked.pauses !== true || isAsked) return "";
+  if (router.standby?.lent !== null)
+    return html`<span class="right"><button type="button" class="b solid" data-machines="take-back">Take them back</button></span>`;
+  if (whyNotLent(router) !== undefined) return "";
+  return html`<span class="right"><a class="b" href="${route(ROUTER, { do: HAND_OVER })}">Hand over now…</a></span>`;
+}
+
+/** Whether that was pressed, and the page asks for sure: also when it can't be any more, which it says then. */
+function asksToLend(router: RouterView, { pauses, change, machine, cloud }: RouterAsked): boolean {
+  if (pauses !== true || change !== HAND_OVER || machine !== undefined || cloud !== undefined) return false;
+  return router.standby?.lent === null;
+}
+
+/** What comes of handing the new pushes over, before it is done. */
+function lendPanel({ missing }: RouterView, on: string, here: string): Html {
+  const left = missing.filter(({ why }) => why !== WATCHES_NONE).map(({ project }) => project);
+  return html`<form class="panel" data-machines="lend" aria-labelledby="lend-title"><h2 id="lend-title" data-first tabindex="-1">Hand over now?</h2>
+<p>${on} takes your new pushes from now on, though ${here} is awake, until you take them back. What runs here goes on to its end. Good for trying it without closing the lid.</p>
+<p class="quiet">A job that only your own machines can run waits until then${
+    left.length === 0 ? "" : `, and so do the pushes of ${listed(left)}`
+  }. What a pre-push hook or a terminal here starts still runs here.</p>
+<p class="do"><button class="b solid" name="lend">Hand over</button> <a class="b" href="${route(ROUTER)}">Cancel</a></p></form>`;
+}
+const HAND_OVER = "hand-over";
+
 /** This router's standby: how it is, whose pushes it hears and whose it doesn't, and what it did last. Nothing, with none. */
-function standbyPart({ router, back }: RouterAsked, here: string, now: number, clock: Clock): Html {
+function standbyPart(asked: RouterAsked, here: string, now: number, clock: Clock): Html {
+  const { router, back } = asked;
   if (router?.standby == null) return html`<section data-part="standby" hidden></section>`;
   const { standby, hears, missing } = router;
   const { address, heard, tokenEnds, prepared } = standby;
@@ -1678,29 +1720,42 @@ function standbyPart({ router, back }: RouterAsked, here: string, now: number, c
       tokenEnds === null || tokenEnds - now >= TOKEN_SOON_MS ? [] : [quoted(tokenText(tokenEnds - now))],
     ],
   ];
-  const isFine = its.is === "ready" && hears.length > 0;
-  return html`<section class="routing standby" data-part="standby" aria-labelledby="standby-title"><h2 id="standby-title">${its.on ?? "Standby"} <span>${[
+  const isFine = its.is === "ready" && its.lent === null && hears.length > 0;
+  const isAsked = asksToLend(router, asked);
+  const whyNot = isAsked ? whyNotLent(router) : undefined;
+  return html`<section class="routing standby" data-part="standby" aria-labelledby="standby-title"><div class="bar"><h2 id="standby-title">${its.on ?? "Standby"} <span>${[
     its.on === null ? "" : "your standby",
     isFine ? `ready with Towerline ${prepared?.version}` : "",
   ]
     .filter((text) => text !== "")
-    .join(", ")}</span></h2>${
+    .join(", ")}</span></h2>${lendButton(router, asked, isAsked)}</div>${
     isFine ? "" : html`<p class="is">${standbyWords(its, now, hears.length === 0, here)}</p>`
-  }<dl>${rows
+  }${isAsked ? lendPanel(router, its.on ?? "The standby", here) : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
+    whyNot === undefined ? "" : quoted(`${capital(whyNot)}.`)
+  }</p><dl>${rows
     .filter(([, values]) => values.length > 0)
     .map(([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`)}</dl></section>`;
 }
 
 /** How a standby is, as its part of the page says it. */
-function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number, isDeaf: boolean, here: string): Part {
+function standbyWords(its: LsStandby, now: number, isDeaf: boolean, here: string): Part {
+  const { takes, paused, lent, is, since, why } = its;
   const because = quoted(why === null ? "" : `${why}.`);
   const rests = paused ? " It is paused, and takes over no more." : "";
   // Whether it heard of the pause isn't known then.
   const kept = paused ? " It is paused here, and its starter is told once it answers." : "";
-  if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${kept}`;
+  const meanwhile = lent !== null && takes ? ` New pushes run on ${here} until it does.` : "";
+  if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${kept}${meanwhile}`;
   if (is === "there") {
     const there = span(now - (since ?? now));
-    if (why !== null) return html`<b class="bad">It is there for ${there}, and doesn't work:</b> ${because}${rests}`;
+    const back =
+      lent === null ? "" : ` ${capital(here)} takes your pushes back by itself when that lasts for 10 minutes.`;
+    if (why !== null)
+      return html`<b class="bad">It is there for ${there}, and doesn't work:</b> ${because}${rests}${back}`;
+    if (lent !== null) {
+      const does = jobsThere(its.jobs);
+      return html`<b>It has your new pushes</b> for ${lentFor(now - lent)}, as you asked${does === undefined ? "" : `: ${does}`}.`;
+    }
     return takes
       ? html`<b>It ends what it began.</b> It is there for ${there}. New pushes are ${here}'s.${rests}`
       : html`<b>It has your pushes</b>, for ${there}. ${capital(here)} takes them back in a minute, with all that it did.${rests}`;
@@ -1708,6 +1763,7 @@ function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number,
   if (is === "paused") return html`<b>Paused.</b> Pushes wait for ${here} while it is away.`;
   if (is === "preparing") return html`<b>Not ready yet.</b> Its starter prepares it.`;
   if (is === "broken") return html`<b class="bad">It can't start.</b> ${because}`;
+  if (lent !== null) return html`<b>It gets your new pushes</b> in a moment, as you asked.`;
   return isDeaf ? html`<b class="bad">It hears no push,</b> so it takes over nothing.` : html`<b>Ready.</b>`;
 }
 

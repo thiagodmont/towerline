@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "agent": {
+    "pid": 4242,
+    "version": "0.1.0",
+    "api": 1
+  },
+  "running": 0,
+  "queued": 0,
+  "targets": [
+    {
+      "name": "local",
+      "slots": 2,
+      "used": 0,
+      "room": null,
+      "running": [],
+      "queued": [],
+      "toCome": []
+    }
+  ],
+  "recent": [],
+  "towerline": {
+    "version": "0.1.0"
+  },
+  "standby": {
+    "on": "Cloudflare",
+    "takes": true,
+    "paused": false,
+    "is": "silent",
+    "since": null,
+    "why": "it didn't answer in 10 s",
+    "short": 0,
+    "tokenEnds": 1817280180000,
+    "lent": 1799999460000,
+    "jobs": null
+  }
+}

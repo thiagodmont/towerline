@@ -1,6 +1,8 @@
 import type { Copy } from "../../src/copy.ts";
 import type { Looked } from "../../src/look.ts";
 
+type Asked = { take?: boolean; hand?: boolean; lies?: boolean; goesOn?: boolean };
+
 /** Whoever keeps what a standby gives: it looks again and again, each time saying what it has. */
 export class Keeper {
   copy: Copy | undefined;
@@ -17,10 +19,10 @@ export class Keeper {
   }
 
   /** One look, and what came of it is kept. */
-  async once(ask: { take?: boolean; hand?: boolean } = {}): Promise<Looked> {
-    const { take = true, hand = false } = ask;
+  async once(ask: Asked = {}): Promise<Looked> {
+    const { take = true, hand = false, ...more } = ask;
     const has = this.has === undefined ? {} : { has: this.has };
-    const said = await this.#look({ ...has, ...(take ? { take: 1 } : {}), hand });
+    const said = await this.#look({ ...has, ...(take ? { take: 1 } : {}), ...more, hand });
     if (said.copy !== undefined) this.copy = said.copy;
     Object.assign(this.logs, said.logs);
     this.has = { boot: said.boot, at: said.at };
@@ -29,7 +31,7 @@ export class Keeper {
   }
 
   /** Looks until it is stopped; a look that fails (its agent is gone) ends it. */
-  start(ask: { take?: boolean; hand?: boolean } = {}): void {
+  start(ask: Asked = {}): void {
     this.#on = true;
     this.#going = (async () => {
       try {

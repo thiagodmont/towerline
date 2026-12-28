@@ -154,6 +154,8 @@ Usage:
                                                         there the number this one shows
   towerline router [status] [--json]                    whose the pushes of the watched branches are now, this
                                                         machine's or its standby's, and how that one is
+  towerline router hand-over | take-back                its standby takes the new pushes now, though this
+                                                        machine is there; they are this one's again
   towerline router pause | resume                       its standby takes over no more; it does again
   towerline router add cloudflare                       set a standby up in your Cloudflare account: a second agent,
                                                         there while this machine is away, that runs what is pushed

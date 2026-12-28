@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { RouterView } from "../src/beats.ts";
+import { lends, type RouterView } from "../src/beats.ts";
 import { gitWith } from "../src/checkout.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming } from "../src/coming.ts";
@@ -9,7 +9,7 @@ import type { Ended } from "../src/model.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { Store } from "../src/store.ts";
 import { readTold } from "../src/takeback.ts";
-import { fetchCommit } from "../src/watch.ts";
+import { fetchCommit, startCommand } from "../src/watch.ts";
 import { FolderHost } from "./fixtures/folderhost.ts";
 import { type Computer, Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
@@ -68,7 +68,7 @@ beforeEach(() => {
           return JSON.stringify(await (its as Computer).look(JSON.parse(input)));
         },
         serve: async () => {
-          its = place.standby(JSON.parse(load), { lookMs: 200, heartbeatMs: 100 });
+          its = place.standby(JSON.parse(load), { lookMs: 200, heartbeatMs: 100, starterTimes: { now } });
           standbys.push(its);
         },
         end: async () => its?.crash(),
@@ -95,10 +95,21 @@ watch: { main: all }
 `,
 };
 
+/** Its only job runs on a cloud. */
+const ONLY_CLOUD = {
+  ".towerline/workflows/ci.yml": ONLY_HERE[".towerline/workflows/ci.yml"].replaceAll("mine", "check"),
+  ".towerline/towerline.yml": `
+defaults: { targets: [instabox] }
+sets:
+  all: [ci/check]
+watch: { main: all }
+`,
+};
+
 /** The computer is on, as it was left. */
-function wakes(): Computer {
+function wakes(watch?: Parameters<Place["router"]>[2]): Computer {
   writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
-  router = place.router(undefined, { starterTimes: { now: () => stands ?? now(), pace: PACE } });
+  router = place.router(undefined, { starterTimes: { now: () => stands ?? now(), pace: PACE } }, watch);
   return router;
 }
 /** One that has watched its branches for a while, and whose starter knows the head it dealt with. */
@@ -353,6 +364,75 @@ watch: { "*": all }
     // Heard again, each goes on with its own.
     host.hears = true;
     await said("the starter of its standby answers again");
+  });
+
+  it("lend the pushes to the standby though the computer is awake: what was being started goes on here", async () => {
+    // A run that takes its time to be started, as a big repository's does.
+    let slow = false;
+    let starting = Promise.withResolvers<void>();
+    const goesOn = Promise.withResolvers<void>();
+    const env = () => ({ ...process.env, GIT_CONFIG_GLOBAL: place.gitconfig, TOWERLINE_HOME: place.laptop().dir });
+    const start = async (command: readonly string[], cwd: string) => {
+      if (slow) {
+        starting.resolve();
+        await goesOn.promise;
+      }
+      return startCommand(command, cwd, { ...env(), TOWERLINE_NOTIFY: "0", TOWERLINE_JOB: "" });
+    };
+    place.push(ONLY_CLOUD);
+    const its = wakes({ start });
+    await until("its branches to be watched", () => existsSync(its.p.watched));
+    await until("the pushes to be its own", async () => (await its.router()).takes);
+    slow = true;
+    starting = Promise.withResolvers();
+    const first = place.push();
+    await starting.promise;
+    lends(its.p.starter, 1);
+    await until("it to take no more", async () => !(await its.router()).takes);
+    const second = place.push({ "x.txt": "2" });
+    // Nobody takes it until the one before is started, however long that is.
+    await Bun.sleep(500);
+    expect([place.cloud.started.length, standbys.length]).toEqual([0, 0]);
+    goesOn.resolve();
+    await until("each to be started", () => place.cloud.started.length === 2);
+    expect(place.cloud.started.map(({ commit }) => commit).sort()).toEqual([first, second].sort());
+    expect(its.jobs().map(({ commit }) => commit)).toEqual([first]);
+    expect(standbys.map((one) => one.jobs().map(({ commit }) => commit))).toEqual([[second]]);
+    const { standby: there } = await its.router();
+    expect(there).toMatchObject({ lent: 1, lends: true, paused: false });
+    await until("it to say what runs there", async () => (await its.router()).standby?.stands?.jobs?.running === 1);
+
+    // What this computer's own hook runs is said in a moment, and is left to it.
+    const own = place.push({ "x.txt": "3" });
+    place.statuses.set(own, new Map([["check", { state: "pending" } as never]]));
+    await said("not run: another Towerline has its jobs already");
+    expect(place.cloud.started).toHaveLength(2);
+
+    // What is set here meanwhile counts there: another container goes by it, and goes on with what runs.
+    const settings = ONLY_CLOUD[".towerline/towerline.yml"].replace("{ main: all }", "{ main: all, dev: all }");
+    place.push({ ...ONLY_CLOUD, ".towerline/towerline.yml": settings }, "dev");
+    writeFileSync(join(place.root, "web", ".towerline", "towerline.yml"), settings);
+    await until("another container", () => standbys.length === 2);
+    await said("watching web dev from");
+    const more = place.push({ "x.txt": "3" }, "dev");
+    await until("it to run there", () => place.cloud.started.some(({ commit }) => commit === more));
+    expect((standbys[1] as Computer).jobs().map(({ commit, state }) => [commit, state])).toEqual([
+      [second, "running"],
+      [more, "running"],
+    ]);
+    place.cloud.end((place.cloud.started.find(({ commit }) => commit === second) as { id: string }).id, passed());
+    await until("its status", () => place.last(second).build === "success");
+
+    // Taken back, all that ran there is here too, once it ended.
+    lends(its.p.starter, undefined);
+    await until("it to take them again", async () => (await its.router()).takes);
+    const last = place.push({ "x.txt": "4" });
+    await until("it to run here", () => its.jobs().some(({ commit }) => commit === last));
+    for (const { id } of place.cloud.started) place.cloud.end(id, passed());
+    await until("all of it to be here", () => its.jobs().filter(({ state }) => state === "passed").length === 4);
+    expect(place.cloud.started.map(({ commit }) => commit).sort()).toEqual([first, second, more, last].sort());
+    await until("no container", () => host.container === undefined);
+    expect(standbys).toHaveLength(2);
   });
 
   it("are the router alone when no starter answers", async () => {

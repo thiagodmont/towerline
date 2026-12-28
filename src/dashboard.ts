@@ -138,6 +138,8 @@ export interface MachineChanges {
   limitAdding(id: string, only: string[] | null): void;
   /** Has its standby take over no more, or again (`towerline router pause`). */
   pauseStandby(paused: boolean): Promise<void>;
+  /** Lends the pushes to it though this machine is there, or takes them back (`towerline router hand-over`). Throws when it can't. */
+  lendPushes(on: boolean): Promise<void>;
   /** The waiting jobs that only the other machine called `name` could run, or only this one with none, for their labels. */
   needing(name?: string): NeedsLabels[];
   /** How many jobs of this queue the other machine called `name` runs now, whatever it was called as they started. */
@@ -759,8 +761,10 @@ async function changeMachines(path: string, body: string, source: DashboardSourc
       return said({});
     }
     if (what === "standby") {
-      if (typeof asked.paused !== "boolean") return text(400, "`paused` is true or false");
-      await changes.pauseStandby(asked.paused);
+      const { paused, lent } = asked;
+      if (typeof lent === "boolean" && paused === undefined) await changes.lendPushes(lent);
+      else if (typeof paused === "boolean" && lent === undefined) await changes.pauseStandby(paused);
+      else return text(400, "one of `paused` and `lent`, true or false");
       return said({});
     }
     const { n, number } = asked;

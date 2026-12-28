@@ -185,7 +185,8 @@ that jobs wait meanwhile, and the command that sets one up.
 - **Whose the pushes are is one line** of the menu, above the targets: "Your pushes: this Mac" or "the standby", and under it how
   the standby is (`agent.standby`, which `ls --json` has as `standby`). Its items pause it or have it take over again (`towerline
   router pause`, `resume`), and open the dashboard at the Router page. The icon stays as it is: the numbers are of
-  jobs, and a standby that is in trouble keeps nothing here from running. Such words are red on the dashboard.
+  jobs, and a standby that is in trouble keeps nothing here from running. Such words are red on the dashboard. That the pushes were
+  handed over (docs/plan/hand-over.md) is said there too; to do it, or take them back, is for the Router page and the command.
 - **What is said of it is the first that holds**: its starter doesn't answer; it is there, or there and not working; it is paused;
   not ready; it can't start; ready. When its GitHub token isn't enough, or ends within 14 days, that is said too.
 - **What it did while this machine was away has a list of its own** for an hour, or until it stands in again (`back.json`, by the
@@ -193,8 +194,9 @@ that jobs wait meanwhile, and the command that sets one up.
   dashboard three and up to 100 more behind a button. They aren't among those that ended lately meanwhile, and the queue has them as
   any other job. One that only waited there, for this machine or until a newer run replaced it, did nothing: it isn't in this list
   but in that one. `ls --json` alone asks for it (`/v1/jobs?back=1`), so nothing else reads the file.
-- **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back.
+- **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back, or for as
+  long as they are handed over.
 - **On the Router page** its part says whose pushes it hears, and why not the others', what it did last, when its starter
   answered, and where that is. The box above it, "takes over while this Mac is away", does what `pause` and `resume` do: the
-  starter has heard of it by the time the page says so. The page changes nothing else of it yet (TOW-121 has what will come):
-  setting one up needs a terminal, with keys to type.
+  starter has heard of it by the time the page says so. "Hand over now…" beside its name asks first, and "Take them back" doesn't.
+  The page changes nothing else of it yet (TOW-121 has what will come): setting one up needs a terminal, with keys to type.

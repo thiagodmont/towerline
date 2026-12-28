@@ -2088,6 +2088,18 @@ fieldset {
   margin-left: 0;
 }
 
+.standby .panel > p {
+  max-width: 80ch;
+  margin-top: 8px;
+}
+
+.standby .panel > .do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
 .panel .choose {
   margin: 0 0 20px;
 }

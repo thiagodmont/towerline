@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, type AgentOptions, startAgent } from "../../src/agent.ts";
+import type { RouterView } from "../../src/beats.ts";
 import { checkoutsOf, REPOSITORY_FILE, withoutGitEnv } from "../../src/checkout.ts";
 import { AgentClient } from "../../src/client.ts";
 import type { CodeHost, CommitStatus } from "../../src/codehost.ts";
@@ -78,6 +79,11 @@ export class Computer {
     return this.agent.queue.list();
   }
 
+  /** What `towerline router` says of it. */
+  async router(): Promise<RouterView> {
+    return (await new AgentClient(this.p.socket).request("GET", "/v1/router")).json() as Promise<RouterView>;
+  }
+
   /** Each job's state, by its name: the last one's. */
   states(): Record<string, string> {
     return Object.fromEntries(this.jobs().map((job) => [job.name, job.state]));
@@ -136,6 +142,8 @@ export class Place {
   readonly cloud = new LastingTarget("instabox", 5);
   /** The last status of each job of each commit. */
   readonly statuses = new Map<string, Map<string, CommitStatus>>();
+  /** The commits whose statuses were asked for. */
+  readonly asked: string[] = [];
   /** Whether the login of whoever asks may push to the project's repository. */
   mayPush: boolean | undefined = true;
   /** Whether a status that is posted gets there: whoever posts it hears nothing otherwise. */
@@ -203,10 +211,10 @@ export class Place {
   }
 
   /** A new container: an empty folder, filled with what the router said and what was kept, and its agent. */
-  standby(its: Load, options: Partial<AgentOptions> = {}): Computer {
+  standby(its: Load, options: Partial<AgentOptions> = {}, watch?: Watch): Computer {
     const dir = mkdtempSync(join(this.root, "container-"));
     load(paths(dir), its);
-    return this.#computer(dir, options);
+    return this.#computer(dir, options, watch);
   }
 
   /** Towerline's folder on the user's computer, which ran the project's jobs before. */
@@ -246,7 +254,10 @@ export class Place {
 
   readonly host = {
     mayPush: async () => this.mayPush,
-    hasStatus: async (commit: string) => this.statuses.has(commit),
+    hasStatus: async (commit: string) => {
+      this.asked.push(commit);
+      return this.statuses.has(commit);
+    },
     postStatus: async (commit: string, status: CommitStatus) => {
       if (!this.posts) await new Promise(() => {});
       const its = this.statuses.get(commit) ?? new Map<string, CommitStatus>();

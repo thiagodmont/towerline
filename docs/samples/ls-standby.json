@@ -26,9 +26,11 @@
     "on": "Cloudflare",
     "takes": true,
     "paused": false,
+    "lent": null,
     "is": "ready",
     "since": null,
     "why": null,
+    "jobs": null,
     "short": 0,
     "tokenEnds": 1817280180000
   },

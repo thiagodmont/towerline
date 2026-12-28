@@ -106,13 +106,15 @@ here, in the code or on a card, is the section of that name: this list says whic
   started.
   › The standby · › Three parts · › One holder at a time · › What the two say · › What it runs ·
   › What is kept, and where · › A restart · › The standby, in order
+- [hand-over](plan/hand-over.md): before you change how a router lends its pushes to its standby while it is there.
+  › Handed over by hand · › Who says what · › While it is lent · › Taken back
 - [protection](plan/protection.md): before you change what a router believes of its standby (`src/takeback.ts`, `src/beats.ts`), or
   what that one is given.
   › What it has, and what it takes · › What comes back · › What is believed
 - [cloudflare](plan/cloudflare.md): before you change `src/cloudflare/`, or how `towerline router` sets it up.
   › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up
 - [router-page](plan/router-page.md): before you change the dashboard's Router page.
-  › What it has · › A machine's row · › A cloud's row · › A cloud's key
+  › What it has · › Handing the pushes over · › A machine's row · › A cloud's row · › A cloud's key
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
   `menubar/`.
   › The command line · › The dashboard · › The menu bar · › The standby

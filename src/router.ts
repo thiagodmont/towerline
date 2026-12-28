@@ -1,4 +1,4 @@
-import { pauses, type RouterView, type StandbyView } from "./beats.ts";
+import { lends, pauses, type RouterView, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { addCloudflare, type Made, readMade, removeCloudflare, type SetUpOptions } from "./cloudflare/setup.ts";
 import { ago } from "./history.ts";
@@ -7,7 +7,7 @@ import { printable } from "./printable.ts";
 import { routerView } from "./routerview.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
-import { tokenText } from "./views.ts";
+import { jobsThere, tokenText } from "./views.ts";
 
 /*
  * `towerline router` (docs/plan/cloudflare.md › Setting it up): how the pushes of the watched branches are routed, by this
@@ -15,14 +15,14 @@ import { tokenText } from "./views.ts";
  */
 
 const USAGE = [
-  "usage: towerline router [status] [--json] | router pause | router resume",
+  "usage: towerline router [status] [--json] | router hand-over | router take-back | router pause | router resume",
   "router add cloudflare [--account <id>] [--yes] | router remove cloudflare [--force]",
 ].join(" | ");
 
 /** What was asked, or nothing when it isn't one of these. */
 type Asked =
   | { what: "status"; json: boolean }
-  | { what: "pause" | "resume" }
+  | { what: "pause" | "resume" | "hand-over" | "take-back" }
   | { what: "add"; account?: string; yes: boolean }
   | { what: "remove"; force: boolean };
 
@@ -33,7 +33,8 @@ function parse(args: readonly string[]): Asked | undefined {
   if (flags.length < rest.length ? rest[0] !== "cloudflare" : what === "add" || what === "remove") return undefined;
   const isOnly = (flag: string) => flags.every((one) => one === flag) && flags.length <= 1;
   if (what === "status" && isOnly("--json")) return { what, json: flags.length === 1 };
-  if ((what === "pause" || what === "resume") && flags.length === 0) return { what };
+  if (what === "pause" || what === "resume" || what === "hand-over" || what === "take-back")
+    return flags.length === 0 ? { what } : undefined;
   if (what === "remove" && isOnly("--force")) return { what, force: flags.length === 1 };
   if (what !== "add") return undefined;
   const at = flags.indexOf("--account");
@@ -66,12 +67,12 @@ export async function router(
         view = await routerView(dir, sys, true);
       const made = readMade(paths(dir).cloudflare);
       io.out(asked.json ? `${JSON.stringify(view)}\n` : routerText(view, now(), made));
+    } else if (asked.what === "hand-over" || asked.what === "take-back") {
+      io.err(await lending(asked.what === "hand-over", dir, sys, now));
     } else {
       const paused = asked.what === "pause";
       pauses(paths(dir).starter, paused);
-      const { standby } = await routerView(dir, sys, true);
-      if (standby !== null && standby.wrong !== null)
-        throw new Error(`its starter doesn't know yet, and is told once it answers: ${printable(standby.wrong)}`);
+      const { standby } = await told(dir, sys, paused ? "it is paused here" : "it is resumed here");
       const coming = standby?.owes === true ? ", and what it did comes back once none of its jobs runs" : "";
       io.err(
         paused
@@ -86,22 +87,60 @@ export async function router(
   }
 }
 
+/** How it is once its starter was told what changed. `kept`: what holds here already, when it can't be told now. */
+async function told(dir: string, sys: System, kept: string): Promise<RouterView> {
+  const later = (why: string) =>
+    new Error(`${kept}, but the standby's starter doesn't know yet, and is told once it answers: ${printable(why)}`);
+  const view = await routerView(dir, sys, true).catch((error: Error) => {
+    throw later(error.message);
+  });
+  if (view.standby !== null && view.standby.wrong !== null) throw later(view.standby.wrong);
+  return view;
+}
+
+/** Hands the pushes over to the standby though this machine is there, or takes them back: what there is to say of it. */
+async function lending(on: boolean, dir: string, sys: System, now: () => number): Promise<string> {
+  const file = paths(dir).starter;
+  const { standby, hears, missing } = await routerView(dir, sys, true);
+  const lent = standby?.lent ?? null;
+  if (!on) {
+    lends(file, undefined);
+    if (lent === null) return "✓ New pushes aren't handed over\n";
+    await told(dir, sys, "your new pushes are taken back here");
+    return "✓ New pushes are this machine's again in a minute. What the standby did is here once none of its jobs runs\n";
+  }
+  if (lent !== null) return `✓ New pushes are the standby's already, for ${ago(now() - lent)}\n`;
+  const why = whyNotLent({ standby, hears });
+  if (why !== undefined) throw new Error(printable(why));
+  lends(file, now());
+  await told(dir, sys, "your new pushes are handed over (`towerline router take-back` undoes it)");
+  const left = missing.filter(({ why }) => why !== WATCHES_NONE);
+  return [
+    "✓ New pushes are the standby's from now on, until `towerline router take-back`",
+    "  What runs here goes on to its end. A job that only your own machines can run waits until then",
+    ...left.map(({ project, why }) => `  So do the pushes of ${printable(project)}: ${printable(why)}`),
+    "",
+  ].join("\n");
+}
+
 /** Whose the pushes are now, how the standby is, and which projects it doesn't hear. */
 export function routerText({ takes, standby, hears, missing }: RouterView, now: number, made?: Made): string {
   if (standby === null) {
     const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
     return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
   }
-  const { address, heard, wrong, stands, tokenEnds } = standby;
+  const { address, heard, lent, wrong, stands, tokenEnds } = standby;
   const lines = [
     `pushes: ${
       takes
-        ? "this machine's"
-        : wrong !== null
-          ? "this machine's once its starter answers, or a minute after it doesn't"
-          : stands !== null
-            ? "its standby's, and this machine's again in a minute"
-            : "this machine's in a moment"
+        ? `this machine's${lent === null ? "" : ", while its starter doesn't answer: they are handed over"}`
+        : lent !== null && wrong === null
+          ? `its standby's${stands === null ? " in a moment" : `, for ${ago(now - lent)}`}, until \`towerline router take-back\``
+          : wrong !== null
+            ? "this machine's once its starter answers, or a minute after it doesn't"
+            : stands !== null
+              ? "its standby's, and this machine's again in a minute"
+              : "this machine's in a moment"
     }`,
     `standby: ${standbyText(standby, now, hears.length === 0)}`,
     ...(address === null
@@ -124,7 +163,9 @@ function standbyText({ wrong, paused, stands, owes, prepared }: StandbyView, now
   if (wrong !== null) return `not known: its starter doesn't answer (${printable(wrong)})`;
   if (stands !== null) {
     const there = `there for ${ago(now - stands.since)}`;
-    return stands.why === null ? there : `${there}, and it doesn't work: ${printable(stands.why)}`;
+    if (stands.why !== null) return `${there}, and it doesn't work: ${printable(stands.why)}`;
+    const jobs = jobsThere(stands.jobs);
+    return jobs === undefined ? there : `${there}: ${jobs}`;
   }
   const gives = owes ? "; what it did is on its way here" : "";
   if (paused) return `paused: it takes over no more, until \`towerline router resume\`${gives}`;

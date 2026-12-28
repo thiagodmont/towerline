@@ -128,8 +128,8 @@ function putSettings(body) {
     // The same form still, for the same machine: one that asks after another is another's.
     const same =
       after?.tagName === part.tagName && after.dataset.n === part.dataset.n && after.dataset.from === part.dataset.from;
-    // The clouds, or the machines, while something is asked of one: its button says so, and isn't there to press again.
-    const asking = part.dataset.saving === "1" && ["clouds", "list"].includes(part.dataset.part);
+    // The clouds, the machines or the standby, while something is asked of one: its button says so, and isn't pressed again.
+    const asking = part.dataset.saving === "1" && ["clouds", "list", "standby"].includes(part.dataset.part);
     if (!(same && (asking || (part.matches("form") && (changing(part) || typing))))) {
       part.replaceWith(after ?? part);
       continue;
@@ -287,7 +287,9 @@ function arrived(hash) {
       to(from) ??
       to(from?.replace(/&do=.*/, "")) ??
       // Its machine was removed.
-      (from?.startsWith("#/router?machine=") ? view.querySelector("button[data-machines='add']") : null);
+      (from?.startsWith("#/router?machine=") ? view.querySelector("button[data-machines='add']") : null) ??
+      // The pushes were handed over.
+      (from?.startsWith("#/router?do=") ? view.querySelector("button[data-machines='take-back']") : null);
     next?.focus({ preventScroll: true });
   }
   from = hash;
@@ -494,6 +496,7 @@ view.addEventListener("submit", (event) => {
   else if (event.target.matches("form[data-machines='adding']")) limitAdding(event.target);
   else if (event.target.matches("form[data-machines='edit']")) changeMachine(event.target, event.submitter);
   else if (event.target.matches("form[data-machines='number']")) typedNumber(event.target, event.submitter);
+  else if (event.target.matches("form[data-machines='lend']")) lend(event.submitter, true);
   else if (event.target.matches("form[data-cloud]")) changeCloud(event.target, event.submitter);
   else filter(event.target);
 });
@@ -734,8 +737,35 @@ async function pauseStandby(box) {
   await showDropped();
 }
 
+/** Hands the new pushes over to this machine's standby, or takes them back: the page says then whose they are. */
+async function lend(button, on) {
+  const part = button.closest("[data-part]");
+  if (part.dataset.saving === "1") return;
+  part.dataset.saving = "1";
+  const { hash } = location;
+  const said = document.getElementById("lend-said");
+  tried = undefined;
+  said.replaceChildren();
+  said.classList.remove("refused");
+  button.setAttribute("aria-disabled", "true");
+  const done = await change("machines/standby", { lent: on }, said);
+  delete part.dataset.saving;
+  button.setAttribute("aria-disabled", "false");
+  if (done === undefined) keepTried(said, hash);
+  else if (location.hash === hash && (on || hash === "#/router?do=hand-over")) {
+    location.hash = "/router";
+    return;
+  }
+  await showDropped();
+  // The button is gone, and what hands them over again is in its place.
+  if (document.activeElement === document.body)
+    view.querySelector("a[href='#/router?do=hand-over']")?.focus({ preventScroll: true });
+}
+
 view.addEventListener("click", (event) => {
   if (event.target.closest("[data-machines='add']") !== null) addMachine();
+  const back = event.target.closest("[data-machines='take-back']");
+  if (back !== null) lend(back, false);
   // The box of the standby, while the agent is asked for what it said the last time.
   if (event.target.matches("[data-machines='standby'][aria-disabled='true']")) event.preventDefault();
   const copy = event.target.closest("[data-copy]");
@@ -766,7 +796,8 @@ function showTried() {
   if (tried === undefined) return;
   const said = document.getElementById(tried.at);
   const another = tried.from !== undefined && tried.from !== said?.closest("form").dataset.from;
-  if (tried.hash !== location.hash || another) tried = undefined;
+  // What the page itself says there is so for as long as it says it.
+  if (tried.hash !== location.hash || another || said?.dataset.own !== undefined) tried = undefined;
   if (said === null || tried === undefined || said.textContent !== "") return;
   said.replaceChildren(...tried.words);
   said.classList.toggle("refused", tried.refused);

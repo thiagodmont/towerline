@@ -24,6 +24,12 @@ Each release's notes are its section here; the release workflow publishes them.
   end, or is ended with `--end`, and a job that only it could run waits and says so. `towerline machines slots phone 2` uses only
   two of its slots. The dashboard's Router page has **Pause** beside each machine, and one **Edit** panel for its name, slots, labels and
   projects. [Pause a machine, or use less of it](https://towerline.dev/docs/targets/machine#pause-a-machine-or-use-less-of-it)
+- **Hand your pushes to the standby whenever you like**, with this computer awake: `towerline router hand-over`, or **Hand over now…** on the
+  dashboard's Router page, until `take-back`. Good for trying a standby without closing the lid. What runs here goes on to its end.
+  Run `towerline router add cloudflare` again after the upgrade.
+  [Hand your pushes over](https://towerline.dev/docs/guides/standby#hand-your-pushes-over)
+- **A computer whose standby can't be reached waits a little longer before it runs a push itself**, 75 seconds instead of 45, so that the two
+  don't both run it.
 
 ## 0.32.1
 

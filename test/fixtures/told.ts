@@ -4,7 +4,7 @@ import { starterApi } from "../../src/starterapi.ts";
 /** What a starter answers a router, one after the other: the last again and again. */
 export class Told {
   readonly beats: Beat[] = [];
-  answers: (Partial<Answer> | Error)[] = [{}];
+  answers: (Partial<Answer> | Error | ((beat: Beat) => Partial<Answer>))[] = [{}];
   parcels: Record<string, string> = {};
   /** What a parcel waits for before it is given. */
   holds: PromiseWithResolvers<void> | undefined;
@@ -16,7 +16,8 @@ export class Told {
     const starter = {
       hear: async (beat: Beat) => {
         this.beats.push(beat);
-        const answer = (this.answers.length > 1 ? this.answers.shift() : this.answers[0]) as Partial<Answer> | Error;
+        const next = this.answers.length > 1 ? this.answers.shift() : this.answers[0];
+        const answer = typeof next === "function" ? next(beat) : next;
         if (answer instanceof Error) throw answer;
         return { schema: 1, yours: true, round: 0, ...answer } as Answer;
       },

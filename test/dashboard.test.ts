@@ -489,6 +489,10 @@ describe("the dashboard's server", () => {
         calls.push(["pauseStandby", paused]);
         if (!paused) throw new Error("no standby is set up from this machine");
       },
+      lendPushes: async (on) => {
+        calls.push(["lendPushes", on]);
+        if (on) throw new Error("the standby isn't ready yet: it is being prepared");
+      },
     });
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "machines.json"), "utf8"));
     const of = (): DashboardSource => ({ ...source(), machines: () => sample, changeMachines: changes() });
@@ -546,10 +550,18 @@ describe("the dashboard's server", () => {
         409,
         "no standby is set up from this machine",
       ]);
-      expect(await said(await post("standby", '{"paused": "no"}'))).toEqual([400, "`paused` is true or false"]);
+      expect(await said(await post("standby", '{"lent": false}'))).toEqual([200, "{}"]);
+      expect(await said(await post("standby", '{"lent": true}'))).toEqual([
+        409,
+        "the standby isn't ready yet: it is being prepared",
+      ]);
+      for (const body of ['{"paused": "no"}', '{"lent": 1}', "{}", '{"paused": true, "lent": true}'])
+        expect(await said(await post("standby", body))).toEqual([400, "one of `paused` and `lent`, true or false"]);
       expect(calls).toEqual([
         ["pauseStandby", true],
         ["pauseStandby", false],
+        ["lendPushes", false],
+        ["lendPushes", true],
       ]);
       const page = async (more: Partial<DashboardSource>) =>
         (await serve(ask("/api/router"), { ...of(), ...more }, ACCESS, PORT)).text();

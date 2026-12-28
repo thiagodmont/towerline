@@ -17,8 +17,12 @@ export interface Look {
   has?: { boot: string; at: number };
   /** The round in which it takes new pushes (`Answer.round`); none once its router is back. */
   take?: number;
+  /** Its router is there, and only lends the pushes: that one's own hook may be starting one, so a new head lies here first. */
+  lies?: true;
   /** Whether it gives its work back: it starts no job from then on, and gives all of it once none runs. */
   hand: boolean;
+  /** With `hand`: another goes on from it at once, so the jobs that a cloud runs may go on. None is being started, that is all. */
+  goesOn?: true;
 }
 
 /** What a standby says to a look. */
@@ -31,6 +35,8 @@ export interface Looked {
   takes: boolean;
   /** The last round in which it took any: the heads of its copy are newer than its router's from before that. */
   took?: number;
+  /** How many of its jobs run, and how many wait: for a person to read. */
+  jobs?: { running: number; waiting: number };
   /** Whether none of its jobs runs on a cloud, and nothing that says how they ended is still to be done outside. */
   quiet: boolean;
   /** It gave its work back: this is its last copy, and it does nothing outside any more. */
@@ -44,10 +50,15 @@ export interface Looked {
 /** What a look asks, checked, or what is wrong with it. */
 export function parseLook(value: unknown): Look | string {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return "a look is a JSON object";
-  const { has, take, hand } = value as Record<string, unknown>;
+  const { has, take, lies, hand, goesOn } = value as Record<string, unknown>;
   if (take !== undefined && !Number.isSafeInteger(take)) return "`take` is a round's number";
   if (typeof hand !== "boolean") return "`hand` is true or false";
-  const asked = { ...(take === undefined ? {} : { take: take as number }), hand };
+  const asked = {
+    ...(take === undefined ? {} : { take: take as number }),
+    ...(lies === true ? { lies: true as const } : {}),
+    hand,
+    ...(goesOn === true ? { goesOn: true as const } : {}),
+  };
   if (has === undefined) return asked;
   const { boot, at } = Object(has) as Record<string, unknown>;
   if (typeof boot !== "string" || !Number.isSafeInteger(at)) return "`has` says a copy's `boot` and `at`";
@@ -81,6 +92,7 @@ export class Standing {
   /** This agent: another that starts in its place counts its copies anew. */
   readonly #boot = crypto.randomUUID();
   #takes = false;
+  #lies = false;
   #took: number | undefined;
   #handed = false;
   #closed = false;
@@ -100,6 +112,11 @@ export class Standing {
     return this.#takes && !this.#handed;
   }
 
+  /** Whether a new head is to lie for a while before it is run (`Look.lies`). */
+  get lies(): boolean {
+    return this.#lies;
+  }
+
   /** A job changed: once it ended, its log is kept too. */
   changed(job: Job): void {
     if (FINAL.has(job.state) && job.log !== null && !this.#before.delete(job.id)) this.#logs.set(job.id, undefined);
@@ -111,24 +128,28 @@ export class Standing {
   }
 
   /** Says how it is, and gives a copy once there is something that the one kept doesn't have. */
-  async look({ has, take, hand }: Look): Promise<Looked> {
+  async look({ has, take, lies, hand, goesOn }: Look): Promise<Looked> {
     const { saving, queue, store, paths, standsFor, busy, starting, waitMs = WAIT_MS } = this.#o;
     if (this.#closed) throw new Unsaved();
     const known = has?.boot === this.#boot;
     if (has !== undefined && known) this.#kept(has.at);
     const took = this.takes;
+    this.#lies = lies === true;
     this.#takes = take !== undefined;
     if (this.takes) this.#took = take;
     if (this.takes && !took) this.#o.onTakes?.();
     if (!this.#handed) queue.hold(hand);
-    const isQuiet = () =>
-      queue.list("running").length === 0 && !saving.waits && busy?.() !== true && starting?.() !== true;
-    if (known && !(hand && isQuiet())) await this.#change(waitMs);
+    const isStill = () => !saving.waits && busy?.() !== true && starting?.() !== true;
+    const isQuiet = () => queue.list("running").length === 0 && isStill();
+    // Where each that runs is, is in the copy then: whoever goes on from it follows them.
+    const isDone = () =>
+      goesOn === true ? queue.list("running").every(({ remote }) => remote !== undefined) && isStill() : isQuiet();
+    if (known && !(hand && isDone())) await this.#change(waitMs);
     else this.#notice();
     if (this.#closed) throw new Unsaved();
     // All in one step from here: nothing starts between what is said and what is copied.
     const quiet = isQuiet();
-    if (hand && quiet) {
+    if (hand && isDone()) {
       this.#handed = true;
       saving.close();
     }
@@ -139,6 +160,7 @@ export class Standing {
       at,
       takes: this.takes || starting?.() === true,
       ...(this.#took === undefined ? {} : { took: this.#took }),
+      jobs: { running: queue.list("running").length, waiting: queue.list("queued").length },
       quiet,
       ...(this.#handed ? { handed: true as const } : {}),
     };
