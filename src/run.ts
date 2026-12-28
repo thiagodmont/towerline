@@ -52,12 +52,23 @@ import {
   type Usage,
 } from "./model.ts";
 import type { Pushed } from "./network.ts";
+import { onMachine } from "./onmachine.ts";
 import { folder, openLog, ownFolder, paths } from "./paths.ts";
 import { Pipe } from "./pipe.ts";
 import { printable } from "./printable.ts";
 import type { Push } from "./pushes.ts";
 import { isStepsResult } from "./remote.ts";
-import { fullText, HERE_VAR, isImage, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
+import {
+  asMachine,
+  fullText,
+  HERE_VAR,
+  isImage,
+  LOCAL,
+  machineOf,
+  queueTargets,
+  SET_NAME,
+  TARGET_VAR,
+} from "./routing.ts";
 import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Before } from "./unfinished.ts";
@@ -172,6 +183,8 @@ export interface Options {
   set?: string;
   /** The target it runs on this once, over what the project's settings say (`--on`). */
   on?: string;
+  /** The one machine that it runs on, when `--on` said that one's name (`onMachine`). */
+  onMachine?: string;
   /** The image of the container it runs in this once, over what the project's settings say (`--container`). */
   container?: string;
   /** Its command makes a container and waits for it: how heavy it is isn't its command's to say. */
@@ -337,14 +350,18 @@ function unrunnable(program: string, env: System["env"], cwd: string): [string, 
  * to wait.
  */
 export async function run(args: readonly string[], given: Io, sys: System): Promise<number> {
-  const options = parseRun(args);
+  const parsed = parseRun(args);
   const dir = folder(sys.env, sys.platform, sys.home);
+  const to = typeof parsed === "string" || parsed.on === undefined ? undefined : await onMachine(parsed.on, sys, dir);
+  if (to !== undefined && !("why" in to)) Object.assign(parsed, to);
+  const options = to !== undefined && "why" in to ? to.why : parsed;
+  const wrong = to !== undefined && "why" in to ? to.code : 2;
   // The background run of `--detach`: it says what happens in its own log, and where it was asked to when queued.
   const ready = sys.env[DETACHED_ENV] || undefined;
   if (ready === undefined) {
     if (typeof options === "string") {
       given.err(`towerline run: ${options}\n`);
-      return 2;
+      return wrong;
     }
     if (options.detach) return detach(args, options, given, sys, dir);
     if (options.reuse) {
@@ -363,8 +380,8 @@ export async function run(args: readonly string[], given: Io, sys: System): Prom
   try {
     if (typeof options === "string") {
       background.io.err(`towerline run: ${options}\n`);
-      background.ended(2);
-      return 2;
+      background.ended(wrong);
+      return wrong;
     }
     try {
       // A program doesn't always start from a folder that is gone: an agent this run may have to start, say.
@@ -742,6 +759,12 @@ async function handOver(
   }
 }
 
+/** What a run says of where it goes this once, for when its job is run again: the machine's name, when it said one. */
+export function onAgain({ on, onMachine }: Pick<Options, "on" | "onMachine">): { on?: string } {
+  if (onMachine !== undefined) return { on: asMachine(onMachine) };
+  return on === undefined ? {} : { on };
+}
+
 /** The queue's targets of a run: a job's, as they were worked out; else `--on`'s; else this machine. */
 function targetsAsked(options: Options): string[] {
   return options.targets ?? queueTargets([options.on ?? LOCAL]);
@@ -807,6 +830,10 @@ export async function runHere(
       );
       return RUN_EXIT.failed;
     }
+    if (options.onMachine !== undefined) {
+      io.err(`towerline run: it runs in its job's slot, on this machine, and not on ${options.onMachine}\n`);
+      return RUN_EXIT.failed;
+    }
     if (parent === "unknown") {
       io.err("towerline run: couldn't ask the agent whether this job's slot is held: running it in that slot\n");
     }
@@ -840,6 +867,7 @@ export async function runHere(
     ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
     ...(options.maxJobs === undefined ? {} : { maxJobs: options.maxJobs }),
     ...(options.labels === undefined ? {} : { labels: options.labels }),
+    ...(options.onMachine === undefined ? {} : { onMachine: options.onMachine }),
     ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
     ...(options.run === undefined ? {} : { run: options.run }),
     // Only for a target that may run it itself: on this machine, its run runs it.
@@ -852,7 +880,7 @@ export async function runHere(
         background === undefined
         ? {}
         : {
-            again: { folder: background.from?.prefix ?? "", ...(options.on === undefined ? {} : { on: options.on }) },
+            again: { folder: background.from?.prefix ?? "", ...onAgain(options) },
           }),
   };
   if (options.replace !== undefined && (request.branch === undefined || request.repo === undefined)) {

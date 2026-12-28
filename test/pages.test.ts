@@ -458,6 +458,8 @@ describe("a run's page", () => {
     const button = (on: string[]) => /<button[^>]*>(.*)<\/button>/.exec(again({ on }))?.[1];
     expect(button(["instabox"])).toBe("Run again on Instabox");
     expect(button(["local", "github"])).toBe("Run again on Local or GitHub");
+    // The one machine that it was for, by its name, which may be any word.
+    for (const name of ["phone", "constructor"]) expect(button([name])).toBe(`Run again on ${name}`);
     expect(button(["local", "instabox", "github"])).toBe("Run again on Local, Instabox or GitHub");
     expect(again({ on: ["local"] })).toContain('role="status">For the same commit.');
     expect(again({ why: "it is `<b>`" })).toBe(

@@ -720,7 +720,7 @@ jobs:
     // A workflow job goes to any target the agent has: this one has none called so.
     expect(away.err).toContain("more/split: no target is called `cloud` (there are: local)");
     expect((await towerline(sys, "run", "--job", "more/where", "--on", "cloud")).err).toContain(
-      "more/where: no target is called `cloud` (there are: local)",
+      "no target and no machine is called `cloud` (targets: here, local, machine, ",
     );
     expect((await towerline(sys, "run", "--on", "local", "--job", "more/split")).code).toBe(0);
     expect(agent.queue.list().at(-1)).toMatchObject({

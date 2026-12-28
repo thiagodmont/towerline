@@ -189,6 +189,10 @@ icon: "1·1" · Towerline: 1 running, 1 waiting
       waiting for 1 min 0 s, 1st in line for another of your machines
       (no log)
       Cancel → towerline cancel j2
+  web › ci/check
+      waiting for 1 min 0 s, 2nd in line for macbook-pro
+      (no log)
+      Cancel → towerline cancel j3
   ---
   Open dashboard → towerline dashboard --no-start
   ---
@@ -224,6 +228,10 @@ icon: - · Towerline: nothing runs or waits
       canceled 6 min ago, ran 1 min 1 s
       (no log)
       Run again on another of your machines, Boat or Celesto → towerline rerun j3
+  web › ci/check
+      failed (exit 1) 8 min ago, ran 1 min 0 s
+      (no log)
+      Run again on macbook-pro → towerline rerun jmxm7h00000000000
   web › ci/lint
       passed 8 min ago, ran 1 min 1 s
       (no log)

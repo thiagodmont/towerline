@@ -39,8 +39,8 @@ export function cannot(job: Job): string | undefined {
 }
 
 /**
- * What a click does with a job that ended: runs it again (`towerline rerun`), on one of the targets it may run on; or
- * why it can't. Nothing for one that passed or goes on, nor for one that a newer one replaced.
+ * What a click does with a job that ended: runs it again (`towerline rerun`), on one of the targets it may run on, or on the one
+ * machine it was for, by its name; or why it can't. Nothing for one that passed or goes on, nor for one that a newer one replaced.
  */
 export function byClick(job: Job): { on: string[] } | { why: string } | undefined {
   if (!FINAL.has(job.state) || job.state === "passed" || job.replacedBy !== undefined) return undefined;
@@ -51,5 +51,5 @@ export function byClick(job: Job): { on: string[] } | { why: string } | undefine
       why: `it ran a command with your terminal's environment, which this page doesn't have. In a terminal: \`towerline rerun ${job.id}\``,
     };
   }
-  return { on: [...job.targets] };
+  return { on: job.onMachine === undefined ? [...job.targets] : [job.onMachine] };
 }

@@ -147,6 +147,8 @@ struct LsView: Decodable {
     let target: String?
     /// The machine that runs it, by name, when its target is `machine` (nil from a Towerline before 0.18.0).
     let machine: String?
+    /// The one machine that it is for, by name; nil for any (and from a Towerline before 0.34.0).
+    let onMachine: String?
     /// Where it may run, in the order it prefers (nil from a Towerline that didn't say).
     let targets: [String]?
     /// How many slots it takes: with 0, none of this machine's (nil from a Towerline that didn't say).
@@ -524,6 +526,12 @@ func closed(_ folder: LsView.Folder) -> String {
   }
 }
 
+/// Which machine a job that waits for another is for: the one that it names, or any of them.
+func lineFor(_ job: LsView.Job) -> String {
+  guard job.targets?.first == "machine" else { return "" }
+  return " for \(job.onMachine.map { printable($0, max: 40) } ?? "another of your machines")"
+}
+
 func row(_ job: LsView.Job, now: Double) -> JobRow {
   let running = job.state == "running"
   let time = duration(now - job.since)
@@ -531,7 +539,7 @@ func row(_ job: LsView.Job, now: Double) -> JobRow {
   let detail =
     running
     ? "running for \(time)\((job.machine ?? job.target).map { " on \(printable($0))" } ?? "")\(estimate(job, now: now))\(noSlot)"
-    : "waiting for \(time)\(estimate(job, now: now))\(noSlot)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(job.targets?.first == "machine" ? " for another of your machines" : "")\(job.waitsFor.map(lockWait) ?? "")"
+    : "waiting for \(time)\(estimate(job, now: now))\(noSlot)\(job.position.map { ", \(ordinal($0)) in line" } ?? "")\(lineFor(job))\(job.waitsFor.map(lockWait) ?? "")"
   let madeFor = [job.branch.map { printable($0, max: 40) }, job.pr.map { "#\($0.number)" }].compactMap { $0 }
   return JobRow(
     id: job.id, title: "\(printable(job.project)) › \(printable(job.name))",
@@ -561,15 +569,14 @@ func endedHow(_ state: String, exitCode: Int?, replaced: Bool) -> String {
   }
 }
 
-/// A target's name for a command that sends a job there: "Instabox", "Local or GitHub".
+/// A target's name for a command that sends a job there: "Instabox", "Local or GitHub"; or a machine's, as its user wrote it.
 func named(_ targets: [String]) -> String {
   let names = targets.map { target -> String in
     switch target {
     case "github": return "GitHub"
     case "machine": return "another of your machines"
-    default:
-      let name = printable(target, max: 40)
-      return name.prefix(1).uppercased() + name.dropFirst()
+    case "local", "instabox", "boat", "celesto": return target.prefix(1).uppercased() + target.dropFirst()
+    default: return printable(target, max: 40)
     }
   }
   guard let last = names.last, names.count > 1 else { return names.first ?? "" }

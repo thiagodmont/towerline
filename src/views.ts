@@ -63,6 +63,8 @@ export interface LsJob {
   locksOn: Record<string, string[]>;
   /** What the user's machine that runs it must have (`labels` in towerline.yml), all of them. */
   labels: string[];
+  /** The one machine of the user's that it is for, by name (`towerline run --on phone`); nothing for any that can run it. */
+  onMachine: string | null;
   /** For a queued job, the lock it waits for, when it waits for one; nothing when it waits for a slot, or runs. */
   waitsFor: WaitsFor | null;
   /**
@@ -512,6 +514,7 @@ function lsJob(
     locks: [...(job.locks ?? [])],
     locksOn: locksByTarget(job.locksOn ?? {}),
     labels: [...(job.labels ?? [])],
+    onMachine: job.onMachine ?? null,
     waitsFor: waitsFor(wait),
     away: [...away],
     paused: away.filter((name) => paused.includes(name)),
@@ -577,7 +580,7 @@ export function lsText(view: LsView, now: number): string {
         estimateText(j, now) +
         (takesNoSlot(j, j.at) ? ", takes no slot" : "") +
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
-        (j.state === "queued" && j.at === MACHINE && j.away.length === 0 ? " for another of your machines" : "") +
+        (j.state === "queued" && j.at === MACHINE && j.away.length === 0 ? ` for ${oneOf(j)}` : "") +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`) +
         (j.away.length === 0 ? "" : `, for ${awayText(j.away, j.paused)}`);
       const what = madeFor(j);
@@ -643,6 +646,10 @@ function pushedLines({ router, why, waiting, jobs, toCome }: LsPushed, now: numb
   return rows.length === 0 ? [] : [`pushed from here, on ${at}`, ...rows];
 }
 
+/** Which machine a job in line for `machine` is for: the one that it names, or any of the others. */
+const oneOf = ({ onMachine }: Pick<LsJob, "onMachine">): string =>
+  onMachine === null ? "another of your machines" : printable(onMachine);
+
 /** A job that one to come waits for, and how it is: "ci/changes (running)", "ci/changes (3rd in line here)". */
 function afterText({ name, jobs }: LsToCome["after"][number], view: LsView): string {
   const its = view.targets.flatMap((t) =>
@@ -657,7 +664,7 @@ function afterText({ name, jobs }: LsToCome["after"][number], view: LsView): str
       ? "running"
       : first.position === null
         ? "waiting"
-        : `${ordinal(first.position)} in line ${on === LOCAL ? "here" : on === MACHINE ? "for another of your machines" : `for ${printable(on)}`}`;
+        : `${ordinal(first.position)} in line ${on === LOCAL ? "here" : on === MACHINE ? `for ${oneOf(first)}` : `for ${printable(on)}`}`;
   return `${printable(name)} (${how})`;
 }
 
@@ -697,6 +704,7 @@ export type StatusJob = Omit<
   | "locks"
   | "locksOn"
   | "labels"
+  | "onMachine"
   | "cpuP95"
   | "cpuAvg"
   | "peakRss"
@@ -715,6 +723,8 @@ export type StatusJob = Omit<
   locksOn: Record<string, string[]>;
   /** What the user's machine that runs it must have, all of them. */
   labels: string[];
+  /** The one machine of the user's that it is for, by name; nothing for any that can run it. */
+  onMachine: string | null;
   /** For a queued job, the lock it waits for, when it waits for one; nothing otherwise. */
   waitsFor: WaitsFor | null;
   /**
@@ -778,6 +788,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       locks: [...(job.locks ?? [])],
       locksOn: locksByTarget(job.locksOn ?? {}),
       labels: [...(job.labels ?? [])],
+      onMachine: job.onMachine ?? null,
       waitsFor: waitsFor(wait),
       away: [...(estimate.away ?? [])],
       paused: (estimate.away ?? []).filter((name) => estimate.paused?.includes(name) === true),
@@ -853,6 +864,7 @@ export function statusText(
   const locks = locksText(job);
   if (locks !== "") rows.push(["locks", printable(locks)]);
   if (job.labels !== undefined) rows.push(["labels", job.labels.join(", ")]);
+  if (job.onMachine !== undefined) rows.push(["for", `${printable(job.onMachine)} alone`]);
   rows.push(["queued", ago(job.createdAt)]);
   const machine = machineOf(job);
   const on = printable(machine ?? (there !== undefined && job.target === LOCAL ? there.router : `${job.target}`));

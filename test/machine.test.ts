@@ -30,7 +30,7 @@ import {
   type SaidEnd,
 } from "../src/machine.ts";
 import { type About, type MachineView, parseAbout, viewOf } from "../src/machines.ts";
-import { invalid, type Job, type JobRequest, NotNow, type Steps, systemsOf, whyNot } from "../src/model.ts";
+import { FINAL, invalid, type Job, type JobRequest, NotNow, type Steps, systemsOf, whyNot } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { LINUX_VAR } from "../src/program.ts";
 import { Queue } from "../src/queue.ts";
@@ -461,9 +461,106 @@ describe("the router's side", () => {
     ]);
   });
 
+  it("gives a job for one machine to that one alone, waits for it, and says why it could never run it", async () => {
+    const [web, api] = ["https://example.com/acme/web.git", "https://example.com/acme/api.git"];
+    machines = [
+      known("phone", { slots: 2, labels: ["chrome"], projects: [web] }),
+      known("nas", { slots: 4, containers: true }),
+      known("mac", { system: "macos", labels: ["gpu"] }),
+      known("new", { system: null, slots: null }),
+    ];
+    const of = target();
+    const its = (more: Partial<Job> = {}) => job({ onMachine: "phone", ...more });
+    const other = asks(of, "nas", 4);
+    expect(of.refuses(its())).toBeUndefined();
+    expect([1, 2, 3].map((weight) => of.fits(its({ weight })))).toEqual([true, true, false]);
+    expect(of.able(its())).toEqual(["phone"]);
+    // Another one that has room is no room for it, and none that it takes from the others that wait.
+    expect(of.hasRoom(its(), [])).toBe(false);
+    expect(of.hasRoom(job({ id: "2" }), [], [its()])).toBe(true);
+    expect(of.awaits(its())).toEqual([]);
+    machines = machines.map((m) => (m.name === "phone" ? { ...m, connected: false } : m));
+    expect(of.awaits(its())).toEqual(["phone"]);
+    machines = machines.map((m) => ({ ...m, connected: true }));
+    const { given } = asks(of, "phone", 2);
+    expect(of.hasRoom(its(), [])).toBe(true);
+    expect(of.hasRoom(job({ id: "2", onMachine: "phone", weight: 2 }), [], [its()])).toBe(false);
+    const started = of.start(its());
+    expect((await given)?.id).toBe("j1");
+    asks(of, "phone", 1, ["j1"]);
+    expect((await started).remote).toEqual({ id: "phone" });
+    other.end();
+    expect(await other.given).toBeUndefined();
+    // What it lacks is said of it, whatever the others have.
+    for (const [more, why] of [
+      [{ steps: on("macos-15") }, "phone doesn't run macos-15"],
+      [{ steps: { ...on("ubuntu-latest"), container: "node:24" } }, "phone can't make the container it needs"],
+      [{ labels: ["gpu"] }, "phone doesn't have the label `gpu`"],
+      [{ repo: api }, "phone may not run example.com/acme/api (`towerline machines limit` changes that)"],
+      [{ onMachine: "gone" }, "no machine is called gone now"],
+      [{ dirty: true }, "its working tree has changes"],
+    ] as const) {
+      expect(of.refuses(its(more as Partial<Job>))).toStartWith(why);
+    }
+    expect(of.able(its({ repo: api }))).toEqual([]);
+    // Of one that never said what it is, nobody can say whether it could: said so, and not waited for.
+    const never = "new never said what it runs: start Towerline there first";
+    expect(of.refuses(its({ onMachine: "new" }))).toBe(never);
+    expect(of.forRepository(web, "new")).toEqual({ unavailable: never });
+    // Its slots, system and labels are what a run is told, and why it can't run there.
+    expect(of.forRepository(web, "phone")).toEqual({
+      systems: ["linux"],
+      mostSlots: 2,
+      machines: [{ system: "linux", labels: ["chrome"] }],
+    });
+    // It is waited for while it is away: what it said last counts, where any machine must be there now.
+    const away = { system: "linux", labels: ["chrome"] };
+    machines = machines.map((m) => ({ ...m, connected: false }));
+    expect(of.forRepository(web, "nas")).toMatchObject({ mostSlots: 4, containers: true });
+    expect(of.forRepository(web)).not.toHaveProperty("containers");
+    expect(of.forRepository(web, "phone").machines).toEqual([away]);
+    expect(of.forRepository(api, "phone").unavailable).toStartWith("phone may not run example.com/acme/api (");
+    expect(of.forRepository(api, "gone").unavailable).toBe("no machine is called gone now");
+  });
+
+  it("follows the one machine that a started job is for as it is renamed, and says so when it is removed", async () => {
+    machines = [known("phone"), known("nas", { slots: 4 })];
+    const of = target({ noTakerMs: 5000 });
+    asks(of, "nas", 4);
+    // It asks for nothing yet: the job is started, and no machine has it.
+    const started = of.start(job({ onMachine: "phone" }));
+    await Bun.sleep(20);
+    machines = [known("pixel"), known("nas", { slots: 4 })];
+    of.renamed("phone", "pixel");
+    expect((await asks(of, "pixel", 1).given)?.id).toBe("j1");
+    asks(of, "pixel", 0, ["j1"]);
+    expect((await started).remote).toEqual({ id: "pixel" });
+    const next = of.start(job({ id: "j2", onMachine: "pixel" }));
+    await Bun.sleep(20);
+    machines = [known("nas", { slots: 4 })];
+    of.removed("pixel");
+    await expect(next).rejects.toThrow("it was for pixel alone, which was removed");
+  });
+
+  it("puts a job for one machine back in the queue when that one went before it was offered it, and no other", async () => {
+    machines = [known("phone"), known("nas", { slots: 4 })];
+    const of = target({ noTakerMs: 60, now: () => Date.now() });
+    const went = of.start(job({ onMachine: "phone" }));
+    await expect(went).rejects.toBeInstanceOf(NotNow);
+    // It may have started where its answer was lost: it isn't started twice.
+    const { given, end } = asks(of, "phone", 1);
+    const lost = of.start(job({ id: "j2", onMachine: "phone" }));
+    expect((await given)?.id).toBe("j2");
+    end();
+    await expect(lost).rejects.toThrow("no machine with room for it took it: is one still connected?");
+    await expect(of.start(job({ id: "j3" }))).rejects.not.toBeInstanceOf(NotNow);
+  });
+
   it("knows a machine by its new name, with the jobs it has and was offered, and its old name as another's", async () => {
     machines = [known("phone", { slots: 3 })];
-    const of = target({ takeMs: 5000, noTakerMs: 5000 });
+    const named: string[] = [];
+    const onRenamed = (from: string, to: string) => named.push(`${from} > ${to}`);
+    const of = target({ takeMs: 5000, noTakerMs: 5000, onRenamed, onRemoved: (name) => named.push(name) });
     asks(of, "phone", 3);
     const has = of.start(job());
     await until("it to be offered", () => of.bundle("phone", "j1"));
@@ -483,10 +580,12 @@ describe("the router's side", () => {
     // An ask it held is answered, with nothing: it hears its name with that.
     of.renamed("pixel", "tab");
     expect(await held.given).toBeUndefined();
+    expect(named).toEqual(["phone > pixel", "pixel > tab"]);
     expect(of.report("tab", "j1", { at: 0, log: nothing, ended: { exitCode: 1 } })).toMatchObject({ ended: true });
     expect(await of.status(job())).toMatchObject({ state: "failed", exitCode: 1 });
     of.removed("tab");
     expect(await of.status(job({ id: "j2" }))).toMatchObject({ state: "lost" });
+    expect(named.at(-1)).toBe("tab");
   });
 
   it("gives a machine no job of a project it may not run, and says so when none may", async () => {
@@ -2052,6 +2151,165 @@ sets:
     expect((await towerline(["machines", "label", "mac", "chrome", "db"])).code).toBe(0);
     await until("it to run here", () => again.queue.get((detached as Job).id)?.state === "passed");
     expect(again.queue.get((detached as Job).id)?.target).toBe("local");
+  }, 120_000);
+
+  it("run a job on the one that `--on` names alone: it waits for it, follows its new name, and goes with it", async () => {
+    const go = join(root, "go");
+    const of = repository(`echo "a workflow on $TOWERLINE_TARGET"; until [ -e '${go}' ]; do sleep 0.02; done; exit 3`);
+    writeFileSync(
+      join(of.repo, ".towerline", "towerline.yml"),
+      `jobs:
+  checks/where: { run: 'echo on $TOWERLINE_TARGET', targets: [here], runs-on: ${HERE} }
+  checks/mine: { run: 'echo never' }
+  checks/gpu: { run: 'echo never', labels: [gpu] }
+  checks/boxed: { run: 'echo never', container: 'node:24' }
+`,
+    );
+    const git = (...args: string[]) => {
+      const who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+      expect(Bun.spawnSync(["git", ...who, ...args], { cwd: of.repo, env: process.env }).exitCode).toBe(0);
+    };
+    git("init", "-q", "--bare", join(root, "origin.git"));
+    git("add", ".");
+    git("commit", "-q", "-m", "two");
+    git("remote", "add", "origin", join(root, "origin.git"));
+    git("push", "-q", "origin", "main");
+    const mac = await router({ slots: 1 });
+    // No engine for containers there, whatever this computer has.
+    const bin = join(root, "no-engine");
+    mkdirSync(bin);
+    for (const name of ["docker", "container"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    await runner({ slots: 1, env: { ...env, PATH: `${bin}:${PATH}` } });
+    const { code: its_ } = (await post("mac", "/v1/machines", { name: "nas" })) as { code: string };
+    machine("nas", { slots: 4 });
+    await post("nas", "/v1/config", { router: its_ });
+    await until(
+      "both to connect",
+      async () => (await its(mac, "phone")).connected && (await its(mac, "nas")).connected,
+    );
+    const towerline = async (args: string[], { on = "mac", cwd = of.repo, job = "" } = {}) => {
+      const said = { out: "", err: "" };
+      const sys = {
+        ...realSystem(),
+        env: { ...process.env, TOWERLINE_HOME: home(on), TOWERLINE_JOB: job, TOWERLINE_TARGETS: "" },
+        cwd,
+        self: [process.execPath, MAIN],
+      };
+      const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
+      return { code, ...said };
+    };
+    /** The command of its settings, on this one: its own say `here`. */
+    const where = (name: string, more = {}) => towerline(["run", "--job", "checks/where", "--on", name], more);
+    const last = () => mac.queue.recent(1)[0] as Job;
+    // A command of the settings and a workflow's job, each in place of the targets that its project says.
+    const ran = await where("PHONE");
+    expect(ran).toMatchObject({
+      code: 0,
+      out: expect.stringMatching(/^towerline: on phone, .*(\n.*)*\non machine\n$/m),
+    });
+    expect(last()).toMatchObject({ onMachine: "phone", targets: ["machine"], remote: { id: "phone" } });
+    const failed = towerline(["run", "--job", "ci/check", "--on", "phone"]);
+    const running = await until("it to run there", () => mac.queue.list("running")[0]);
+    expect((await towerline(["status", running.id])).out).toMatch(/\nfor +phone alone\n/);
+    expect(running.again).toMatchObject({ job: "ci/check", on: "machine:phone" });
+    // The phone's one slot is taken: the next waits, though the other machine has room.
+    const next = queued(mac, request(of, { name: "ci/next", onMachine: "phone" }));
+    await Bun.sleep(200);
+    expect(mac.queue.get(next.id)?.state).toBe("queued");
+    const ls = JSON.parse((await towerline(["ls", "--json"])).out).targets as { name: string; queued: object[] }[];
+    expect(ls.find((t) => t.name === "machine")?.queued).toMatchObject([{ id: next.id, onMachine: "phone" }]);
+    expect((await towerline(["ls"])).out).toMatch(/ waiting +web › ci\/next .*, 1st in line for phone /);
+    const { origin, hash } = new URL(((await post("mac", "/v1/dashboard", {})) as { url: string }).url);
+    for (const [at, words] of [
+      ["runs", "Waits for phone<"],
+      [`runs/${next.id}`, "waits for phone<"],
+    ]) {
+      const page = await fetch(`${origin}/api/${at}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } });
+      expect(await page.text()).toContain(words as string);
+    }
+    // Its name is another's to have now: what waits for it follows, and so does what is run again.
+    expect((await towerline(["machines", "rename", "phone", "pixel"])).code).toBe(0);
+    writeFileSync(go, "");
+    expect(await failed).toMatchObject({ code: 3, out: expect.stringContaining("a workflow on machine\n") });
+    expect(await next.ended).toMatchObject({ job: { exitCode: 3, remote: { id: "pixel" }, onMachine: "pixel" } });
+    expect(mac.queue.get(running.id)).toMatchObject({ onMachine: "pixel", again: { on: "machine:pixel" } });
+    expect((await towerline(["rerun", running.id])).code).toBe(0);
+    await until("it to have run again", () => last().id !== next.id && FINAL.has(last().state));
+    expect(last()).toMatchObject({ name: "ci/check", onMachine: "pixel", remote: { id: "pixel" } });
+    // This machine's own name is this machine, in the folder it is in.
+    expect((await where("mac")).code).toBe(0);
+    expect(last()).toMatchObject({ name: "checks/where", target: "local", targets: ["local"], state: "passed" });
+    expect(last().onMachine).toBeUndefined();
+    // What can't be is said before anything is queued.
+    const before = last().id;
+    expect(await towerline(["run", "--job", "checks/mine", "--on", "pixel"])).toMatchObject({
+      code: 2,
+      err: expect.stringContaining("checks/mine doesn't run on this machine (--on pixel): "),
+    });
+    expect(await where("phone")).toMatchObject({
+      code: 2,
+      err: "towerline run: no target and no machine is called `phone` (targets: here, local, machine, github, instabox, boat, celesto; machines: mac, nas, pixel)\n",
+    });
+    expect(await where("nas", { on: "phone" })).toMatchObject({
+      code: 2,
+      err: "towerline run: this machine runs jobs for mac, which knows the machines: `--on nas` is for a run there\n",
+    });
+    expect((await where("pixel", { on: "phone" })).code).toBe(0);
+    // The other one has slots enough: it is the one that was named that says how heavy a job may be.
+    const heavy = await towerline(["run", "--job", "checks/where", "--on", "pixel", "--weight", "2"]);
+    expect(heavy).toMatchObject({
+      code: 2,
+      err: expect.stringMatching(/its weight, 2, is more than any .* \(another of your machines: 1 slots\)/),
+    });
+    const none = "https://example.com/acme/other";
+    expect((await towerline(["machines", "limit", "nas", none])).code).toBe(0);
+    expect(await where("nas")).toMatchObject({
+      code: 2,
+      err: expect.stringMatching(/nas may not run .*origin.* \(`towerline machines limit` changes that\)/),
+    });
+    // Why it can't make a container is its limit first: that is what is to be changed.
+    const boxed = (name: string) => towerline(["run", "--job", "checks/boxed", "--on", name]);
+    expect((await boxed("nas")).err).toMatch(/ needs a container, and nas may not run .*: it never runs without\n/);
+    expect((await boxed("pixel")).err).toContain(
+      " needs a container, and pixel can't make one: it never runs without\n",
+    );
+    // What it lacks is said of it, though the other one has it.
+    expect((await towerline(["machines", "label", "nas", "gpu"])).code).toBe(0);
+    expect(await towerline(["run", "--job", "checks/gpu", "--on", "pixel"])).toMatchObject({
+      code: 125,
+      err: "towerline run: pixel doesn't have the label `gpu`\n",
+    });
+    // In the slot of a job that runs here it would run here.
+    const held = queued(mac, { project: "web", name: "holds", command: ["true"], weight: 1, targets: ["local"] });
+    await until("it to have its slot", () => mac.queue.get(held.id)?.state === "running");
+    expect(await where("pixel", { job: held.id })).toMatchObject({
+      code: 125,
+      err: "towerline run: it runs in its job's slot, on this machine, and not on pixel\n",
+    });
+    mac.queue.leave(held.id);
+    expect(mac.queue.recent(9).find((j) => j.id !== held.id && j.name !== "checks/gpu")?.id).toBe(before);
+    // With a target's name it is still that machine, for what is run again too: `machine:` says so on a command line.
+    expect((await where("pixel")).code).toBe(0);
+    const { id: old } = last();
+    expect((await towerline(["machines", "rename", "pixel", "boat"])).code).toBe(0);
+    expect((await towerline(["rerun", old])).code).toBe(0);
+    await until("it to run there", () => last().id !== old && FINAL.has(last().state));
+    expect(last()).toMatchObject({ state: "passed", target: "machine", remote: { id: "boat" }, onMachine: "boat" });
+    expect((await where("machine:boat")).code).toBe(0);
+    expect((await where("boat")).err).toContain("doesn't run on this machine (--on boat)");
+    // With its machine removed, nothing else is to run it.
+    expect((await towerline(["machines", "pause", "boat"])).code).toBe(0);
+    const gone = queued(mac, request(of, { name: "ci/gone", onMachine: "Boat" }));
+    const any = queued(mac, request(of, { name: "ci/any" }));
+    await until("both to wait", () => mac.queue.list("queued").length === 2);
+    expect((await towerline(["machines", "remove", "boat"])).code).toBe(0);
+    const why = "it was for boat alone, which was removed";
+    expect(await gone.ended).toMatchObject({ why, job: { state: "failed", target: null } });
+    expect(JSON.parse((await towerline(["status", gone.id, "--json"])).out).job).toMatchObject({
+      why,
+      onMachine: "Boat",
+    });
+    expect(mac.queue.get(any.id)?.state).toBe("queued");
   }, 120_000);
 
   it("keep a project from a machine that may not run it, its name too, and what it had goes on", async () => {

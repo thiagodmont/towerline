@@ -38,6 +38,7 @@
           "locks": ["port:8787"],
           "locksOn": {},
           "labels": [],
+          "onMachine": null,
           "waitsFor": null,
           "away": [],
           "paused": [],
@@ -68,6 +69,7 @@
           "locks": [],
           "locksOn": {},
           "labels": [],
+          "onMachine": null,
           "waitsFor": null,
           "away": [],
           "paused": [],
@@ -96,6 +98,7 @@
           "locks": ["port:8787"],
           "locksOn": {},
           "labels": [],
+          "onMachine": null,
           "waitsFor": {
             "lock": "port:8787",
             "on": null,

@@ -105,6 +105,25 @@ towerline: checks/check: runs here, on Linux arm64
  0 fail
 ```
 
+### On one machine, by its name
+
+Since 0.34.0. `--on machine` sends the job to any of your other machines. To choose one, say its name as `towerline machines` lists it:
+
+```sh
+towerline run --on phone --job ci/check
+```
+
+It runs there or nowhere. This helps to try a job on a machine you just added, or to see why it fails on that one.
+
+- **It waits for that machine** while it is busy, away or [paused](#pause-a-machine-or-use-less-of-it), even when another has room. The run says so, and Ctrl-C ends the wait. If the machine goes away just as it is given the job, the job fails instead, as it may have started there.
+- **It fails at once, and says why, when that machine can't run it**: it has another system, lacks one of the job's labels, or may not run the project.
+- **`towerline rerun <job>` sends it to the same machine again.** Say another with `--on`. `rerun --failed` runs a project's failed jobs in one run: when they were for different machines, they go where their settings say, and it tells you. Run them again one by one to keep each on its machine.
+- **A new name is followed**: a job that waits for `phone` goes on waiting for it as you rename it. When you remove the machine, the job fails.
+- **This machine's own name** is the same as `--on here`.
+- **A target's name comes first.** If you called a machine `github`, `--on github` is still GitHub. `--on machine:github` is your machine.
+
+Say it on the machine that is your router: the others don't know each other's names. A name works on the command line only, never in `towerline.yml`, as nobody else who uses the project has your machines. There, a job says what it needs, with [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have).
+
 ### Which jobs go there
 
 Nothing changes in your projects when you add a machine. A job goes there when its targets have `local`, this machine has no room (or not [its labels](/docs/reference/towerline-yml#what-a-machine-must-have), since 0.32.0), and:

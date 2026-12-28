@@ -25,7 +25,7 @@ import {
   type Usage,
 } from "./model.ts";
 import { placeOf, Refusals, type RefusalTimes, type Starting } from "./refusals.ts";
-import { type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
+import { aloneRemoved, type KnownTarget, machineOf, noTargetHere, sameName, targetsHere } from "./routing.ts";
 import { Unsaved } from "./saving.ts";
 import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import type { Machine } from "./standby.ts";
@@ -100,7 +100,7 @@ export class Queue {
   readonly #unproven = new Map<string, Starting>();
   /** Why each job a target couldn't start didn't, until its end is kept. */
   readonly #unstarted = new Map<string, { state: "failed" | "canceled"; why: string }>();
-  /** Why each job that no machine has the labels for never runs, until the next pass ends it. */
+  /** Why each job that no machine has the labels for, or whose one machine is gone, never runs, until the next pass ends it. */
   readonly #unlabelled = new Map<string, string>();
   /** The jobs a target couldn't stop, when asked: asked again each time they are followed, said once. */
   readonly #unstopped = new Set<string>();
@@ -455,11 +455,12 @@ export class Queue {
 
   /**
    * Its targets, by name, with the slots of those that have them: what a run checks its jobs against first. For the
-   * jobs of `repo`, when it is given: a target may take those of some repositories only.
+   * jobs of `repo`, when it is given: a target may take those of some repositories only. And for those that one machine alone is
+   * to run (`onMachine`).
    */
-  targets(repo?: string): KnownTarget[] {
+  targets(repo?: string, onMachine?: string): KnownTarget[] {
     return this.#on().map((t) => {
-      const its = repo === undefined ? undefined : t.forRepository?.(repo);
+      const its = repo === undefined ? undefined : t.forRepository?.(repo, onMachine);
       const { systems, mostSlots, containers, machines } = its ?? t;
       const unavailable = its === undefined ? t.unavailable?.() : its.unavailable;
       const local = t.name === this.local.name ? this.local : undefined;
@@ -651,6 +652,8 @@ export class Queue {
     const wrong = labels.length === 0 || labelsProblem(labels) !== undefined;
     if (wrong || invalid(rest, this.#targets) !== undefined) return undefined;
     const own = this.#on().filter((t) => rest.targets.includes(t.name) && t.labelsFor !== undefined);
+    // What another has is nothing to one that is for a machine alone.
+    if (rest.onMachine !== undefined) return own[0]?.refuses?.({ ...rest, labels });
     const why = noneHas(
       labels,
       own.flatMap((t) => t.labelsFor?.(rest) ?? []),
@@ -660,7 +663,15 @@ export class Queue {
     return but === undefined ? why : `${why}, and another of your machines can't take it: ${but}`;
   }
 
-  /** Fails the jobs that no machine has the labels for: nothing of them ran. */
+  /** A machine was removed: the jobs that wait for it alone fail, as nothing else is to run them. */
+  removed(name: string): void {
+    for (const job of this.#store.list("queued"))
+      if (job.onMachine !== undefined && sameName(job.onMachine, name))
+        this.#unlabelled.set(job.id, aloneRemoved(name));
+    this.#schedule();
+  }
+
+  /** Fails the jobs that no machine has the labels for, or whose one machine is gone: nothing of them ran. */
   #endUnlabelled(): void {
     for (const [id, why] of this.#unlabelled) {
       if (this.#store.get(id)?.state === "queued") {

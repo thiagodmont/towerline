@@ -225,6 +225,8 @@ async function show(force = false) {
     }
     // Put in part, as something is being typed: what is there is neither this answer nor the one before.
     if (body !== shown) shown = put(body, !force) ? body : "";
+    // The page that is there may say by itself what was refused on it since: then that is over with the page.
+    else showTried();
     if (body === shown) placed = asked;
     // A run's page has its log beside its details.
     main.classList.toggle("run", run !== null);

@@ -616,9 +616,28 @@ for (const hand of ["pointer", "keyboard"] as const) {
         // One that can't be says why, through a refresh, and the question stays.
         const pause = (on: boolean) =>
           page.js(`change("machines/standby", { paused: ${on} }, document.createElement("p")).then(showDropped)`);
+        // Here the page is the same to the letter before it was refused and after: it said so already.
+        await page.js(`(() => {
+          const real = fetch;
+          let same;
+          window.fetch = async (path, options) => {
+            const res = await real(path, options);
+            if (path === "/api/machines/standby") window.wasRefused = !res.ok;
+            if (!path.startsWith("/api/router")) return res;
+            if (same === undefined) {
+              const now = await res.text();
+              if (!now.includes("The standby is paused")) return new Response(now);
+              same = now;
+            }
+            return new Response(same);
+          };
+          window.unheld = () => { window.fetch = real; };
+        })()`);
         await pause(true);
-        await page.use(".standby [name='lend']");
         const why = "The standby is paused: towerline router resume first.";
+        await page.sees(why, "#lend-said");
+        await page.use(".standby [name='lend']");
+        await until("it to be refused", () => page.js<boolean>("window.wasRefused"));
         await page.sees(why, "#lend-said");
         const refreshed = async () => {
           const before = await page.text("#updated");
@@ -628,6 +647,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
         expect([await page.text("#lend-said"), await at()]).toEqual([
           ...[expect.stringContaining(why), expect.stringContaining("Hand over")],
         ]);
+        await page.js("unheld()");
         await pause(false);
         await until("it to be said no more", async () => (await page.text("#lend-said")) === "");
         await page.use(".standby [name='lend']");

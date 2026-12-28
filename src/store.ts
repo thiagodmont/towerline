@@ -17,7 +17,7 @@ import {
   type Steps,
   type Usage,
 } from "./model.ts";
-import { LOCAL } from "./routing.ts";
+import { asMachine, LOCAL } from "./routing.ts";
 
 /** The columns there were when the table was made again (below). */
 const KEPT =
@@ -173,6 +173,8 @@ const MIGRATIONS: readonly string[] = [
   `alter table runs add column rests integer not null default 0;`,
   // What its giver calls a job that this machine was given.
   `alter table jobs add column given_as text;`,
+  // The one machine that runs a job, by its name: any that can, without one.
+  `alter table jobs add column on_machine text;`,
 ];
 
 /** Whether `its` is the job that this machine ran for its standby as `ran`: its id is another's word, so what it is of is looked at. */
@@ -207,6 +209,7 @@ interface Row {
   remote: string | null;
   max_jobs: string | null;
   labels: string | null;
+  on_machine: string | null;
   given: string | null;
   pushed_by: string | null;
   again: string | null;
@@ -230,7 +233,7 @@ interface Row {
 }
 
 const COLUMNS =
-  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, labels, given, pushed_by, again, run, cut, command, " +
+  "id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background, replaced_by, locks, locks_on, steps, remote, max_jobs, labels, on_machine, given, pushed_by, again, run, cut, command, " +
   "weight, " +
   "targets, state, target, " +
   "created_at, " +
@@ -255,6 +258,7 @@ function toJob(row: Row): Job {
     ...(row.remote === null ? {} : { remote: JSON.parse(row.remote) as Remote }),
     ...(row.max_jobs === null ? {} : { maxJobs: JSON.parse(row.max_jobs) as Record<string, number> }),
     ...(row.labels === null ? {} : { labels: JSON.parse(row.labels) as string[] }),
+    ...(row.on_machine === null ? {} : { onMachine: row.on_machine }),
     ...(row.given === null ? {} : { given: row.given }),
     ...(row.pushed_by === null ? {} : { pushedBy: row.pushed_by }),
     ...(row.again === null ? {} : { again: JSON.parse(row.again) as Again }),
@@ -435,10 +439,10 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, labels, given, given_as, pushed_by, again, run, token, command, weight, targets,
+                           locks, locks_on, steps, max_jobs, labels, on_machine, given, given_as, pushed_by, again, run, token, command, weight, targets,
                            state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $given_as, $pushed_by, $again, $run, $token, $command, $weight, $targets,
+                 $locks, $locks_on, $steps, $max_jobs, $labels, $on_machine, $given, $given_as, $pushed_by, $again, $run, $token, $command, $weight, $targets,
                  'queued', $now)`,
       )
       .run({
@@ -465,6 +469,7 @@ export class Store {
           request.labels === undefined || request.labels.length === 0
             ? null
             : JSON.stringify(labelList(request.labels)),
+        on_machine: request.onMachine ?? null,
         given: request.given ?? null,
         given_as: request.givenAs ?? null,
         pushed_by: request.pushedBy ?? null,
@@ -479,6 +484,15 @@ export class Store {
     const job = this.get(id) as Job;
     this.#heard(job);
     return job;
+  }
+
+  /** A machine has another name: the jobs that are for it alone are so by that one, also when they are run again. */
+  renamed(from: string, to: string): void {
+    this.#db
+      .query(
+        "update jobs set on_machine = $to, again = json_set(again, '$.on', $on) where on_machine = $from collate nocase",
+      )
+      .run({ from, to, on: asMachine(to) });
   }
 
   /** Hears each job queued and each move a job makes, once kept. */

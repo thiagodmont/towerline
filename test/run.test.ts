@@ -54,11 +54,16 @@ beforeEach(() => {
 afterEach(async () => {
   await agent?.stop();
   agent = undefined;
-  for (const pid of pids) {
+  const goes = (pid: number, signal: "SIGTERM" | 0) => {
     try {
-      process.kill(pid, "SIGTERM");
-    } catch {}
-  }
+      return process.kill(pid, signal);
+    } catch {
+      return false;
+    }
+  };
+  for (const pid of pids) goes(pid, "SIGTERM");
+  // An agent writes in the folder until it is gone.
+  await until("the test's programs to end", () => !pids.some((pid) => goes(pid, 0)));
   pids = [];
   notified = [];
   rmSync(dir, { recursive: true, force: true });

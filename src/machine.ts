@@ -19,7 +19,7 @@ import {
 } from "./model.ts";
 import { endOf, isStepsResult, type StepsResult } from "./remote.ts";
 import { mayRun, shownRepository } from "./repositories.ts";
-import { type Container, MACHINE } from "./routing.ts";
+import { aloneRemoved, type Container, MACHINE, sameName } from "./routing.ts";
 import { printable } from "./run.ts";
 import { suits } from "./workflows.ts";
 
@@ -174,6 +174,9 @@ export interface MachineTargetOptions {
   /** Hears that a runner has room, and that a job ended: the queue looks then, not at its next turn. */
   onRoom?: () => void;
   onEnd?: (id: string) => void;
+  /** Hears that a machine has another name, or was removed: jobs may wait for it alone. */
+  onRenamed?: (from: string, to: string) => void;
+  onRemoved?: (name: string) => void;
   say?: (line: string) => void;
   pushWaitMs?: number;
   pushPollMs?: number;
@@ -274,16 +277,23 @@ export class MachineTarget implements Target, RunnersWork {
   /** The same for the jobs of one repository: of the machines that may run them alone. */
   forRepository(
     repo: string,
+    onMachine?: string,
   ): Pick<Target, "systems" | "mostSlots" | "containers" | "machines"> & { unavailable?: string } {
     const why = this.unavailable();
     if (why !== undefined) return { unavailable: why };
-    const those = this.#options.machines().filter((m) => mayRun(m.projects, repo));
-    if (those.length === 0) return { unavailable: noneMayRun(repo) };
+    const named = this.#options.machines().filter((m) => isFor(m, onMachine));
+    if (named.length === 0) return { unavailable: noMachine(onMachine as string) };
+    if (onMachine !== undefined && named[0]?.system === null) return { unavailable: neverSaid(onMachine) };
+    const those = named.filter((m) => mayRun(m.projects, repo));
+    if (those.length === 0) return { unavailable: noneMayRun(repo, "", onMachine) };
     return {
-      systems: this.#systemsOf((m) => mayRun(m.projects, repo)),
+      systems: this.#systemsOf((m) => isFor(m, onMachine) && mayRun(m.projects, repo)),
       mostSlots: mostOf(those),
       machines: haveOf(those),
-      ...(this.#canContain(those) ? { containers: true } : {}),
+      // One that was named is waited for: what it said last counts, connected or not.
+      ...(this.#canContain(those) || (onMachine !== undefined && those[0]?.containers === true)
+        ? { containers: true }
+        : {}),
     };
   }
 
@@ -298,26 +308,34 @@ export class MachineTarget implements Target, RunnersWork {
     const why = notACommit(job, "another machine");
     const runsOn = job.steps?.runsOn ?? [];
     if (why !== undefined) return why;
+    const those = this.#options.machines().filter((m) => isFor(m, job.onMachine));
+    if (job.onMachine !== undefined && those.length === 0) return noMachine(job.onMachine);
     // Those known, connected or not: with none, it can't run jobs at all (`unavailable`).
-    const known = this.#options.machines().filter((m) => m.system !== null);
-    if (known.length === 0) return undefined;
+    const known = those.filter((m) => m.system !== null);
+    if (known.length === 0) return job.onMachine === undefined ? undefined : neverSaid(job.onMachine);
+    /** Of the one that it is for, or of all. */
+    const said = (one: string, none: string) =>
+      job.onMachine === undefined ? `none of them ${none}` : `${job.onMachine} ${one}`;
     const able = known.filter((m) => runs(m, job));
     if (able.length === 0) {
       const contained = job.steps?.container !== undefined;
-      if (contained && !known.some((m) => m.containers === true)) return "none of them can make the container it needs";
-      return `none of them runs ${runsOn.join(", ")}${contained ? " in a container" : ""}`;
+      if (contained && !known.some((m) => m.containers === true))
+        return said("can't make the container it needs", "can make the container it needs");
+      const which = `${runsOn.join(", ")}${contained ? " in a container" : ""}`;
+      return said(`doesn't run ${which}`, `runs ${which}`);
     }
     const labels = job.labels ?? [];
     const having = able.filter((m) => has(m, labels));
-    if (having.length === 0) return `none of them has ${labelsNamed(labels)}`;
+    if (having.length === 0) return said(`doesn't have ${labelsNamed(labels)}`, `has ${labelsNamed(labels)}`);
     if (having.some((m) => mayRun(m.projects, job.repo))) return undefined;
-    const those = [
+    if (job.onMachine !== undefined) return noneMayRun(job.repo as string, "", job.onMachine);
+    const can = [
       ...(able.length === known.length
         ? []
         : [job.steps?.container === undefined ? `run ${runsOn.join(", ")}` : "can make the container it needs"]),
       ...(labels.length === 0 ? [] : [`have ${labelsNamed(labels)}`]),
     ];
-    return noneMayRun(job.repo as string, those.join(" and "));
+    return noneMayRun(job.repo as string, can.join(" and "));
   }
 
   labelsFor({ labels: _, ...job }: JobRequest): readonly (readonly string[])[] {
@@ -412,8 +430,14 @@ export class MachineTarget implements Target, RunnersWork {
       };
       while (!handed.taken) {
         if (this.off()) throw new Error("this machine listens for no other any more");
-        // They ask their router again once that is back, and may be gone at any time: there it waits as before.
-        if (now() >= until && away !== undefined) throw new NotNow("no machine took it");
+        // As it is now: the one machine that it is for may have another name since, or be gone.
+        const { job } = handed;
+        if (job.onMachine !== undefined && !this.#options.machines().some((m) => isFor(m, job.onMachine)))
+          throw new Error(aloneRemoved(job.onMachine));
+        // They ask their router again once that is back, and may be gone at any time: there it waits as before. So does one for a
+        // machine that went before it was offered the job.
+        const isUnheard = job.onMachine !== undefined && handed.offered.size === 0;
+        if (now() >= until && (away !== undefined || isUnheard)) throw new NotNow("no machine took it");
         if (now() >= until) throw new Error("no machine with room for it took it: is one still connected?");
         // The one the queue started it for; if that one is gone, any with room rather than none.
         const runner = this.#pick(job, others(), this.#options.ahead?.(job)) ?? this.#pick(job, others());
@@ -581,7 +605,7 @@ export class MachineTarget implements Target, RunnersWork {
     );
   }
 
-  /** A machine has another name: what it runs, or was offered, is its still. */
+  /** A machine has another name: what it runs, was offered, or waits for it alone is its still. */
   renamed(from: string, to: string): void {
     const asking = this.#asking.get(from);
     this.#asking.delete(from);
@@ -589,9 +613,13 @@ export class MachineTarget implements Target, RunnersWork {
     for (const handed of this.#handed.values()) {
       if (handed.offered.delete(from)) handed.offered.add(to);
       if (handed.runner === from) handed.runner = to;
+      if (handed.job.onMachine !== undefined && sameName(handed.job.onMachine, from))
+        handed.job = { ...handed.job, onMachine: to };
     }
+    this.#options.onRenamed?.(from, to);
     // Its ask is answered now: it hears its name with that.
     asking?.answer?.(undefined);
+    for (const wake of this.#changed) wake();
   }
 
   /** A machine was removed: what it ran is lost, and its name, given again, is another's. */
@@ -604,6 +632,8 @@ export class MachineTarget implements Target, RunnersWork {
       if (handed.taken) this.#end(id, "lost", `\`${name}\` was removed`);
       else delete handed.runner;
     }
+    this.#options.onRemoved?.(name);
+    for (const wake of this.#changed) wake();
   }
 
   async status(job: Job): Promise<Status> {
@@ -689,15 +719,22 @@ function haveOf(machines: readonly MachineView[]): HasLabels[] {
   return machines.flatMap(({ system, labels }) => (system === null ? [] : [{ system, labels: [...(labels ?? [])] }]));
 }
 
+/** Whether a job for this one machine, or for any, is for it: by its name, which no two have. */
+const isFor = ({ name }: MachineView, onMachine: string | undefined): boolean =>
+  onMachine === undefined || sameName(name, onMachine);
+
+/** Why one whose agent never told this router what it is can be sent no job of its own: whether it could run it isn't known. */
+const neverSaid = (name: string): string => `${printable(name)} never said what it runs: start Towerline there first`;
+
+const noMachine = (name: string): string => `no machine is called ${printable(name)} now`;
+
 /**
- * Whether a machine could ever run a job: it runs the system asked for, with slots enough, has its labels, and may run
- * its project.
+ * Whether a machine could ever run a job: it is the one that it is for, runs the system asked for, with slots enough, has its
+ * labels, and may run its project.
  */
-function could(
-  machine: MachineView,
-  { weight, steps, repo, labels }: Pick<Job, "weight" | "steps" | "repo" | "labels">,
-): boolean {
+function could(machine: MachineView, { weight, steps, repo, labels, onMachine }: Omit<Placed, "id">): boolean {
   return (
+    isFor(machine, onMachine) &&
     has(machine, labels) &&
     (slotsGiven(machine) ?? 0) >= weightAway({ weight }) &&
     runs(machine, { steps }) &&
@@ -717,9 +754,11 @@ function mostOf(machines: readonly MachineView[]): number | undefined {
 }
 
 /** Why no machine takes a job that some could run, and what changes it. `can`: what those that could do. */
-function noneMayRun(repo: string, can = ""): string {
+function noneMayRun(repo: string, can = "", onMachine?: string): string {
+  const which = `${printable(shownRepository(repo))} (\`towerline machines limit\` changes that)`;
+  if (onMachine !== undefined) return `${onMachine} may not run ${which}`;
   const those = can === "" ? "none of them" : `none of those that ${can}`;
-  return `${those} may run ${printable(shownRepository(repo))} (\`towerline machines limit\` changes that)`;
+  return `${those} may run ${which}`;
 }
 
 /**

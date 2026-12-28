@@ -62,10 +62,10 @@ export class AgentClient {
     });
   }
 
-  /** Its targets, as they are for the jobs of one repository, or nothing when it doesn't answer. */
-  async targetsFor(repo: string, timeoutMs = 2000): Promise<AgentInfo["targets"]> {
+  /** Its targets, as they are for the jobs of one repository, and of one machine; or nothing when it doesn't answer. */
+  async targetsFor(repo: string, onMachine?: string, timeoutMs = 2000): Promise<AgentInfo["targets"]> {
     try {
-      const path = `/v1/agent?${new URLSearchParams({ repo })}`;
+      const path = `/v1/agent?${new URLSearchParams({ repo, ...(onMachine === undefined ? {} : { machine: onMachine }) })}`;
       const res = await this.request("GET", path, undefined, AbortSignal.timeout(timeoutMs));
       return res.ok ? ((await res.json()) as AgentInfo).targets : undefined;
     } catch {

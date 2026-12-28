@@ -1854,7 +1854,8 @@ describe("a router's address", () => {
   });
 
   it("serves runners only, with a key, over TLS", async () => {
-    const { address, line } = await router();
+    // An ask is held for longer than a test may take: it is answered by the removal alone.
+    const { address, line } = await router(60_000);
     const { key, cert } = await joinWith(line);
     const ask = (path: string, body?: unknown, given: string | null = key, method = "POST") =>
       fetch(`https://${address}${path}`, {

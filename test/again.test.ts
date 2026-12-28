@@ -14,6 +14,8 @@ describe("a click on a job that ended", () => {
     }
     for (const state of ["passed", "running", "queued"] as const) expect(byClick({ ...failed, state })).toBeUndefined();
     expect(byClick({ ...failed, state: "canceled", replacedBy: "jnewer" })).toBeUndefined();
+    // On the one machine that it was for, by its name.
+    expect(byClick({ ...failed, targets: ["machine"], onMachine: "phone" })).toEqual({ on: ["phone"] });
   });
 
   it("says why it can't, and what to type", () => {

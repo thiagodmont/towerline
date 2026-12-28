@@ -99,7 +99,7 @@ here, in the code or on a card, is the section of that name: this list says whic
 - [machines](plan/machines.md): before you change how a router gives jobs to its runners, or a push from one.
   › Your machines · › A job there · › While it runs · › The machines, in one list · › Their names ·
   › Running without anyone there · › A runner that upgrades itself · › A push from a runner ·
-  › The jobs pushed from a runner · › In what order
+  › The jobs pushed from a runner · › One run on one machine · › In what order
 - [limits](plan/limits.md): before you change what a machine may be given.
   › Limiting a machine to some projects · › Paused, and how much at most
 - [joining](plan/joining.md): before you change how a machine joins its router and finds it again, or anything that a

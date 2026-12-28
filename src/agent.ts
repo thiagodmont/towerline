@@ -402,6 +402,8 @@ export function startAgent({
         commits: mirrorCommits(p.mirrors, gitWith(env), () => network.machines().some((m) => m.projects !== null)),
         version: VERSION,
         onRoom: () => queue.look(),
+        onRenamed: (from, to) => (store as Store).renamed(from, to),
+        onRemoved: (name) => queue.removed(name),
         onEnd: (id) =>
           void queue
             .ended(id)
@@ -832,7 +834,7 @@ export function startAgent({
     let watcher: Watcher | undefined;
     /** How its standby is now; nothing without one. */
     let standbyNow = (): LsStandby | undefined => undefined;
-    const info = (repo?: string): AgentInfo => {
+    const info = (repo?: string, onMachine?: string): AgentInfo => {
       const checkouts = tidier.size();
       const folders = watcher?.unopened() ?? [];
       const standby = standbyNow();
@@ -849,10 +851,11 @@ export function startAgent({
         ...(checkouts === undefined ? {} : { checkouts }),
         ...(folders.length === 0 ? {} : { folders }),
         ...(standby === undefined ? {} : { standby }),
+        ...(onMachine === undefined ? {} : { onMachine }),
         slots: queue.local.slots,
         slotsFrom,
         ...(clouds === undefined ? {} : { targetsFrom: clouds.from }),
-        targets: queue.targets(repo),
+        targets: queue.targets(repo, onMachine),
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
         launchd: service === "launchd",
@@ -1618,7 +1621,7 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
 
 interface Context {
   queue: Queue;
-  info: (repo?: string) => AgentInfo;
+  info: (repo?: string, onMachine?: string) => AgentInfo;
   heartbeatMs: number;
   coming: Coming;
   /** The jobs that the runs are still to queue: those connected now, and those to be finished. */
@@ -1782,9 +1785,11 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
   const method = req.method;
-  // For the jobs of a repository (`repo`), with what its targets are for them.
-  if (path === "/v1/agent")
-    return method === "GET" ? json(200, ctx.info(url.searchParams.get("repo") ?? undefined)) : notAllowed("GET");
+  // For the jobs of a repository (`repo`), and of one `machine`, with what its targets are for them.
+  if (path === "/v1/agent") {
+    const [repo, onMachine] = ["repo", "machine"].map((name) => url.searchParams.get(name) ?? undefined);
+    return method === "GET" ? json(200, ctx.info(repo, onMachine)) : notAllowed("GET");
+  }
   if (path === "/v1/agent/stop") {
     if (method !== "POST") return notAllowed("POST");
     const request = parseStop(await body(req));

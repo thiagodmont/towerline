@@ -81,6 +81,41 @@ describe("a job's labels", () => {
   });
 });
 
+describe("a job for one machine", () => {
+  const given = { project: "p", name: "n", command: ["a"], targets: ["machine"], onMachine: "phone" };
+
+  it("names it, and has no other target", () => {
+    expect(parseRequest(given)).toMatchObject({ targets: ["machine"], onMachine: "phone" });
+    for (const onMachine of ["", "a b", "-x", 1, null])
+      expect(parseRequest({ ...given, onMachine })).toBe("`onMachine` is a machine's name");
+    for (const targets of [undefined, ["local"], ["machine", "local"], ["instabox"]])
+      expect(parseRequest({ ...given, targets })).toBe("a job for one machine has `machine` as its only target");
+  });
+
+  it("is kept with its name, and follows a new one, also when it is run again", () => {
+    const store = new Store(":memory:");
+    const request = parseRequest(given) as JobRequest;
+    const add = (more: Partial<JobRequest>) => store.add({ ...request, ...more }).id;
+    const phone = add({ again: { job: "ci/check", on: "machine:phone", weight: 2 } });
+    const [bare, nas] = [
+      add({ onMachine: "PHONE" }),
+      add({ onMachine: "nas", again: { job: "ci/check", on: "machine:nas" } }),
+    ];
+    const { onMachine: _, ...any } = request;
+    const free = store.add({ ...any, again: { job: "ci/check", on: "phone" } }).id;
+    store.renamed("phone", "pixel");
+    expect(store.get(phone)).toMatchObject({
+      onMachine: "pixel",
+      again: { job: "ci/check", on: "machine:pixel", weight: 2 },
+    });
+    expect(store.get(bare)?.onMachine).toBe("pixel");
+    expect(store.get(bare)).not.toHaveProperty("again");
+    expect(store.get(nas)).toMatchObject({ onMachine: "nas", again: { on: "machine:nas" } });
+    expect(store.get(free)).toMatchObject({ again: { on: "phone" } });
+    expect(store.get(free)).not.toHaveProperty("onMachine");
+  });
+});
+
 describe("a job whose labels this machine may not have", () => {
   const request: JobRequest = { project: "web", name: "ui", command: ["x"], weight: 1, targets: ["local"] };
   const steps = { spec: { job: "ui" }, runsOn: ["x"], pushed: true };

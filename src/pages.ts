@@ -564,7 +564,9 @@ function slotsText(t: LsTarget, on = t.running.length): string {
 
 /** What a waiting job waits for, and about when it starts. */
 function waitText(
-  job: Pick<LsJob, "waitsFor" | "away" | "paused" | "startsAt" | "weight"> & { targets: readonly string[] },
+  job: Pick<LsJob, "waitsFor" | "away" | "paused" | "startsAt" | "weight" | "onMachine"> & {
+    targets: readonly string[];
+  },
   now: number,
 ): string {
   const what =
@@ -576,7 +578,7 @@ function waitText(
           ? "for its turn beside the slots"
           : job.targets[0] === "local"
             ? "for a slot on Local"
-            : `for ${targetName(job.targets[0] ?? "a target")}`;
+            : `for ${job.onMachine ?? targetName(job.targets[0] ?? "a target")}`;
   return `waits ${what}${job.startsAt === null ? "" : `, starts in about ${span(Math.max(0, job.startsAt - now))}`}`;
 }
 
@@ -692,7 +694,7 @@ function againPart(again: Again, now: number): Html {
       ? `running on ${placeName(on, going.machine)} for ${span(now - going.since)}`
       : going.position === null
         ? `waiting for ${span(now - going.since)}`
-        : `${ordinal(going.position)} in line for ${targetName(on)}`;
+        : `${ordinal(going.position)} in line for ${going.onMachine ?? targetName(on)}`;
   return html`<div class="again"><p tabindex="-1">It runs again: ${link}, ${how}.</p></div>`;
 }
 
@@ -836,7 +838,10 @@ export function trip(
     StatusJob,
     "createdAt" | "startedAt" | "endedAt" | "state" | "exitCode" | "replacedBy" | "target" | "machine"
   > &
-    Pick<StatusJob, "waitsFor" | "away" | "paused" | "targets" | "startsAt" | "endsAt" | "usualMs" | "weight">,
+    Pick<
+      StatusJob,
+      "waitsFor" | "away" | "paused" | "targets" | "startsAt" | "endsAt" | "usualMs" | "weight" | "onMachine"
+    >,
   now: number,
   clock: Clock,
   usualMs: number | null = job.usualMs,

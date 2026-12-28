@@ -220,6 +220,12 @@ function runsOnTarget(targets: readonly string[], name: string): boolean {
 /** How a machine is named: letters, digits and `-`. */
 export const MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 
+/** Whether two names are one machine's: no two differ by their capitals alone. */
+export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** What `--on` says of one machine whatever it is called, a target's name too: what a job that is run again goes by. */
+export const asMachine = (name: string): string => `${MACHINE}:${name}`;
+
 /** Whether that is what a standby on Cloudflare is called where one on a machine has its name: no machine is called so. */
 export const isCloudflare = (name: string): boolean => name.toLowerCase() === "cloudflare";
 
@@ -265,6 +271,9 @@ export function targetsHere(
   const skipped = targets.filter((name) => !here.includes(name) && TARGET_NAMES.includes(name));
   return { targets: targets.filter((name) => !skipped.includes(name)), skipped };
 }
+
+/** Why a job for one machine alone runs nowhere, with that one removed. */
+export const aloneRemoved = (machine: string): string => `it was for ${machine} alone, which was removed`;
 
 /** Why a job's targets leave none on this agent, or nothing: all of them Towerline's, none turned on here. */
 export function noTargetHere(key: string, targets: readonly string[], here: readonly string[]): string | undefined {
