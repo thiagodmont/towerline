@@ -1122,14 +1122,14 @@ describe("the Router page", () => {
     const docs = ["Doesn't hear", "docs: its", "towerline.yml", "watches no branch (", "watch:", ")"];
     const answered = ["Its starter answered", "12 s ago, at towerline-mac-4f9c.acme.workers.dev"];
     expect(part()).toEqual([
-      ...["Cloudflare", "your standby, ready with Towerline 0.32.0", "Hand over now…"],
+      ...["Cloudflare", "your standby, ready with Towerline 0.32.0", "Hand over now…", "Pause…"],
       ...["Hears", "web and api", ...docs, ...answered],
     ]);
-    expect(part({}, {}, { back }).slice(11, 15)).toEqual([
+    expect(part({}, {}, { back }).slice(12, 16)).toEqual([
       ...["Stood in last", "[-313 min] to [-1 min]:", "7 jobs", ", 2 of them didn't pass"],
     ]);
     const passed = back.jobs.filter((job) => job.state === "passed");
-    expect(part({}, {}, { back: { ...back, jobs: passed } }).slice(13, 15)).toEqual(["5 jobs", ", all passed"]);
+    expect(part({}, {}, { back: { ...back, jobs: passed } }).slice(14, 16)).toEqual(["5 jobs", ", all passed"]);
     // Of those that did nothing there, nothing is said.
     expect(part({}, {}, { back: { ...back, jobs: [] } })).not.toContain("Stood in last");
     // Nothing with none set up, but the place for one.
@@ -1213,11 +1213,44 @@ describe("the Router page", () => {
     ]);
   });
 
+  const section = (more: Partial<Its>, router: Partial<typeof routed> = {}, asked: Partial<Asked> = {}) => {
+    const text = page([mac], { ...standby(more, router), pauses: true, ...asked });
+    return text.slice(text.indexOf('data-part="standby"'), text.indexOf("<dl>"));
+  };
+
+  it("pauses the standby once that is asked for sure, and has it go on", () => {
+    const link = '<a class="b" href="#/router?do=pause">Pause…</a>';
+    const resume = '<button type="button" class="b" data-machines="resume-standby">Resume</button>';
+    const form = '<form class="panel" data-machines="pause-standby" aria-labelledby="pause-title">';
+    expect([section({}).includes(link), section({}).includes(resume)]).toEqual([true, false]);
+    // Beside handing the pushes over, and also when it doesn't work or its starter doesn't answer.
+    expect(section({}).indexOf("Hand over now…")).toBeLessThan(section({}).indexOf(link));
+    expect(section({ wrong: "no network" })).toContain(link);
+    expect([section({ paused: true }).includes(link), section({ paused: true }).includes(resume)]).toEqual([
+      false,
+      true,
+    ]);
+    // Not by a dashboard that changes nothing, nor where that one routes for good.
+    expect(section({}, {}, { pauses: false, change: "pause" })).not.toMatch(/Pause…|pause-standby/);
+    const stands = { since: now, why: null, jobs: null };
+    const routes = section({ lent: now, works: true, stands }, { takes: false }, { change: "pause" });
+    expect(routes).not.toMatch(/Pause…|pause-standby/);
+    const asks = section({}, {}, { change: "pause" });
+    expect([asks.includes(form), asks.includes(link)]).toEqual([true, false]);
+    expect(asks).toContain('data-first tabindex="-1">Pause Cloudflare?</h2>');
+    expect(asks).toContain(
+      "<p>While mac is away, your pushes wait for it. What Cloudflare began goes on to its end, and comes here. It stays set up, with its keys, until you resume it.</p>",
+    );
+    // The pushes that it was handed for now, and one on a machine, which has that one's own sign-ins.
+    const lent = section({ lent: now, works: false, stands }, { takes: false }, { change: "pause" });
+    expect(lent).toContain("your pushes wait for it. Your new pushes are mac&#39;s again first. What Cloudflare began");
+    expect(section({ machine: "phone" }, {}, { change: "pause" })).toContain("It stays set up, until you resume it.");
+    // Paused already, or a machine's own question: nothing is asked of it.
+    expect(section({ paused: true }, {}, { change: "pause" })).not.toContain(form);
+    expect(section({}, {}, { change: "pause", machine: "mac" })).toContain(link);
+  });
+
   it("has it take the new pushes though this machine is there, once that is asked for sure, and gives them back", () => {
-    const section = (more: Partial<Its>, router: Partial<typeof routed> = {}, asked: Partial<Asked> = {}) => {
-      const text = page([mac], { ...standby(more, router), pauses: true, ...asked });
-      return text.slice(text.indexOf('data-part="standby"'), text.indexOf("<dl>"));
-    };
     const link = '<a class="b" href="#/router?do=hand-over">Hand over now…</a>';
     expect(section({})).toContain(link);
     // Only where it can be: here, and to one that works and hears something.

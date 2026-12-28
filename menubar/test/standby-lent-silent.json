@@ -33,6 +33,7 @@
     "short": 0,
     "tokenEnds": 1817280180000,
     "lent": 1799999460000,
-    "jobs": null
+    "jobs": null,
+    "works": false
   }
 }

@@ -8,6 +8,8 @@ Each release's notes are its section here; the release workflow publishes them.
   there. It waits for that machine and goes to no other, `towerline rerun` sends it there again, and it says at once when that machine could
   never run it. The names are the ones that `towerline machines` lists, and a target's name (`github`) comes first. `ls` and `status` say
   which machine a job is for (`onMachine` in `--json`). Restart the agent after the upgrade: one from before this doesn't know such jobs.
+- **Pause and resume your standby beside its name**, on the dashboard's Router page, next to handing over and removing it.
+- **Take your pushes back from the menu bar**, once you handed them over to your standby: **Take them back**, under "Your pushes".
 - The dashboard's Router page no longer goes on saying why the standby couldn't be handed your pushes ("The standby is paused…") once that
   is over.
 

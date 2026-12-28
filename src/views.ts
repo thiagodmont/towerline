@@ -231,6 +231,8 @@ export interface LsStandby {
   paused: boolean;
   /** Since when the pushes are lent to it though this machine is there, as asked (`towerline router hand-over`); nothing when not. */
   lent: number | null;
+  /** Whether this machine goes on running jobs meanwhile, as where the standby is its router (since 0.34.0). */
+  works?: boolean;
   /** `there`: it stands in for this machine. `silent`: its starter doesn't answer. */
   is: "ready" | "preparing" | "broken" | "paused" | "there" | "silent";
   /** Since when it is there; nothing while it isn't. */
@@ -266,7 +268,7 @@ export const placeOf = ({ address, machine }: Pick<StandbyView, "address" | "mac
 
 /** What there is to say in a line of the standby `of` this machine, as that is named. */
 export function lsStandby(standby: StandbyView, takes: boolean, short: number, of?: string): LsStandby {
-  const { paused, lent, brings, wrong, stands, prepared, tokenEnds } = standby;
+  const { paused, lent, works, brings, wrong, stands, prepared, tokenEnds } = standby;
   const [is, why]: [LsStandby["is"], string | null] =
     wrong !== null
       ? ["silent", wrong]
@@ -289,6 +291,7 @@ export function lsStandby(standby: StandbyView, takes: boolean, short: number, o
     takes,
     paused,
     lent: brings ? null : lent,
+    works,
     is,
     ...there,
     short,

@@ -214,6 +214,9 @@ final class Controller: NSObject, NSMenuDelegate {
 
   func actions(for standby: StandbyRow) -> NSMenu {
     let submenu = NSMenu()
+    if standby.lent {
+      submenu.addItem(withTitle: takesBack, action: #selector(takeBack), keyEquivalent: "").target = self
+    }
     let pause = NSMenuItem(title: standby.pauses, action: #selector(pauseStandby(_:)), keyEquivalent: "")
     pause.target = self
     pause.representedObject = standby
@@ -312,6 +315,19 @@ final class Controller: NSObject, NSMenuDelegate {
       self.tell(
         "The standby \(standby.paused ? "may still be paused" : "may still take over")",
         answer.err.isEmpty ? "towerline router \(what) ended with \(answer.code)" : answer.err)
+    }
+  }
+
+  /// Takes the pushes back that were handed over to the standby: `towerline router take-back`.
+  @objc func takeBack() {
+    let command = towerline + ["router", "take-back"]
+    DispatchQueue.global(qos: .userInitiated).async {
+      let answer = run(command)
+      DispatchQueue.main.async { self.ask() }
+      if answer.code == 0 { return }
+      self.tell(
+        "Your pushes may still be the standby's",
+        answer.err.isEmpty ? "towerline router take-back ended with \(answer.code)" : answer.err)
     }
   }
 

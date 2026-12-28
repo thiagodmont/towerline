@@ -660,6 +660,27 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.use("button[data-machines='take-back']");
         await page.sees("ready with Towerline 9.9.9", ".standby");
         expect([await at(), kept(), lent]).toEqual([expect.stringContaining("Hand over now…"), undefined, false]);
+        // Paused beside its name once that is asked, and resumed without: the keyboard goes to what undoes each.
+        const paused = () => (JSON.parse(readFileSync(file, "utf8")) as { paused?: boolean }).paused;
+        const rests = "a[href='#/router?do=pause']";
+        await page.use(rests);
+        await page.sees("Pause the standby?", ".standby");
+        expect([await at(), paused()]).toEqual([expect.stringContaining("Pause the standby?"), false]);
+        await page.use(".standby .panel a[href='#/router']");
+        await until(
+          "the question to be gone",
+          async () => !(await page.text(".standby")).includes("Pause the standby?"),
+        );
+        expect(await at()).toContain("Pause…");
+        await page.use(rests);
+        await page.use(".standby [name='pause']");
+        await page.sees("Paused. Pushes wait for mac while it is away.", ".standby");
+        expect([await page.address(), await at(), paused()]).toEqual([
+          ...["/#/router", expect.stringContaining("Resume"), true],
+        ]);
+        await page.use("button[data-machines='resume-standby']");
+        await page.sees("ready with Towerline 9.9.9", ".standby");
+        expect([await at(), paused()]).toEqual([expect.stringContaining("Pause…"), false]);
         // Handed over elsewhere while the question was open here: taken back, it isn't asked again.
         await page.use(asks);
         await page.sees("Hand over now?", ".standby");
