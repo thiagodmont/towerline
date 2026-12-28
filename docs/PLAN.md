@@ -112,8 +112,9 @@ here, in the code or on a card, is the section of that name: this list says whic
   what that one is given.
   › What it has, and what it takes · › What comes back · › What is believed
 - [standby-machines](plan/standby-machines.md): before you change what a machine other than the router runs for a standby
-  (`src/ownjob.ts`).
-  › Two routers for a machine · › What the machine checks · › What a machine needs for it · › The machines, in order
+  (`src/ownjob.ts`, `src/standbylink.ts`, `src/standbymachines.ts`).
+  › Two routers for a machine · › What the machine checks · › What a machine needs for it · › Who is there ·
+  › As its router is back · › The machines, in order
 - [cloudflare](plan/cloudflare.md): before you change `src/cloudflare/`, or how `towerline router` sets it up.
   › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up ·
   › On the dashboard

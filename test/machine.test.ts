@@ -117,6 +117,60 @@ describe("the router's side", () => {
     machines = [known("phone")];
   });
 
+  it("is another matter on a standby: what a machine can't have from there waits for the router", async () => {
+    machines = [known("phone"), known("nas", { connected: false }), known("pad", { paused: true })];
+    let gives: string[] = [];
+    const away = { router: "mac", gives: (name: string) => gives.includes(name) };
+    const never: Commits = { bundle: () => Promise.reject(new Error("no commit is asked for")) };
+    const of = target({ away, commits: never, betweenMs: 60_000, now: Date.now });
+    // The phone is there, and the job isn't one for it from here.
+    expect([of.awaits(job()), of.able(job())]).toEqual([
+      ["mac", "nas", "pad"],
+      ["phone", "nas", "pad"],
+    ]);
+    const phone = asks(of, "phone", 1);
+    expect(of.hasRoom(job(), [])).toBe(false);
+    // One that waits for the router holds up nothing that the machine can have.
+    gives = ["phone"];
+    expect([of.awaits(job()), of.hasRoom(job(), [])]).toEqual([[], true]);
+    const ahead = job({ id: "j0", repo: "https://example.com/other.git" });
+    const some = target({ away: { ...away, gives: (_, { id }) => id !== "j0" }, now: Date.now });
+    asks(some, "phone", 1);
+    expect([some.hasRoom(job(), [], [ahead]), of.hasRoom(job(), [], [ahead])]).toEqual([true, false]);
+    // It is given with no commit, and asked for none.
+    const started = of.start(job());
+    expect((await phone.given)?.id).toBe("j1");
+    expect(of.report("phone", "j1", { at: 0, log: nothing })).toMatchObject({ stop: false, ended: false });
+    expect(await started).toEqual({ log: null, remote: { id: "phone" } });
+    expect(of.bundle("phone", "j1")).toBeUndefined();
+    // Whoever asked last may be its router's again: a job that nobody takes waits as before, and is no failure.
+    machines = [known("nas")];
+    gives = ["nas"];
+    asks(of, "nas", 1);
+    await expect(of.start(job({ id: "j2" }))).rejects.toThrow(NotNow);
+  });
+
+  it("goes on with a job that a standby before this one gave, with its log from the start", async () => {
+    expect(target().follow).toBeUndefined();
+    const of = target({ away: { router: "mac", gives: () => true } });
+    const log = join(root, "j1.log");
+    of.follow?.(job({ log, remote: { id: "phone" } }));
+    expect(await of.status(job())).toEqual({ state: "running" });
+    // The machine goes on from where it was: it is told that nothing of that is here.
+    const says = (at: number, text: string, more = {}) =>
+      of.report("phone", "j1", { at, log: Buffer.from(text), ...more });
+    expect(says(4, "two\n")).toEqual({ received: 0, stop: false, ended: false });
+    expect(says(0, "one\ntwo\n")).toEqual({ received: 8, stop: false, ended: false });
+    expect(of.report("nas", "j1", { at: 0, log: nothing })).toMatchObject({ stop: true, ended: true });
+    expect(says(8, "", { ended: { exitCode: 0, result: { result: "success", outputs: {} } } })).toMatchObject({
+      ended: true,
+    });
+    expect([readFileSync(log, "utf8"), await of.status(job())]).toEqual([
+      "one\ntwo\n",
+      { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } },
+    ]);
+  });
+
   it("is there while the machine listens, and can run jobs once another was added", () => {
     expect(target({ listening: () => ({ on: false }) }).off()).toBe(true);
     expect(target().off()).toBe(false);

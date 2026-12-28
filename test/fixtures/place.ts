@@ -19,6 +19,7 @@ import { LastingTarget } from "./target.ts";
 const main = join(import.meta.dir, "..", "..", "src", "main.ts");
 /** As a project on a laptop has it: the standby has no key for ssh. */
 export const REPO = "git@github.com:acme/web.git";
+const OVER_HTTPS = "https://github.com/acme/web.git";
 
 /** Its first job's output says whether the second runs; the third runs on the user's own computer alone. */
 export const CI = {
@@ -69,11 +70,14 @@ export class Computer {
     });
   }
 
-  look = async (ask: unknown): Promise<Looked> => {
-    const res = await new AgentClient(this.p.socket).request("POST", "/v1/standby/look", ask);
+  /** What its agent answers a program of the container (`towerline standby …`). */
+  async asks(what: string, ask: unknown): Promise<unknown> {
+    const res = await new AgentClient(this.p.socket).request("POST", `/v1/${what}`, ask);
     if (!res.ok) throw new Error(await res.text());
-    return (await res.json()) as Looked;
-  };
+    return res.json();
+  }
+
+  look = async (ask: unknown): Promise<Looked> => (await this.asks("standby/look", ask)) as Looked;
 
   jobs(): Job[] {
     return this.agent.queue.list();
@@ -162,7 +166,8 @@ export class Place {
     this.git("init", "-q", "-b", "main", join(this.root, "work"));
     this.#work("remote", "add", "origin", join(this.root, "remote.git"));
     // The project's address, over whichever way, is the folder that stands for its remote here.
-    writeFileSync(this.gitconfig, `[url "${join(this.root, "remote.git")}"]\n\tinsteadOf = ${REPO}\n`);
+    const ways = [REPO, OVER_HTTPS].map((way) => `\tinsteadOf = ${way}\n`).join("");
+    writeFileSync(this.gitconfig, `[url "${join(this.root, "remote.git")}"]\n${ways}`);
   }
 
   async close(): Promise<void> {
@@ -239,6 +244,11 @@ export class Place {
         Object.fromEntries(Object.entries(heads).map(([branch, at]) => [`${this.#web}\n${branch}`, at])),
       );
     return this.#computer(p.dir, options, watch);
+  }
+
+  /** Another of the user's machines, which has no working tree. */
+  machine(name: string, options: Partial<AgentOptions> = {}): Computer {
+    return this.#computer(join(this.root, name), { targets: [], ...options });
   }
 
   #computer(dir: string, options: Partial<AgentOptions>, watch?: Watch): Computer {

@@ -33,7 +33,7 @@ import {
  * needs ended: the commit comes from the code host, and what is run is worked out here, from that commit.
  */
 
-type Needs = StepsSpec["needs"];
+export type Needs = StepsSpec["needs"];
 
 /** What a standby says of a job that it gives a machine: which it is, and no more. */
 export interface AskedJob extends Pick<GivenJob, "id" | "name" | "weight" | "commit" | "repo"> {
@@ -54,11 +54,12 @@ export interface ThisMachine {
 
 /** What a machine works with. */
 export interface OwnWork {
-  told: () => readonly ToldRepository[];
   git: Git;
   commits: Commits;
   env: Readonly<Record<string, string | undefined>>;
   here: () => ThisMachine;
+  /** By which address this machine reads a repository, when not by its own. */
+  by?: (repo: string) => string;
 }
 
 /** How long a commit has to come, as from a router. */
@@ -156,16 +157,17 @@ export function toldOf({ repo, branch }: Pick<AskedJob, "repo" | "branch">, told
 export async function bringCommit(
   job: AskedJob,
   to: string,
-  { told, git, commits }: { told: readonly ToldRepository[]; git: Git; commits: Commits },
+  { told, git, commits, by }: { told: readonly ToldRepository[] } & Pick<OwnWork, "git" | "commits" | "by">,
   signal?: AbortSignal,
 ): Promise<void> {
   const { id, repo, branch, commit } = job;
   toldOf(job, told);
   const into = dirname(to);
-  const head = await headOf(into, branch, (args, cwd) => git(args, cwd, signal), repo);
+  const from = by?.(repo) ?? repo;
+  const head = await headOf(into, branch, (args, cwd) => git(args, cwd, signal), from);
   if (head === undefined) throw new Refusal(`its branch \`${branch}\` is gone`, "canceled");
   if (head !== commit) throw new Refusal(`a newer commit is on \`${branch}\``, "canceled");
-  if (!(await commits.bundle(repo, commit, `job/${id}`, into, signal)))
+  if (!(await commits.bundle(from, commit, `job/${id}`, into, signal)))
     throw new Error(`${commit.slice(0, 12)} isn't on ${repo}`);
 }
 
@@ -287,16 +289,19 @@ function checkNeeds(job: WorkflowJob, needs: Needs): void {
   }
 }
 
-/** What a machine asks of a standby about its jobs, with its own work in the place of what a router would send. */
+/**
+ * What a machine asks of a standby about its jobs, with its own work in the place of what a router would send. `asked`: a job that
+ * one gave, with what this machine's router told it of.
+ */
 export function ownSide(
   report: RouterSide["report"],
-  asked: (id: string) => AskedJob | undefined,
+  asked: (id: string) => { job: AskedJob; told: readonly ToldRepository[] } | undefined,
   own: OwnWork,
 ): RouterSide {
-  const its = (id: string): AskedJob => {
-    const job = asked(id);
-    if (job === undefined) throw new Refusal("nothing is known of it here");
-    return job;
+  const its = (id: string) => {
+    const one = asked(id);
+    if (one === undefined) throw new Refusal("nothing is known of it here");
+    return one;
   };
   return {
     report,
@@ -306,8 +311,9 @@ export function ownSide(
       const isOver = new Promise<never>((_, reject) =>
         over.addEventListener("abort", () => reject(new Error("it took too long")), { once: true }),
       );
-      return Promise.race([bringCommit(its(id), to, { ...own, told: own.told() }, over), isOver]);
+      const { job, told } = its(id);
+      return Promise.race([bringCommit(job, to, { ...own, told }, over), isOver]);
     },
-    recipe: async (id, work) => recipeOf(its(id), work, own),
+    recipe: async (id, work) => recipeOf(its(id).job, work, own),
   };
 }

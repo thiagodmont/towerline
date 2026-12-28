@@ -212,6 +212,16 @@ The agent must run on the runner. `towerline agent install` makes it a service, 
 
 A Debian inside Termux on an Android phone works too, and isn't officially supported.
 
+## While the router sleeps
+
+A runner waits for its router: when that one is asleep, nothing new runs on it. Do you have a [standby](/docs/guides/standby) on Cloudflare? Then the runner can take jobs from it meanwhile. Turn it on once, on the runner:
+
+```sh
+towerline config set standby on
+```
+
+[On your other machines too](/docs/guides/standby#on-your-other-machines-too) says what it needs, and which jobs it then runs. Since 0.33.0.
+
 ## Let a runner upgrade itself
 
 After you upgrade the router, a runner gets no job until it has the same version. Since 0.30.0 it can go there by itself. Turn it on once, on the runner:

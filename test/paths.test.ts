@@ -54,6 +54,7 @@ describe("Towerline's folder", () => {
       cloudflareLock: "/d/cloudflare.lock",
       gitconfig: "/d/gitconfig",
       runs: "/d/runs",
+      standbyRuns: "/d/standby-runs",
       upgrades: "/d/upgrades",
       pushed: "/d/pushed",
       containers: "/d/containers",

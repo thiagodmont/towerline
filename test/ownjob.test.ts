@@ -403,10 +403,10 @@ describe("a commit that a standby names", () => {
       const { did, git } = hangs(from);
       const job = asked({ repo: host });
       const commits = mirrorCommits(join(root, `mirrors-${from}`), git);
-      const own = { told: () => told(), git, commits, env, here: () => phone };
+      const own = { git, commits, env, here: () => phone };
       const side = ownSide(
         async () => ({ received: 0, stop: false, ended: false }),
-        () => job,
+        () => ({ job, told: told() }),
         own,
       );
       const over = new AbortController();
@@ -444,8 +444,8 @@ describe("a machine's worker, with a standby's jobs", () => {
       said.ended ??= ended;
       return { received: at + bytes.length, stop: false, ended: ended !== undefined };
     };
+    const told = [{ project: "web", repo: host, watch: { main: "all" } }];
     const own = {
-      told: () => [{ project: "web", repo: host, watch: { main: "all" } }],
       git: async (...args: Parameters<ReturnType<typeof gitWith>>) => {
         said.asked++;
         return gitWith(env)(...args);
@@ -455,7 +455,7 @@ describe("a machine's worker, with a standby's jobs", () => {
     const worker = new Worker({
       ...{ runs: join(root, "runs"), dir: root, queue, self: [process.execPath, MAIN], slots: () => 1 },
       ...{ env: { PATH: process.env.PATH }, name: () => "phone", say: () => {}, onIdle: idle.resolve, reportMs: 10 },
-      router: ownSide(report, (id) => (id === job.id ? job : undefined), own),
+      router: ownSide(report, (id) => (id === job.id ? { job, told } : undefined), own),
       ...more,
     });
     const { name, weight, commit, branch, repo } = job;

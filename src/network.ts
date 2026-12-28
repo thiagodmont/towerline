@@ -37,6 +37,7 @@ import type { Push } from "./pushes.ts";
 import { shownRepository } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
+import type { StandbyLink, StandbyLinkOptions, StandbyState } from "./standbylink.ts";
 import { Strangers } from "./strangers.ts";
 import { tailscaleName } from "./tailnames.ts";
 import { type There, toldTo } from "./toldstandby.ts";
@@ -48,7 +49,17 @@ export interface NetworkStatus {
   /** Where it listens for runners (several with commas); `why`: it can't now; `except`: it can't at these of them. */
   listen?: { address: string; why?: string; except?: { address: string; why: string }[] } | undefined;
   /** The router it runs jobs for; `at`: where it is connected to it, when that is another of its addresses. */
-  router?: { address: string; connected: boolean; at?: string; name?: string; why?: string } | undefined;
+  router?: RouterStatus | undefined;
+}
+
+/** `standby`: how it is with that router's standby, on a machine whose user has it ask that one too. */
+interface RouterStatus {
+  address: string;
+  connected: boolean;
+  at?: string;
+  name?: string;
+  why?: string;
+  standby?: StandbyState;
 }
 
 /** The settings it follows (`config.json`). */
@@ -58,6 +69,12 @@ export interface NetworkConfig {
   name?: string;
   labels?: string[];
   standby?: true;
+}
+
+/** What this machine asks its router's standby with, of what its router said of both (`StandbyLink`). */
+export interface AsksStandby extends Pick<StandbyLinkOptions, "told" | "isLeft" | "free"> {
+  name: () => string;
+  labels: () => readonly string[];
 }
 
 /** What hears of a change to the machines, for the jobs they have. `limited` says which go on all the same. */
@@ -159,7 +176,7 @@ export class Network {
   /** The router's jobs its runners run. */
   readonly #work: RunnersWork & MachinesHeard;
   /** This machine's slots that no job uses or waits for, its router's included (`Ask.free`). */
-  readonly #free: (worker: RunnerWork) => number;
+  readonly #free: (worker: Pick<RunnerWork, "weight" | "weightOver">) => number;
   /** Takes a push of one of its runners, by its id: whether it did. */
   readonly #push: (name: string, by: string, push: Push) => boolean;
   /** What its runners may ask of the jobs they pushed. */
@@ -170,6 +187,7 @@ export class Network {
   #asked: { at: number; nth: number; link: unknown; answer: Promise<PushedThere | undefined> } | undefined;
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   readonly #standby: () => There;
+  readonly #asking: (its: AsksStandby) => StandbyLink;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
   #config: NetworkConfig = {};
@@ -201,7 +219,7 @@ export class Network {
   /** Where it was told to listen while its gateway wasn't known: its home once it is, while it listens there still. */
   #unheard: string | undefined;
   /** `router` has the address it was last found at (`Link`). */
-  #link: { link: Link; worker: RunnerWork; router: RouterFile } | undefined;
+  #link: { link: Link; worker: RunnerWork; router: RouterFile; standby: StandbyLink } | undefined;
   /** The routers it is leaving: what ran for them is being stopped, and said so. */
   readonly #unlinking = new Set<Promise<void>>();
   /** The labels its router says this machine has, as kept: known while it is away too. */
@@ -215,10 +233,11 @@ export class Network {
     about: (may?: (repo: string | undefined) => boolean) => About;
     say: (line: string) => void;
     work: RunnersWork & MachinesHeard;
-    free: (worker: RunnerWork) => number;
+    free: (worker: Pick<RunnerWork, "weight" | "weightOver">) => number;
     push: (name: string, by: string, push: Push) => boolean;
     pushed: PushedJobs;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
+    asking: (its: AsksStandby) => StandbyLink;
     /** This router's standby, for those of its machines that ask that one too: none, or one that is paused, is nothing. */
     standby?: () => There;
     /** Where others may reach this machine (`ownAddresses`). */
@@ -247,6 +266,7 @@ export class Network {
       push,
       pushed,
       worker,
+      asking,
       standby,
       addresses,
       onTailscale,
@@ -267,6 +287,7 @@ export class Network {
     this.#pushed = pushed;
     this.#worker = worker;
     this.#standby = standby ?? (() => undefined);
+    this.#asking = asking;
     this.#addresses = addresses ?? ownAddresses;
     this.#onTailscale = onTailscale ?? ((address) => tailscaleName(address));
     this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
@@ -327,12 +348,27 @@ export class Network {
   /** Connects to the router, whose jobs run here from now. */
   #connect(router: RouterFile): void {
     const { retryMs } = this.#options;
-    const worker = this.#worker(routerSide(router), () => router.name);
+    const name = () => router.name;
+    const worker = this.#worker(routerSide(router), name);
+    // Both sides' jobs take of the same slots.
+    const free = () => {
+      const all = [worker, standby.work];
+      const sum = (of: "weight" | "weightOver") => all.reduce((sum, its) => sum + its[of], 0);
+      return this.#free({ weight: sum("weight"), weightOver: sum("weightOver") });
+    };
+    const standby = this.#asking({
+      ...{ name, free, labels: () => router.labels ?? [] },
+      told: () => (this.asksStandby ? router.standby : undefined),
+      isLeft: () => {
+        const { connected, why, lent, paused } = link.state;
+        return paused !== true && (connected ? lent === true : why !== "connecting");
+      },
+    });
     const link = new Link({
       router,
       about: () => this.#about(),
       say: this.#say,
-      work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
+      work: { ask: () => ({ free: free(), jobs: worker.jobs }), take: (job) => worker.take(job) },
       asksStandby: () => this.asksStandby,
       kept: ({ name, addresses, mayPush, labels, standby }) => {
         // Not one that was left meanwhile.
@@ -361,7 +397,7 @@ export class Network {
       },
       ...(retryMs === undefined ? {} : { retryMs }),
     });
-    this.#link = { link, worker, router };
+    this.#link = { link, worker, router, standby };
   }
 
   /** Leaves the router: it is asked for nothing more, then what runs for it is stopped, and said so. */
@@ -369,9 +405,8 @@ export class Network {
     const joined = this.#link;
     this.#link = undefined;
     if (joined !== undefined) {
-      const left = joined.link
-        .stop()
-        .then(() => joined.worker.stop())
+      const left = Promise.all([joined.link.stop().then(() => joined.worker.stop()), joined.standby.stop()])
+        .then(() => {})
         .finally(() => this.#unlinking.delete(left));
       this.#unlinking.add(left);
     }
@@ -478,14 +513,16 @@ export class Network {
     return connected === true ? router?.about.version : undefined;
   }
 
-  /** What this machine runs changed: its router is told at once. */
+  /** What this machine runs changed: its router is told at once, and so is the standby that it asks. */
   changed(): void {
     this.#link?.link.changed();
+    this.#link?.standby.changed();
   }
 
-  /** Whether it has a job of its router's, until the router has its end, or is leaving a router. */
+  /** Whether it has a job of its router's or that one's standby, until its end is known there, or is leaving a router. */
   get busy(): boolean {
-    return this.#unlinking.size > 0 || (this.#link?.worker.jobs.length ?? 0) > 0;
+    const { worker, standby } = this.#link ?? {};
+    return this.#unlinking.size > 0 || [worker, standby?.work].some((its) => (its?.jobs.length ?? 0) > 0);
   }
 
   /** Whether it listens for other machines, and why it can't now. */
@@ -718,6 +755,7 @@ export class Network {
                 : link.why === undefined
                   ? {}
                   : { why: link.why }),
+              ...(this.#link !== undefined && this.asksStandby ? { standby: this.#link.standby.state } : {}),
             },
           }),
     };
@@ -986,6 +1024,13 @@ export function networkText({ listen, router }: NetworkStatus): string[] {
           router.connected
             ? `connected to the router ${router.name}, at ${router.at ?? router.address}`
             : `not connected to the router at ${router.address}: ${router.why}`,
+          ...(router.standby?.asks === true
+            ? [
+                router.standby.connected
+                  ? "asks its router's standby for jobs meanwhile"
+                  : `asks its router's standby for jobs meanwhile: ${router.standby.why ?? "connecting"}`,
+              ]
+            : []),
         ]),
   ];
 }

@@ -1,11 +1,11 @@
 # The standby and the user's other machines
 
 How a standby (docs/plan/standby.md) has jobs for the user's own machines run on those that aren't its router, while that one is away: a
-phone, a second computer. Being built (TOW-119); › The machines, in order says what is there.
+phone, a second computer (TOW-119).
 
 ## Two routers for a machine
 
-Until now such a job waits for the router, whichever machine it is for. A machine that is on anyway can run it.
+Such a job waits for the router, unless the machine that it is for asks the standby too: one that is on anyway can run it.
 
 - **It is a setting of the machine**: `towerline config set standby on`, on it, and off by default. Its user says there that this
   machine runs what a program in the cloud gives it. Nothing that comes from a router, a standby or a commit turns it on. The machine
@@ -16,8 +16,9 @@ Until now such a job waits for the router, whichever machine it is for. A machin
   Limiting a machine to some projects). The machine says the id of what it heard last, so it hears it again only when it is
   another, and keeps it with what else it knows of its router (`router.json`) until its user turns the setting off. A standby that
   is paused is said to be none. A router whose starter hasn't answered since its agent started doesn't know, and says nothing.
-- **It asks its router first.** It asks the standby only while its router doesn't answer, or says that its pushes are lent
-  (docs/plan/hand-over.md). Both sides' jobs are in the machine's one queue, so its slots are counted once.
+- **It asks its router first.** It asks the standby (`src/standbylink.ts`) only while its router doesn't answer, or says that its
+  pushes are lent (docs/plan/hand-over.md), and never while its router has it paused. Both sides' jobs are in the machine's one
+  queue, so its slots are counted once. `towerline agent status` there says how it is with each.
 - **Its key is made from the hash that the starter has** (`machineKey`), for an id that is another for each machine that joins:
   the starter checks it with that hash alone, so nothing of somebody else's wakes it, and it keeps no list. A key says neither
   the hash nor another's. It is good while the router says that this machine asks (`asks` in what it tells the starter): not
@@ -67,12 +68,47 @@ it says how to turn it on.
 ## What a machine needs for it
 
 - **Its own way to the repository.** A public one needs none. For a private one the machine has a git sign-in of its own, best one that
-  only reads. The machine says which repositories it can read, and the standby gives it no others' jobs: they wait for the router.
-- **A name for the standby's jobs of their own**, so that a cut-off one is never told to the router as one of its.
+  only reads. It asks each code host itself (`Reads`, `git ls-remote`), GitHub over HTTPS first: an address for ssh is its
+  router's way there, and a phone may have no key for it. That it can holds for an hour, and that it can't for half of one.
+- **A folder for the standby's jobs of their own** (`standby-runs`), so that one that was cut off is never told to the router as one of
+  its.
+
+## Who is there
+
+The standby's side is `src/standbymachines.ts`.
+
+- **Its router says which of its machines may ask**, by the id that the starter knows each by. The starter says which one asks, and
+  the machine never does: whatever it says of its name is another's word.
+- **A machine is there for 90 seconds after each word of it.** An ask is held for 25 seconds until there is a job, and the next one comes
+  within 20. What it says of itself then (its version, system, slots, whether it makes containers) counts in the place of what the
+  router said. Its labels, its projects, its pause and its `max_jobs` stay the router's: no machine makes more of itself
+  while that one is away.
+- **It is given what it can have from here**: a job of a repository that it can read, whose needs gave plain words alone (› What
+  the machine checks). For any other the machine is there and the job waits all the same, and what it waits for is the router: its
+  status says that name. So does a matrix with an `include` that another job made, as each entry is an object.
+- **A run that rests goes on** (docs/plan/standby.md › What it runs) once a machine that it waits for is there.
+- **A machine that is gone holds up nothing.** Its next job goes to another, or waits again: one that none took goes back to the queue,
+  and doesn't fail as it does on the router, where a machine that left in that moment is rare.
+- **A container that is replaced in the middle of a job takes it up again** (`MachineTarget.follow`): the machine goes on
+  with it, reports to whichever answers, and says the log from its start.
+- **An ask starts a program in the container**, so a machine that has nothing new to say asks no more than once in 2 seconds, and
+  reports on a job every 20. When no standby works, it looks again after 30 seconds: that ends at the starter, and starts none.
+
+## As its router is back
+
+The machine asks that one again, and the standby for no more jobs. What it runs for the standby it runs to its end, and says how that
+goes there still: the standby takes no new push meanwhile, waits for it as for a job on a cloud, and gives all back together
+(docs/plan/standby.md › One holder at a time). A job that has ended is in the router's list with its log, as that machine's, and
+one that waited there still is started by the router.
+
+It is the same when the router says otherwise as it is back: once it has removed the machine, the starter lets it in no more, and
+its job ends there after 10 minutes with no answer. One that was paused, or may no longer have the repository, ends what it has.
 
 ## The machines, in order
 
 1. What the machine checks (done): `src/ownjob.ts`, and a worker that asks there what to run.
 2. The setting, the key and the way through the starter, and what the router tells its machines (done).
-3. A machine that asks both, a standby that gives to those that ask, and what happens as the router is back: no new job is given,
-   the machine's job is followed to its end there, and all is given back together. The guides.
+3. A machine that asks both, a standby that gives to those that ask, and what happens as the router is back (done).
+
+It was tried whole in `test/askstandby.test.ts`, with the agents of three machines and a starter in one process. With a real phone and a
+closed lid it is still to be tried.

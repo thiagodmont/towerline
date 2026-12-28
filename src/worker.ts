@@ -93,6 +93,8 @@ export interface WorkerOptions {
   freeBytes?: (path: string) => number;
   /** Its router's name, for the jobs it gives. */
   from?: () => string;
+  /** Who gives them, in words: "the router". */
+  giver?: string;
 }
 
 /** A job it has, until the router has its end. */
@@ -129,6 +131,7 @@ export class Worker {
       limitMs: LIMIT_MS,
       graceMs: GRACE_MS,
       from: () => "its router",
+      giver: "the router",
       freeBytes: (path) => {
         const { bavail, bsize } = statfsSync(path);
         return Number(bavail) * Number(bsize);
@@ -396,7 +399,7 @@ export class Worker {
 
   /** Reports on a job until the router has its end, or hasn't answered for `aloneMs`. */
   async #report(run: Run): Promise<void> {
-    const { reportMs, aloneMs, router } = this.#o;
+    const { reportMs, aloneMs, router, giver } = this.#o;
     let [alone, asked] = [0, Date.now()];
     for (;;) {
       const { bytes, more } = this.#unsent(run);
@@ -423,10 +426,10 @@ export class Worker {
         asked = now;
         if (alone >= aloneMs) {
           if (ended === undefined) {
-            this.#say(run, `the router didn't answer for ${Math.round(aloneMs / 60_000)} minutes: stopped`);
+            this.#say(run, `${giver} didn't answer for ${Math.round(aloneMs / 60_000)} minutes: stopped`);
             this.#stop(run);
           }
-          this.#o.say(`the router never heard how job \`${run.job.id}\` ended: it didn't answer`);
+          this.#o.say(`${giver} never heard how job \`${run.job.id}\` ended: it didn't answer`);
           return;
         }
         if (this.#left) return;

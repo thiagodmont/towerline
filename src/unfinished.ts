@@ -57,7 +57,7 @@ export interface UnfinishedOptions {
   mostMs?: number;
   /**
    * The user's machines that a job waits for, none of them there: on a standby alone. It leaves the runs that rest (`RunNow`)
-   * as they are, for its router.
+   * as they are, for its router, until one of these machines is there.
    */
   away?: (job: Job) => readonly string[] | undefined;
 }
@@ -187,8 +187,9 @@ export class Unfinished {
     if (left.some((name) => newer.some((other) => isOf(other, name) || isOf(name, other)))) {
       return over("a newer run has its jobs");
     }
-    // It has nothing to do here, and says so: were it started again, it would only end again.
-    if (run.rests && this.#o.away !== undefined) return;
+    // It has nothing to do here, and says so: were it started again, it would only end again. Until one of those that it waits for
+    // is there: a machine that asks a standby for jobs too.
+    if (run.rests && this.#o.away !== undefined && this.#waits(jobs)) return;
     const { mostMs = MOST_MS } = this.#o;
     if (now - (run.how.back ?? run.beganAt) > mostMs) return over("it began more than a day ago");
     this.#started.add(id);
@@ -221,6 +222,11 @@ export class Unfinished {
       })
       // The agent stopped meanwhile: the next one looks at it again.
       .catch(() => {});
+  }
+
+  /** Whether each job that a run waits for machines with waits for them still. */
+  #waits(jobs: readonly Job[]): boolean {
+    return lastOf(jobs).every((job) => job.cut !== true || this.#o.away?.(job) !== undefined);
   }
 
   #forget(id: string): void {

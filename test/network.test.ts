@@ -33,6 +33,7 @@ import { Network, networkText, type PushedThere } from "../src/network.ts";
 import { routerPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { MACHINE_NAME } from "../src/routing.ts";
+import type { StandbyLink, StandbyState } from "../src/standbylink.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { systemd } from "../src/systemd.ts";
 import { VERSION } from "../src/version.ts";
@@ -54,6 +55,12 @@ afterEach(async () => {
   await Promise.all(agents.map((agent) => agent.stop()));
   rmSync(root, { recursive: true, force: true });
 });
+
+/** What a machine has for its router's standby, where that isn't what is tested. */
+const asksNone = {
+  ...{ state: { asks: false, connected: false }, changed: () => {}, stop: async () => {} },
+  work: { jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} },
+} as unknown as StandbyLink;
 
 const home = (name: string) => join(root, name);
 /** An agent of a machine called `name`, which asks and tries again quickly. */
@@ -893,7 +900,7 @@ describe("a router with two addresses", () => {
     const p = paths(home("mac"));
     const worker = () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} });
     const own = { paths: p, name: "mac", about: () => about, say: () => {} };
-    const network = new Network({ ...own, worker, free: () => 1 } as never);
+    const network = new Network({ ...own, worker, free: () => 1, asking: () => asksNone } as never);
     const list = { waiting: [], jobs: [], toCome: [] };
     const said = (router: string): PushedThere => ({ router, ...list });
     const answers: ((router: string) => Promise<void>)[] = [];
@@ -1084,6 +1091,7 @@ describe("a runner that leaves its router", () => {
       push: () => false,
       pushed: undefined as never,
       worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: () => told.promise }),
+      asking: () => asksNone,
     });
     await network.follow({ router: address });
     expect(network.busy).toBe(false);
@@ -1233,6 +1241,7 @@ describe("a router whose address changed", () => {
       push: () => false,
       pushed: undefined as never,
       worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} }),
+      asking: () => asksNone,
     });
     await network.follow({});
     const all = { name: "pixel", projects: [], labels: ["db"], most: 1, paused: true };
@@ -1321,6 +1330,7 @@ describe("a router whose address changed", () => {
         push: () => false,
         pushed: undefined as never,
         worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} }),
+        asking: () => asksNone,
         addresses: async () => addresses,
         gateway: async () => gateway,
         follow: async (listen) => {
@@ -1624,6 +1634,18 @@ describe("a router's address", () => {
       { here: true },
     ]);
     expect(networkText({})).toEqual([]);
+  });
+
+  it("says how it is with its router's standby, for as long as that one is asked", () => {
+    const text = (standby?: StandbyState) =>
+      networkText({ router: { address: "https://mac:7433", connected: false, why: "gone", standby } } as never);
+    const away = "not connected to the router at https://mac:7433: gone";
+    const asks = "asks its router's standby for jobs meanwhile";
+    expect(text()).toEqual([away]);
+    expect(text({ asks: false, connected: false })).toEqual([away]);
+    expect(text({ asks: true, connected: true })).toEqual([away, asks]);
+    expect(text({ asks: true, connected: false })).toEqual([away, `${asks}: connecting`]);
+    expect(text({ asks: true, connected: false, why: "none works now" })).toEqual([away, `${asks}: none works now`]);
   });
 });
 
