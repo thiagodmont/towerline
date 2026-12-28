@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { writeSecret } from "./certificate.ts";
+import type { SentKey } from "./cloudflare/made.ts";
 import { hostOf } from "./codehost.ts";
 import type { Copy } from "./copy.ts";
 import { Holding } from "./holding.ts";
@@ -281,6 +282,8 @@ export interface RouterView {
   takes: boolean;
   /** Its standby, or null when none was set up. */
   standby: StandbyView | null;
+  /** The keys that it was sent from here, or null when that isn't known: a Towerline before 0.33.0 sent it, or none did. */
+  keys: SentKey[] | null;
   /** The projects whose pushes a standby hears, or would, and their repositories' addresses. */
   hears: { project: string; repo: string }[];
   /** This machine's other projects, whose pushes it doesn't hear, and why. `repo`: when only its GitHub token isn't enough. */

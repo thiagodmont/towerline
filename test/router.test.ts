@@ -61,7 +61,7 @@ describe("towerline router", () => {
     const { out, ...rest } = await router("status", "--json");
     expect([rest, JSON.parse(out)]).toEqual([
       { code: EXIT.ok, err: "" },
-      { schema: 1, takes: true, standby: null, hears: [], missing: [] },
+      { schema: 1, takes: true, standby: null, keys: null, hears: [], missing: [] },
     ]);
     for (const what of ["pause", "resume"])
       expect(await router(what)).toEqual({
@@ -188,6 +188,9 @@ describe("towerline router", () => {
     const its = checkoutsOf(paths(dir).checkouts, "docs", root);
     mkdirSync(its, { recursive: true, mode: 0o700 });
     writeFileSync(join(its, REPOSITORY_FILE), JSON.stringify({ project: "docs", root }));
+    const keys = { GH_TOKEN: { ends: "7f3a", at: 1798360000000 }, CI_INSTABOX_KEY: { ends: null, at: null } };
+    const made = { account: "a".repeat(32), worker: "towerline-mac-4f9c", version: "0.33.0", keys };
+    writeFileSync(paths(dir).cloudflare, JSON.stringify(made));
     starts();
     const says = async () => JSON.parse((await router("--json")).out);
     await until("the pushes to be its", async () => (await says()).takes);
@@ -390,7 +393,10 @@ describe("what it says of a standby", () => {
     ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, tokenEnds: null, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
-    routerText({ schema: 1, takes: true, hears: HEARS, missing: [], ...more, standby: standby(change) }, NOW);
+    routerText(
+      { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], ...more, standby: standby(change) },
+      NOW,
+    );
 
   it("is whose the pushes are", () => {
     const pushes = (takes: boolean, wrong: string | null, stands: StandbyView["stands"] = null) =>

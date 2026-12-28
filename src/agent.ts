@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { NO_ADDRESS, ownAddresses } from "./address.ts";
@@ -31,6 +30,7 @@ import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
 import { selfCommand } from "./client.ts";
+import { sentKeys } from "./cloudflare/made.ts";
 import { removeLeft } from "./cloudflare/wrangler.ts";
 import { CHECK_MS, type CloudChange, type CloudSettings, sizeText, TARGETS_VAR } from "./clouds.ts";
 import { type CodeHost, hostOf as codeHostOf, PullRequests } from "./codehost.ts";
@@ -45,6 +45,7 @@ import { MIN_USUAL, USUAL_MS } from "./history.ts";
 import { withoutKeys } from "./keys.ts";
 import { labelList, labelsProblem } from "./labels.ts";
 import { saidIn } from "./link.ts";
+import { takeLock } from "./lock.ts";
 import { ownKept, pruneLogs } from "./logs.ts";
 import { parseLook, Standing } from "./look.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
@@ -265,27 +266,6 @@ export async function programVersion(program: string, timeoutMs = 5000): Promise
 const LOCK_MS = 250;
 
 /**
- * Takes the agent's lock: an exclusive SQLite lock on its own file, held while the agent runs and freed by the
- * system when its process ends, however it ends. Nothing when another agent holds it; any other failure (a lock file
- * that isn't one) is thrown, so it isn't mistaken for an agent that runs.
- */
-function takeLock(path: string, ms: number): Database | undefined {
-  const db = new Database(path, { create: true });
-  try {
-    db.run(`pragma busy_timeout = ${ms}`);
-    db.run("pragma locking_mode = exclusive");
-    db.run("begin exclusive");
-    return db;
-  } catch (error) {
-    db.close();
-    if ((error as { code?: unknown }).code === "SQLITE_BUSY") return undefined;
-    throw new Error(
-      `can't take the agent's lock \`${path}\` (remove it if no agent runs): ${(error as Error).message}`,
-    );
-  }
-}
-
-/**
  * Starts the agent on Towerline's folder: the one process that owns the queue (docs/plan/agent.md › The local agent).
  */
 export function startAgent({
@@ -328,7 +308,7 @@ export function startAgent({
   const tooLong = socketTooLong(p.socket);
   if (tooLong !== undefined) throw new Error(tooLong);
   ownFolder(p);
-  const lock = takeLock(p.lock, lockMs);
+  const lock = takeLock(p.lock, lockMs, "the agent's", "no agent runs");
   // Another agent serves the folder: that is all a second one needs to know, whatever the configuration says now.
   if (lock === undefined) throw new AlreadyRunning(`an agent already serves \`${p.dir}\``);
   const held = inodeOf(p.lock);
@@ -429,7 +409,7 @@ export function startAgent({
     let lookAtBranches = () => {};
     /** What there is to say of the branches it watches: nothing, until it watches any. */
     let routerView = async (_ask: boolean): Promise<RouterView> => ({
-      ...{ schema: 1, takes: standing?.takes !== false, standby: null, hears: [], missing: [] },
+      ...{ schema: 1, takes: standing?.takes !== false, standby: null, keys: null, hears: [], missing: [] },
     });
     /** The same for a page, which asks each few seconds: the projects as they were last read. */
     let standbyPage = async (): Promise<RouterView | undefined> => undefined;
@@ -1228,7 +1208,8 @@ export function startAgent({
           return view === null ? undefined : lsStandby(view, said.takes, Object.keys(said.lacks).length);
         };
         const viewOf = (listed: Listed): RouterView => ({
-          ...{ schema: 1, takes: said.takes, standby: said.view(), ...heardOf(listed, said.lacks) },
+          ...{ schema: 1, takes: said.takes, standby: said.view(), keys: sentKeys(p.cloudflare) },
+          ...heardOf(listed, said.lacks),
         });
         routerView = async (ask) => {
           if (ask) await said.asks();

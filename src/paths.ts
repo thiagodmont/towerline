@@ -94,6 +94,8 @@ export interface Paths {
   back: string;
   /** On a router: what of its standby is on Cloudflare (`readMade`). */
   cloudflare: string;
+  /** Held by the one that changes that. */
+  cloudflareLock: string;
   /** Git's settings on a standby, in place of a user's: how it signs in to the repositories' host. */
   gitconfig: string;
 }
@@ -136,6 +138,7 @@ export function paths(dir: string): Paths {
     told: join(dir, "told.json"),
     back: join(dir, "back.json"),
     cloudflare: join(dir, "cloudflare.json"),
+    cloudflareLock: join(dir, "cloudflare.lock"),
     gitconfig: join(dir, "gitconfig"),
   };
 }
@@ -168,7 +171,7 @@ export function ownFolder(p: Paths): void {
   }
   if ((mode & 0o077) !== 0) chmodSync(p.dir, 0o700);
   ownFiles([p.state, `${p.state}-wal`, `${p.state}-shm`, p.lock, p.pid, p.log, p.config, p.mark, p.watched]);
-  ownFiles([p.certificate, p.machines, p.router]);
+  ownFiles([p.certificate, p.machines, p.router, p.cloudflareLock]);
 }
 
 /** Checks that each of `files` there is a file of the user's, and not a link: it may be opened. */

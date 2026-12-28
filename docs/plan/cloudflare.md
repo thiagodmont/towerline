@@ -119,6 +119,12 @@ towerline router remove cloudflare
 - **`cloudflare.json` says what there is** (the account, the Worker, the version, and what Cloudflare calls its containers), from
   before any of it is made until all of it is gone. So `add` or `remove` goes on from wherever one before it was cut short. The
   version is this one's only once the Worker was sent.
+- **Of each key there it says the end, and when it was sent** (`keys`, the last 4 letters, as `towerline keys` does): Cloudflare gives none
+  back, and a person must know which one to revoke. It is written once the key is there; one whose sending failed may be either
+  of the two, so nothing is said of it then. `router keys remove` deletes one, never the GitHub token's or the last that a job could run with.
+- **One at a time changes what is there** (`cloudflare.lock`): two commands, or a command and the dashboard, would each write what it
+  knows over the other's.
+- **The work is apart from who asks for it**: `setup.ts` looks, sends and deletes, and `command.ts` asks a person in a terminal.
 - **It stops when it is told to, at a question too**, and leaves no key behind.
 - **Sent again**, it keeps the Worker, the key, a pause, and each key that isn't given anew. Those of a cloud that is off now are
   deleted. It ends once the starter says that a container could start (`prepared`), or why none could. **Each sending has a name of
