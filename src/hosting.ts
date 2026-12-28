@@ -100,8 +100,8 @@ function readKept(folder: string): Kept | undefined {
   return { schema, hash: hash as string, sent, ...celestoKeys(celesto) };
 }
 
-const keep = (folder: string, kept: Kept, isNew = false) =>
-  writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, isNew);
+/** On the disk by then: a standby has what it says next, and without this file nobody hosts from that folder. */
+const keep = (folder: string, kept: Kept) => writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, true);
 
 /** Those of `all` that are told, of which there may be only so many: the ones that it has `now` first. */
 export const toldFirst = (now: readonly string[], all: readonly string[]): string[] =>
@@ -135,7 +135,7 @@ class Its {
       const { celesto = [] } = this.#kept;
       if (its.celesto !== undefined && !celesto.includes(its.celesto)) {
         const now = { ...this.#kept, celesto: [...celesto, its.celesto] };
-        // On the disk before a standby has that key.
+        // Before a standby has that key.
         if (!this.#closed) keep(options.folder, now);
         this.#kept = now;
       }
@@ -313,7 +313,7 @@ export class Hosting {
     }
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const kept: Kept = { schema: 1, hash, sent: crypto.randomUUID() };
-    keep(folder, kept, true);
+    keep(folder, kept);
     this.#begins(kept);
   }
 
