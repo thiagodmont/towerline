@@ -178,9 +178,17 @@ export type Event =
   /**
    * Who it waits behind changed, or the lock it waits for (`lock`: nothing once it waits for none), or the targets that
    * refuse to start it (`full`: while each that could take it does), or the user's machines that alone could run it,
-   * by name, none of them there now (`away`); or a target has it, whose provider is still to give it a machine (`asked`).
+   * by name, none of them there now (`away`), or resting (`paused`: those of them that do); or a target has it, whose provider is still to give it a machine (`asked`).
    */
-  | { event: "waiting"; ahead: Ahead[]; lock?: LockAhead; full?: FullAt[]; away?: string[]; asked?: AskedAt }
+  | {
+      event: "waiting";
+      ahead: Ahead[];
+      lock?: LockAhead;
+      full?: FullAt[];
+      away?: string[];
+      paused?: string[];
+      asked?: AskedAt;
+    }
   /**
    * It has its slot: run the command now. With `remote`, its target runs it (its job's `remote` says where): don't run
    * anything, wait for its end.

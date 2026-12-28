@@ -17,10 +17,24 @@ router and itself: which others that one has isn't known there. When `config.jso
   machine that asks: what it calls itself, its system and address, and a field for the number it shows. The page never has that
   number before it is typed: the agent says it once it was right, with the ✓, so the yes on the new machine can be checked
   against it. Never a machine that may push: that takes a terminal.
-- **It renames and removes them** in their row, removing once asked again, and has what each may run and its labels chosen
-  under it (`docs/plan/labels.md`). A runner's page changes nothing of them.
 - **Each part is put in place alone** at a refresh, so what is being typed in one stays: every part is there whatever it has to
   say. Its one link to another site, the standby's guide, opens a tab of its own: a join's code is in this one's memory.
+
+## A machine's row (TOW-126)
+
+Its row says how it is and what it runs, how much of it is in use, what it may run and its labels. On a router it opens a panel
+(`?machine=phone`), pauses the machine or has it go on, and removes it. A runner's page changes nothing of them.
+
+- **One panel, and one Save**, for its name, how many of its slots are used at most, its labels, and what it may run. It is one request of
+  what differs, checked whole by the agent: a name that is taken leaves the labels as they were too. This machine's own panel
+  has its slots, and no choice of projects.
+- **Before a label is taken away** the panel says which waiting jobs could run nowhere without it: those that this machine alone
+  could run. What comes of a change is said above the list.
+- **Paused once asked**, as a cloud is turned off, with the same choice when jobs run there: whoever has the dashboard's key can end
+  a machine's jobs too, all that it has of this router's. What waits for it then is said. Resumed at once.
+- **The list goes on around the panel**: while one machine or cloud is changed, the others' rows are put in place at each refresh, and
+  theirs alone. With a machine more or less there, not until the panel is closed.
+- **System and Now are no columns** since the mockup: the first is beside the name, and what it runs is in its status.
 
 ## A cloud's row (TOW-125)
 

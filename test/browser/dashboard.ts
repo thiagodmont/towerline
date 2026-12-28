@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { Access, startDashboard } from "../../src/dashboard.ts";
 import { findRouters } from "../../src/find.ts";
 import { joinRouter } from "../../src/join.ts";
 import { placeOfKey } from "../../src/keys.ts";
-import type { MachinesView } from "../../src/machines.ts";
+import { Machines, type MachinesView } from "../../src/machines.ts";
 import type { Job, JobRequest, Status, Target } from "../../src/model.ts";
 import { paths } from "../../src/paths.ts";
 import type { PushedJob } from "../../src/pushed.ts";
@@ -461,7 +461,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.sees("Routes now", ".map .routes");
         await page.sees("0 of 1 slot in use", ".map .to");
         // What is being typed elsewhere on the page stays.
-        await page.use("a[href='#/router?label=mac']");
+        await page.use("a[href='#/router?machine=mac']");
         await page.fill("input[name='labels']", "chrome");
         await page.choose(button);
         await page.sees("Paused. Pushes wait for this ", ".standby");
@@ -491,7 +491,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
           };
         })()`);
         await page.choose(button);
-        await page.use("a[href='#/router?label=mac']");
+        await page.use("a[href='#/router?machine=mac']");
         await page.fill("input[name='labels']", "docker");
         await page.js("release()");
         // It asks for the page again then, and that is dealt with a moment after.
@@ -512,7 +512,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
             document.dispatchEvent(new Event("visibilitychange"));
           })()`);
         await seen("hidden");
-        await page.js("(() => { location.hash = '#/router?label=mac'; })()");
+        await page.js("(() => { location.hash = '#/router?machine=mac'; })()");
         await Bun.sleep(100);
         await seen("visible");
         await page.fill("input[name='labels']", "gpu");
@@ -692,6 +692,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.fill(MOST, "2");
       await page.press("Enter");
       await until("it to be saved", () => file().most?.boat === 2);
+      await until("its panel to be closed", async () => !(await page.shown(MOST)));
       // Another cloud turned on meanwhile is said in its row, and what is typed stays.
       await page.use("a[aria-label='Edit Boat']");
       await until("its panel", () => page.shown(MOST));
@@ -896,15 +897,17 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.sees("Your clouds");
       };
       await leaves("#/router?cloud=boat", "form[data-cloud='boat'] [name='test']", "/api/keys/boat/test");
-      await leaves("#/router?label=mac", "form[data-machines='label'] [name='save']", "/api/machines/label");
+      const machine = "form[data-machines='edit']";
+      await leaves("#/router?machine=mac", `${machine} [name='save']`, "/api/machines/edit", [
+        `${machine} [name='labels']`,
+        "gpu",
+      ]);
       const slots = "form[data-setting='slots']";
       await leaves("#/settings", `${slots} [name='save']`, "/api/settings", [`${slots} [name='slots']`, "2"]);
     });
 
-    it("a machine is added, approved by its number, limited, renamed and removed", async () => {
+    it("a machine is added, approved by its number, and removed", async () => {
       const page = await mac("/router", hand);
-      expect(await run("unit", "true")).toBe(0);
-      expect(await run("e2e", "true", { project: "api", repo: API })).toBe(0);
       const port = await freePort();
       await post("/v1/config", { listen: `127.0.0.1:${port}` });
       await page.use("button[data-machines='add']");
@@ -947,55 +950,162 @@ for (const hand of ["pointer", "keyboard"] as const) {
       const name = await until("it to be there", async () => (await machines())[1]?.name);
       await page.sees(`${name} joined.`);
       await page.use(".bar .right a[href='#/router']");
-      // Limited to one project.
-      await page.use(`a[href='#/router?limit=${name}']`);
-      await page.choose("input[name='may'][value='only']");
-      await page.choose(`input[name='only'][value='${WEB}']`);
-      await page.use("form[data-machines='limit'] [name='save']");
-      await until("it to be limited", async () => (await machines())[1]?.projects?.length === 1);
-      expect((await machines())[1]?.projects).toEqual([WEB]);
-      await page.sees("web", `tr[data-key='${name}'] .may`);
-      // Its labels, and this machine's: typed as the list shows them, and refused when one is no label.
-      await page.use(`a[href='#/router?label=${name}']`);
-      await page.fill("input[name='labels']", "Chrome");
-      await page.press("Enter");
-      await page.sees("A label is 1 to 32 lowercase letters", "#labels-said");
-      await page.fill("input[name='labels']", " db, chrome ");
-      await page.use("form[data-machines='label'] [name='save']");
-      await page.sees("chrome, db", `tr[data-key='${name}'] .labels`);
-      expect((await machines())[1]?.labels).toEqual(["chrome", "db"]);
-      await page.use("a[href='#/router?label=mac']");
-      await page.fill("input[name='labels']", "cloudflare");
-      await page.press("Enter");
-      await page.sees("cloudflare", "tr[data-key='mac'] .labels");
-      expect((await machines())[0]?.labels).toEqual(["cloudflare"]);
-      await page.use("a[href='#/router?label=mac']");
-      await page.fill("input[name='labels']", "");
-      await page.use("form[data-machines='label'] [name='save']");
-      await page.sees("None", "tr[data-key='mac'] .labels");
-      expect((await machines())[0]?.labels).toEqual([]);
-      // At the address that the page had until 0.33.0, too.
-      await page.js("(() => { location.hash = '#/machines?label=mac'; })()");
-      await page.sees("What does mac have?", "form[data-machines='label']");
-      expect(await page.text("header nav [aria-current='page']")).toBe("Router");
-      // Renamed.
-      await page.use(`a[href='#/router?rename=${name}']`);
-      await page.fill("input[name='name']", "pixel");
-      await page.use("form[data-machines='rename'] [name='save']");
-      await page.sees("pixel", "tr[data-key='pixel']");
-      expect((await machines())[1]?.name).toBe("pixel");
       // Removed, once it was asked again: not by leaving it.
-      await page.use("a[href='#/router?remove=pixel']");
-      await page.sees("Remove pixel?");
-      await page.use("tr.ask a[href='#/router']");
-      await until("the question to go", async () => !(await page.text("#view")).includes("Remove pixel?"));
+      const [remove, row] = [`a[aria-label='Remove ${name}']`, `tr[data-key='${name}']`];
+      await page.use(remove);
+      await page.sees(`Remove ${name}?`);
+      await page.use("tr.ask a.b");
+      await until("the question to go", async () => !(await page.text("#view")).includes(`Remove ${name}?`));
       expect(await machines()).toHaveLength(2);
-      await page.use("a[href='#/router?remove=pixel']");
+      await page.use(remove);
       await page.use("tr.ask button[name='remove']");
       await until("it to be gone", async () => (await machines()).length === 1);
-      await until("it to go from the page", async () => !(await page.text("#view")).includes("pixel"));
+      await until("it to go from the page", async () => !(await page.shown(row)));
+      // At the address that the page had until 0.33.0, too.
+      await page.js("(() => { location.hash = '#/machines'; })()");
+      await page.sees("Your machines");
+      expect(await page.text("header nav [aria-current='page']")).toBe("Router");
+    });
+
+    it("a machine is edited in one panel, paused, and given jobs again, by its row", async () => {
+      const page = await mac("/router", hand);
+      expect(await run("unit", "true")).toBe(0);
+      expect(await run("e2e", "true", { project: "api", repo: API })).toBe(0);
+      await joined("phone", 3);
+      const row = (name: string) => `tr[data-key='${name}']`;
+      const [FORM, NAME, MOST, LABELS] = [
+        "form[data-machines='edit']",
+        ...["name", "most", "labels"].map((name) => `input[name='${name}']`),
+      ] as [string, string, string, string];
+      const isOff = () => page.js(`document.querySelector("${FORM} [name='save']").getAttribute("aria-disabled")`);
+      const at = () =>
+        page.js<string>("document.activeElement.getAttribute('aria-label') ?? document.activeElement.name");
+      // All that is changed is one request: with a label that is none, nothing of it is.
+      await page.sees("Connected 0 of 3 Every project -", row("phone"));
+      await page.use("a[aria-label='Edit phone']");
+      await page.sees("Edit phone", FORM);
+      expect([await isOff(), await at()]).toEqual(["true", "Edit phone"]);
+      await page.fill(NAME, "pixel");
+      await page.fill(MOST, "2");
+      await page.fill(LABELS, "Chrome");
+      await page.choose("input[name='may'][value='only']");
+      await page.choose(`input[name='only'][value='${WEB}']`);
+      expect(await isOff()).toBe("false");
+      await page.use(`${FORM} [name='save']`);
+      await page.sees("A label is 1 to 32 lowercase letters", "#machine-said");
+      expect((await machines())[1]).toMatchObject({ name: "phone", most: null, labels: [], projects: null });
+      await page.fill(LABELS, " db, chrome ");
+      await page.press("Enter");
+      await page.sees("Connected 0 of 3, at most 2 web chrome, db", row("pixel"));
+      expect((await machines())[1]).toMatchObject({ most: 2, labels: ["chrome", "db"], projects: [WEB] });
+      expect(await at()).toBe("Edit pixel");
+      // A choice that is refused has the focus still.
+      await page.use("a[aria-label='Edit pixel']");
+      await page.choose(`input[name='only'][value='${WEB}']`);
+      await page.press("Enter");
+      await page.sees("Tick one project at least", "#machine-said");
+      await until(
+        "its choices to be there again",
+        async () => !(await page.js(`document.querySelector("${FORM} [name='only']").disabled`)),
+      );
+      expect(await at()).toBe("only");
+      await page.use("tr.ask a.b");
+      await until("the panel to go", async () => !(await page.shown(FORM)));
+      // This machine has slots of its own, and rests by them.
+      await page.use("a[aria-label='Edit mac']");
+      await page.sees("Its slots are how many jobs run here at once", FORM);
+      await page.fill(MOST, "4");
+      await page.press("Enter");
+      await page.sees("Router 0 of 4", row("mac"));
+      // What runs there is ended with the pause when that is chosen, and what waits for it is said.
+      await page.use("a[aria-label='Edit pixel']");
+      await page.choose("input[name='may'][value='all']");
+      await page.fill(MOST, "1");
+      await page.use(`${FORM} [name='save']`);
+      await page.sees("at most 1 Every project", row("pixel"));
+      const [first, next] = await onOthers("ci/check", "ci/next");
+      await until("one to run there", async () => (await machines())[1]?.running.length === 1);
+      await page.sees("runs web › ci/check", row("pixel"));
+      await page.use("a[aria-label='Pause pixel']");
+      await page.sees(
+        "Pause pixel? It gets no new job until you resume it. The one that runs there goes on to its end. Pause it End its job too Cancel",
+        `${FORM} .ask`,
+      );
+      await page.use("tr.ask a.b");
+      await until("the question to go", async () => !(await page.shown(FORM)));
+      expect((await machines())[1]?.paused).toBe(false);
+      // Why it wasn't paused is there still once the list is another.
+      await page.use("a[aria-label='Pause pixel']");
+      const change = spyOn(Machines.prototype, "change").mockImplementationOnce(() => {
+        throw new Error("the disk is full");
+      });
+      await page.use(`${FORM} [name='pause']`);
+      await page.sees("The disk is full.", "#machine-said");
+      change.mockRestore();
+      await post("/v1/machines/pixel/label", { labels: ["gpu"] });
+      await page.sees("gpu", row("pixel"));
+      expect(await page.text("#machine-said")).toBe("The disk is full.");
+      await page.use(`${FORM} [name='end']`);
+      await page.sees("Waits until pixel is resumed: web › ci/next.", "#machines-said");
+      await page.sees("Paused by you", row("pixel"));
+      const queue = (agents[0] as Agent).queue;
+      await until("its job to be ended", () => queue.get(first)?.state === "canceled");
+      expect([queue.get(next)?.state, await at()]).toEqual(["queued", "Edit pixel"]);
+      // Another being changed stays as it is typed, and the row says how this one is.
+      await page.use("a[aria-label='Edit mac']");
+      await page.fill(LABELS, "gpu");
+      await page.use("button[aria-label='Resume pixel']");
+      await page.sees("Connected, runs web › ci/next", row("pixel"));
+      expect([await page.value(LABELS), await at()]).toEqual(["gpu", "Pause pixel"]);
+      expect((await machines())[1]?.paused).toBe(false);
+      await queue.cancel(next);
+      // A pause that lets it be.
+      await page.use("a[aria-label='Pause pixel']");
+      await page.use(`${FORM} [name='pause']`);
+      await page.sees("Paused by you", row("pixel"));
     });
   });
+}
+
+/** Has another machine join this one, with so many slots. */
+async function joined(name: string, slots: number) {
+  await post("/v1/config", { listen: `127.0.0.1:${await freePort()}` });
+  const { code } = await post<{ code: string }>("/v1/machines", { name });
+  machine(name, 0, { slots, workerTimes: { reportMs: 30 } });
+  const res = await new AgentClient(paths(home(name)).socket).request("POST", "/v1/config", { router: code });
+  if (!res.ok) throw new Error(await res.text());
+  await until("it to connect", async () => (await machines())[1]?.connected);
+}
+
+/** Queues these jobs for another machine alone, each of which runs until it is ended: their ids. */
+async function onOthers(...names: string[]): Promise<[string, string]> {
+  const steps = "steps: [{uses: actions/checkout@v4}, {run: sleep 600}]";
+  const repo = repository({
+    ".towerline/workflows/ci.yml": `on: push\njobs:\n  check: { runs-on: self-hosted, ${steps} }\n`,
+  });
+  const commit = Bun.spawnSync(["git", "-C", repo, "rev-parse", "HEAD"], { env: withoutGitEnv(process.env) });
+  const strategy = { "fail-fast": true, "job-index": 0, "job-total": 1, "max-parallel": 1 };
+  const spec = {
+    file: ".towerline/workflows/ci.yml",
+    job: "check",
+    entry: {},
+    needs: {},
+    github: {},
+    inputs: {},
+    strategy,
+  };
+  const ids = names.map((name) => {
+    const { id } = (agents[0] as Agent).queue.submit(
+      {
+        ...{ project: "web", name, command: ["towerline", "steps", "spec.json"], weight: 1, targets: ["machine"] },
+        ...{ commit: commit.stdout.toString().trim(), repo, branch: "main" },
+        steps: { spec, runsOn: ["self-hosted"], pushed: true },
+      },
+      () => {},
+    );
+    return id;
+  });
+  return ids as [string, string];
 }
 
 /** The Router page of a machine with Boat on: a pretend one, that takes the keys in `takes`, once `wait` is over. */

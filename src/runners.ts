@@ -254,8 +254,10 @@ export function serveRunners(options: {
       const ask = parseAsk(body);
       if (typeof ask === "string") return says(400, { error: ask });
       machines.heard(name, about);
-      // It heard other labels last: they changed between two of its asks, or the answer that said so was lost.
-      const isNews = body.labels !== undefined && !Bun.deepEquals(body.labels, machines.labels(name));
+      // It heard otherwise last: that changed between two of its asks, or the answer that said so was lost.
+      const isNews =
+        (body.labels !== undefined && !Bun.deepEquals(body.labels, machines.labels(name))) ||
+        (body.paused !== undefined && body.paused !== machines.isPaused(name));
       // That is answered at once, and so is its first ask: it learns that it is connected.
       const over =
         body.wait === false || isNews
@@ -273,6 +275,7 @@ export function serveRunners(options: {
         addresses: options.addresses?.() ?? [],
         mayPush: machines.mayPush(name),
         labels: machines.labels(name),
+        ...(machines.isPaused(name) ? { paused: true } : {}),
         ...(job === undefined ? {} : { job }),
       });
     },

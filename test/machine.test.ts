@@ -30,7 +30,7 @@ import {
   type SaidEnd,
 } from "../src/machine.ts";
 import { type About, type MachineView, parseAbout, viewOf } from "../src/machines.ts";
-import { invalid, type Job, type JobRequest, type Steps, systemsOf, whyNot } from "../src/model.ts";
+import { invalid, type Job, type JobRequest, NotNow, type Steps, systemsOf, whyNot } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { LINUX_VAR } from "../src/program.ts";
 import { Queue } from "../src/queue.ts";
@@ -167,12 +167,12 @@ describe("the router's side", () => {
     expect(of.hasRoom(two("4"), [two("1"), two("2"), two("3")])).toBe(false);
   });
 
-  it("tells a machine that its labels changed at once, with the ask it holds", async () => {
+  it("tells a machine what its user said of it at once, with the ask it holds", async () => {
     const of = target();
     const held = asks(of, "phone", 1);
-    of.labelled("phone");
+    of.told("phone");
     expect(await held.given).toBeUndefined();
-    of.labelled("phone");
+    of.told("phone");
   });
 
   it("holds a machine for the job that waits for it, and leaves the others to those after", () => {
@@ -504,6 +504,81 @@ describe("the router's side", () => {
     expect(last.report("phone", "c", { at: 0, log: nothing, ended: { exitCode: 1 } })).toMatchObject({ ended: true });
     expect(await last.status(job({ id: "c" }))).toMatchObject({ state: "failed" });
     expect(last.limited("phone")).toEqual([]);
+  });
+
+  it("gives a paused machine no job: one on its way waits again, and one that it took goes on", async () => {
+    const rests = (paused: boolean) => {
+      machines = [known("phone", { paused, slots: 2 })];
+    };
+    rests(false);
+    const of = target({ takeMs: 5000, noTakerMs: 5000 });
+    const phone = asks(of, "phone", 2);
+    const took = of.start(job({ id: "a" }));
+    expect((await phone.given)?.id).toBe("a");
+    // Said to be there; its commit isn't asked for yet.
+    const second = asks(of, "phone", 1, ["a"]);
+    await took;
+    const offered = of.start(job({ id: "b" }));
+    expect((await second.given)?.id).toBe("b");
+    rests(true);
+    expect(of.limited("phone")).toEqual([]);
+    await expect(offered).rejects.toThrow(NotNow);
+    expect(of.report("phone", "b", { at: 0, log: nothing })).toMatchObject({ stop: true });
+    expect(of.jobsOf("phone").map(({ id }) => id)).toEqual(["a"]);
+    expect(of.bundle("phone", "a")).toEndWith("job.bundle");
+    // It is no reason to refuse a job, which waits for it by name.
+    asks(of, "phone", 1, ["a"]);
+    expect(of.hasRoom(job({ id: "c" }), [])).toBe(false);
+    expect([of.fits(job()), of.refuses(job()), of.able(job())]).toEqual([true, undefined, ["phone"]]);
+    expect([of.awaits(job()), of.paused()]).toEqual([["phone"], ["phone"]]);
+    // One that is there and doesn't rest is waited for as ever, with nothing said.
+    machines.push(known("nas"));
+    expect([of.awaits(job()), of.paused()]).toEqual([[], ["phone"]]);
+    rests(false);
+    expect([of.awaits(job()), of.paused(), of.hasRoom(job({ id: "c" }), [])]).toEqual([[], [], true]);
+    expect(of.report("phone", "a", { at: 0, log: nothing, ended: { exitCode: 0 } })).toMatchObject({ ended: true });
+    expect(of.jobsOf("phone")).toEqual([]);
+  });
+
+  it("ends a start at once when a pause leaves no machine for it, and looks for one a while otherwise", async () => {
+    const clock = { now: Date.now, noTakerMs: 50 };
+    machines = [known("phone", { paused: true }), known("nas", { projects: [] })];
+    await expect(target(clock).start(job())).rejects.toThrow("the machines that could run it are paused");
+    // Another that could have it is there and full: it waits for either of them in the queue.
+    machines = [known("phone", { paused: true }), known("nas")];
+    const full = target({ now: Date.now, noTakerMs: 60_000 });
+    asks(full, "nas", 0);
+    await expect(full.start(job())).rejects.toThrow(NotNow);
+    machines = [known("phone", { paused: true, projects: [] }), known("nas")];
+    await expect(target(clock).start(job())).rejects.toThrow("no machine with room for it took it");
+    // One that it was offered to may have it, whose answer was lost: it isn't started again for another's pause.
+    machines = [known("phone"), known("nas", { paused: true })];
+    const of = target({ ...clock, takeMs: 5 });
+    const phone = asks(of, "phone", 1);
+    const start = of.start(job());
+    expect((await phone.given)?.id).toBe("j1");
+    asks(of, "phone", 0);
+    machines = [known("phone", { connected: false }), known("nas", { paused: true })];
+    await expect(start).rejects.toThrow("no machine with room for it took it");
+  });
+
+  it("uses no more of a machine's slots than its user says", () => {
+    machines = [known("phone", { slots: 4, most: 2 })];
+    const of = target();
+    asks(of, "phone", 4);
+    const small = (id: string) => job({ id });
+    expect(of.mostSlots).toBe(2);
+    expect([2, 3].map((weight) => of.fits(job({ weight })))).toEqual([true, false]);
+    expect(of.hasRoom(small("2"), [small("1")])).toBe(true);
+    expect(of.hasRoom(small("3"), [small("1"), small("2")])).toBe(false);
+    machines = [known("phone", { slots: 4 })];
+    expect(of.mostSlots).toBe(4);
+    expect(of.hasRoom(small("3"), [small("1"), small("2")])).toBe(true);
+    // Its own jobs leave it less than that; and it has no more for a number over its slots.
+    machines = [known("phone", { slots: 4, most: 9 })];
+    expect(of.mostSlots).toBe(4);
+    asks(of, "phone", 1);
+    expect(of.hasRoom(small("2"), [small("1")])).toBe(false);
   });
 
   it("keeps a log as it comes, each part once, and no more than a log's most", async () => {
@@ -1609,6 +1684,122 @@ jobs:
     expect(get.status).toBe(405);
   });
 
+  it("rest while their user says so: what one runs goes on, or is ended, and the next job waits for it", async () => {
+    const go = join(root, "go");
+    const of = repository(`echo started; until [ -e '${go}' ]; do sleep 0.02; done`);
+    // An ask is held for longer than a test may take: only what the router says at once is heard.
+    const mac = await router({ network: { name: "mac", holdMs: 200_000, retryMs: 10, listenAgainMs: 20 } });
+    const phone = await runner();
+    await connected(mac);
+    const said = async (args: string[], on = "mac") => {
+      const out = { out: "", err: "" };
+      const env = { ...process.env, TOWERLINE_HOME: home(on), TOWERLINE_JOB: "", TOWERLINE_TARGETS: "" };
+      const sys = { ...realSystem(), env, self: [process.execPath, MAIN], terminal: () => false };
+      const code = await cli(args, { out: (t) => (out.out += t), err: (t) => (out.err += t) }, sys);
+      return { code, ...out };
+    };
+    const list = async (on: string) => (await said(["machines"], on)).out;
+    const first = queued(mac, request(of));
+    await until("it to run there", () => first.log().includes("started"));
+    const next = queued(mac, request(of, { name: "ci/next" }));
+    expect(await said(["machines", "pause", "PHONE"])).toEqual({
+      code: 0,
+      out: "",
+      err:
+        "✓ phone is paused: it gets no job until `towerline machines resume phone`\n" +
+        "  web › ci/check runs there now, and will finish\n  web › ci/next waits for it\n",
+    });
+    expect(await list("mac")).toMatch(/\nphone +paused by you +1 of 1 +web › ci\/check\n/);
+    // It hears so with the ask it holds, and says who did it.
+    await until("the runner to hear it", async () => (await its(phone, "phone")).paused);
+    expect(await list("phone")).toMatch(/\nphone \(here\) +paused by mac /);
+    expect(next.events.at(-1)).toMatchObject({ event: "waiting", away: ["phone"], paused: ["phone"] });
+    expect((await said(["ls"])).out).toMatch(/ waiting +web › ci\/next .* for phone, which is paused/);
+    expect((await said(["status", next.id])).out).toContain("for phone, which is paused\n");
+    expect(JSON.parse((await said(["status", next.id, "--json"])).out).job).toMatchObject({
+      away: ["phone"],
+      paused: ["phone"],
+    });
+    const { url } = (await post("mac", "/v1/dashboard", {})) as { url: string };
+    const { origin, hash } = new URL(url);
+    for (const [at, words] of [
+      ["runs", "Waits for phone, which is paused"],
+      [`runs/${next.id}`, "waits for phone, which is paused</span>"],
+      ["router", "Paused by you, still runs <b>web › ci/check</b>"],
+    ] as const) {
+      const res = await fetch(`${origin}/api/${at}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } });
+      expect(await res.text()).toContain(words);
+    }
+    writeFileSync(go, "");
+    expect(await first.ended).toMatchObject({ job: { state: "passed", remote: { id: "phone" } } });
+    await Bun.sleep(300);
+    expect(mac.queue.get(next.id)?.state).toBe("queued");
+    // The one that waited goes there at once.
+    expect(await said(["machines", "resume", "phone"])).toMatchObject({ code: 0, err: "✓ phone gets jobs again\n" });
+    expect(await next.ended).toMatchObject({ job: { state: "passed", remote: { id: "phone" } } });
+    await until("the runner to hear that too", async () => (await its(phone, "phone")).paused === false);
+    // What it runs is ended when that is asked.
+    rmSync(go);
+    const last = queued(mac, request(of));
+    await until("it to run there", () => last.log().includes("started"));
+    expect((await said(["machines", "pause", "phone", "--end"])).err).toContain(
+      "ci/check runs there now, and is asked to stop\n",
+    );
+    expect(await last.ended).toMatchObject({ job: { state: "canceled" } });
+    for (const [args, why, on] of [
+      [["pause", "mac"], "`mac` is this machine itself: `towerline config set slots 0` has it run no job", "mac"],
+      [["pause", "nobody"], "no machine is called `nobody`", "mac"],
+      [["pause", "phone"], "which says when it rests: run `towerline machines pause` there", "phone"],
+      [["resume", "phone"], "which says when it rests: run `towerline machines resume` there", "phone"],
+    ] as const) {
+      expect(await said(["machines", ...args], on)).toMatchObject({ code: 1, err: expect.stringContaining(why) });
+    }
+    for (const body of [{}, { paused: "yes" }, { paused: true, end: "yes" }])
+      await expect(post("mac", "/v1/machines/phone/pause", body)).rejects.toThrow("true or false");
+    const get = await new AgentClient(paths(home("mac")).socket).request("GET", "/v1/machines/phone/pause");
+    expect(get.status).toBe(405);
+  });
+
+  it("are used up to the slots that their user says, this one's own too", async () => {
+    const go = join(root, "go");
+    const of = repository(`echo started; until [ -e '${go}' ]; do sleep 0.02; done`);
+    const mac = await router();
+    await runner({ slots: 3 });
+    await until("it to connect", async () => (await its(mac, "phone")).connected);
+    const slots = async (...args: string[]) => {
+      const out = { out: "", err: "" };
+      const env = { ...process.env, TOWERLINE_HOME: home("mac"), TOWERLINE_JOB: "", TOWERLINE_TARGETS: "" };
+      const sys = { ...realSystem(), env, self: [process.execPath, MAIN], terminal: () => false };
+      const io = { out: (t: string) => (out.out += t), err: (t: string) => (out.err += t) };
+      return { code: await cli(["machines", ...args], io, sys), ...out };
+    };
+    expect(await slots("slots", "phone", "1")).toEqual({
+      code: 0,
+      out: "",
+      err: "✓ phone uses at most 1 slot from now on\n",
+    });
+    expect((await slots()).out).toMatch(/\nphone +connected +0 of 3, at most 1 +idle\n/);
+    const [first, second] = [queued(mac, request(of)), queued(mac, request(of, { name: "ci/next" }))];
+    await until("one to run there", () => first.log().includes("started"));
+    await Bun.sleep(200);
+    expect(mac.queue.get(second.id)?.state).toBe("queued");
+    // One that needs more than that waits for good, and it is said.
+    expect((await slots("slots", "phone", "--off")).err).toBe("✓ phone uses all the slots it has from now on\n");
+    await until("both to run there", () => second.log().includes("started"));
+    const wide = queued(mac, request(of, { name: "ci/wide", weight: 2 }));
+    expect((await slots("slots", "phone", "1")).err).toMatch(/ {2}web › ci\/wide waits, and can run nowhere now: /);
+    await mac.queue.cancel(wide.id);
+    writeFileSync(go, "");
+    await Promise.all([first.ended, second.ended]);
+    // This machine's is its own setting.
+    expect(await slots("slots", "mac", "0")).toMatchObject({ code: 0, err: "✓ mac has 0 slots from now on\n" });
+    expect(JSON.parse(readFileSync(paths(home("mac")).config, "utf8")).slots).toBe(0);
+    expect((await slots("slots", "mac", "--off")).err).toBe("✓ mac has 1 slot from now on: its own setting is gone\n");
+    expect(readFileSync(paths(home("mac")).config, "utf8")).not.toContain("slots");
+    expect(await slots("slots", "phone", "0")).toMatchObject({ code: 1, err: expect.stringContaining("1 to 1000") });
+    await expect(post("mac", "/v1/machines/phone/slots", {})).rejects.toThrow("`most` is a number, or null for all");
+  });
+
   it("run a job on the one that has its labels: a command too, which fails alone when none has", async () => {
     const of = repository('echo "a workflow on $TOWERLINE_TARGET"');
     writeFileSync(
@@ -1743,11 +1934,11 @@ sets:
       (await fetch(`${origin}/api/${path}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } })).text();
     expect(await page("runs")).toContain("Waits for phone, which is away");
     expect(await page(`runs/${id}`)).toContain("waits for phone, which is away</span>");
-    expect(await page("router?label=phone")).toMatch(
+    expect(await page("router?machine=phone")).toMatch(
       /<p class="stays">Without <b>chrome<\/b> or <b>db<\/b>, <b>.* › checks\/ui<\/b>, which waits, could run nowhere\.<\/p>/,
     );
-    const own = await page("router?label=mac");
-    expect(own).toContain("What does mac have?");
+    const own = await page("router?machine=mac");
+    expect(own).toContain("Edit mac");
     expect(own).not.toContain("could run nowhere");
     // It has them no more: no one does, and the job still waits.
     const off = await towerline(["machines", "label", "phone", "--off"]);

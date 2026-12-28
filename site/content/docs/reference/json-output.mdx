@@ -62,7 +62,8 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `targets[].queued[].waitsFor` | object or `null` | The `lock` it waits for and the `job` holding it; `null` when it waits for a slot. `on` is the target it needs the lock on, when it is for that one only, else `null` (since 0.26.0). |
 | `…locks`, `…locksOn` | array, object | The locks it needs wherever it runs, and those it needs on one target only, by target (`{ "local": ["web:db"] }`, since 0.26.0). |
 | `…labels` | string[] | What the machine of yours that runs it must have. Since 0.32.0. |
-| `targets[].queued[].away` | string[] | The machines that alone could run it, by name, while none of them is connected: it waits for one. Empty otherwise. Since 0.32.0. |
+| `targets[].queued[].away` | string[] | The machines that alone could run it, by name, while none of them takes one: it waits for one. Empty otherwise. Since 0.32.0. |
+| `targets[].queued[].paused` | string[] | Those of `away` that you [paused](/docs/targets/machine#pause-a-machine-or-use-less-of-it): the others aren't connected. Since 0.33.0. |
 | `…usualMs` | number or `null` | The job's usual time: the median of its passed runs lately. |
 | `…endsAt`, `…startsAt` | number or `null` | About when a running job ends, or a waiting one starts, from usual times. |
 | `…log` | string or `null` | A log file's path or a URL, once it runs and keeps one. |
@@ -120,6 +121,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "labels": [],
           "waitsFor": null,
           "away": [],
+          "paused": [],
           "usualMs": 130000,
           "endsAt": 1800000191000,
           "startsAt": null
@@ -149,6 +151,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "labels": [],
           "waitsFor": null,
           "away": [],
+          "paused": [],
           "usualMs": 120000,
           "endsAt": null,
           "startsAt": 1800000191000
@@ -185,6 +188,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
             }
           },
           "away": [],
+          "paused": [],
           "usualMs": 60000,
           "endsAt": null,
           "startsAt": 1800000311000
@@ -302,7 +306,8 @@ One job, under `job`.
 | `job.replacedBy` | string or `null` | The newer job that replaced it (`--replace`). |
 | `job.why` | string or `null` | Why it never ran, when its target couldn't start it, or no machine of yours has its labels. Since 0.30.0. |
 | `job.locks`, `waitsFor` | | Its locks, and the lock it waits for. |
-| `job.labels`, `away` | string[] | What the machine of yours that runs it must have, and the machines it waits for while none of them is connected. Since 0.32.0. |
+| `job.labels`, `away` | string[] | What the machine of yours that runs it must have, and the machines it waits for while none of them takes a job. Since 0.32.0. |
+| `job.paused` | string[] | Those of `away` that you paused. Since 0.33.0. |
 | `job.exitCode` | number or `null` | Its exit code, once it ended. |
 | `job.cpuP95`, `cpuAvg`, `peakRss`, `waitLoad` | number or `null` | What its run measured. |
 | `job.log` | string or `null` | Its log's path or URL. |
@@ -331,6 +336,7 @@ One job, under `job`.
     "labels": [],
     "waitsFor": null,
     "away": [],
+    "paused": [],
     "usualMs": null,
     "endsAt": null,
     "startsAt": null,
@@ -417,6 +423,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
       "labels": [],
       "waitsFor": null,
       "away": [],
+      "paused": [],
       "usualMs": null,
       "endsAt": null,
       "startsAt": null,
@@ -454,6 +461,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
       "labels": [],
       "waitsFor": null,
       "away": [],
+      "paused": [],
       "usualMs": null,
       "endsAt": null,
       "startsAt": null,
@@ -1086,6 +1094,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
 | `machines[].mayPush` | boolean or `null` | Whether what is pushed from it runs on the router. `null` for the router itself, or when a runner hasn't heard yet. |
 | `machines[].projects` | array or `null` | The addresses of the repositories whose jobs it may run ([`machines limit`](/docs/reference/cli#machines)). `null` for all of them, for the router itself, and on a runner, which isn't told. Since 0.23.0. |
 | `machines[].labels` | array or `null` | What its user says it has ([`machines label`](/docs/reference/cli#machines)), sorted: empty for none. `null` where it isn't known, as of the router on a runner. Since 0.32.0. |
+| `machines[].paused` | boolean | Whether its router's user [paused](/docs/reference/cli#machines) it: it gets no job. Since 0.33.0. |
+| `machines[].most` | number or `null` | How many of its slots the router uses at most ([`machines slots`](/docs/reference/cli#machines)); `null` for all of them, and on a runner, which isn't told. Since 0.33.0. |
 | `machines[].upgrade` | object or `null` | On a runner that [upgrades itself](/docs/targets/machine#let-a-runner-upgrade-itself), while it isn't at its router's version: `to`, the version it goes to, and `why`, a string when it couldn't yet, else `null`. Since 0.30.0. |
 
 ```json title="docs/samples/machines.json"
@@ -1108,6 +1118,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "mayPush": null,
       "projects": null,
       "labels": ["chrome", "cloudflare"],
+      "paused": false,
+      "most": null,
       "upgrade": null
     },
     {
@@ -1126,6 +1138,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "mayPush": true,
       "projects": null,
       "labels": [],
+      "paused": false,
+      "most": null,
       "upgrade": null
     },
     {
@@ -1144,6 +1158,8 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
       "mayPush": false,
       "projects": ["https://github.com/acme/web.git"],
       "labels": [],
+      "paused": false,
+      "most": null,
       "upgrade": null
     }
   ]

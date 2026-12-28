@@ -1,7 +1,7 @@
 import { isRelativePath, repoUrl } from "./codehost.ts";
 
 /*
- * Which repositories a machine may run jobs of (docs/plan/machines.md › Limiting a machine to some projects). A project
+ * Which repositories a machine may run jobs of (docs/plan/limits.md › Limiting a machine to some projects). A project
  * is known here by its repository's address, which is where its code comes from: its name is its folder's, or whatever
  * its run says.
  */

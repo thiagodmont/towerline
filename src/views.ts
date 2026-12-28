@@ -65,8 +65,12 @@ export interface LsJob {
   labels: string[];
   /** For a queued job, the lock it waits for, when it waits for one; nothing when it waits for a slot, or runs. */
   waitsFor: WaitsFor | null;
-  /** For a queued job, the machines that alone could run it, by name, while none of them is there; none otherwise. */
+  /**
+   * For a queued job, the machines that alone could run it, by name, while none of them takes one; none otherwise. And those
+   * of them that their user has rest, there or not.
+   */
   away: string[];
+  paused: string[];
   /** Its usual time: the median of its project and name's passed runs lately; nothing until it has one. */
   usualMs: number | null;
   /** A running job: about when it ends, from its usual time (ms since the epoch); nothing without one. */
@@ -105,8 +109,10 @@ export interface LsExtra {
   waits?: Readonly<Record<string, SaidWait>>;
   /** The queued jobs that wait for targets that refuse to start one, by id, with what those said (said with `waits`). */
   full?: Readonly<Record<string, FullAt[]>>;
-  /** The queued jobs that only machines that are away could run, by id, with those machines' names (said with `waits`). */
+  /** The queued jobs that only machines that take none now could run, by id, with those machines' names (said with `waits`). */
   away?: Readonly<Record<string, string[]>>;
+  /** The machines that their user has rest, by name (said with `waits`). */
+  paused?: readonly string[];
   /** The version of the Towerline that answers (the CLI). */
   towerline?: string;
   /** Whether an agent is there that doesn't answer. */
@@ -359,7 +365,7 @@ export function lsView(
       const last = on.queued.findLast((j) => j.position !== null)?.position ?? 0;
       const place = takesNoSlot(job, on.name) ? null : last + 1;
       const away = extra.away?.[job.id];
-      on.queued.push(lsJob(job, place, waits.get(job.id), usual.get(job.id), starts.get(job.id), away));
+      on.queued.push(lsJob(job, place, waits.get(job.id), usual.get(job.id), starts.get(job.id), away, extra.paused));
     }
   }
   for (const { jobs: some, project, commit = null, branch = null, repo = null, pr } of extra.coming ?? []) {
@@ -453,6 +459,7 @@ function lsJob(
   usual: number | undefined,
   startsAt: number | undefined,
   away: readonly string[] = [],
+  paused: readonly string[] = [],
 ): LsJob {
   const running = job.state === "running";
   return {
@@ -478,6 +485,7 @@ function lsJob(
     labels: [...(job.labels ?? [])],
     waitsFor: waitsFor(wait),
     away: [...away],
+    paused: away.filter((name) => paused.includes(name)),
     usualMs: usual ?? null,
     endsAt: running && usual !== undefined ? (job.startedAt ?? job.createdAt) + usual : null,
     startsAt: running ? null : (startsAt ?? null),
@@ -542,7 +550,7 @@ export function lsText(view: LsView, now: number): string {
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
         (j.state === "queued" && j.at === MACHINE && j.away.length === 0 ? " for another of your machines" : "") +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`) +
-        (j.away.length === 0 ? "" : `, for ${awayText(j.away)}`);
+        (j.away.length === 0 ? "" : `, for ${awayText(j.away, j.paused)}`);
       const what = madeFor(j);
       lines.push(
         `  ${state}  ${title(j).padEnd(width)}  ${j.id}  for ${duration(now - j.since)}${line}${what === "" ? "" : `  ${what}`}`,
@@ -680,8 +688,12 @@ export type StatusJob = Omit<
   labels: string[];
   /** For a queued job, the lock it waits for, when it waits for one; nothing otherwise. */
   waitsFor: WaitsFor | null;
-  /** For a queued job, the machines that alone could run it, by name, while none of them is there; none otherwise. */
+  /**
+   * For a queued job, the machines that alone could run it, by name, while none of them takes one; none otherwise. And those
+   * of them that their user has rest.
+   */
   away: string[];
+  paused: string[];
   /** Its usual time, while it runs or waits; nothing until it has one. */
   usualMs: number | null;
   /** A running job: about when it ends (ms since the epoch). */
@@ -708,8 +720,9 @@ export type StatusJob = Omit<
 export interface StatusEstimate {
   usualMs?: number;
   startsAt?: number;
-  /** The machines that alone could run it, none of them there now. */
+  /** The machines that alone could run it, none of which takes one now; and those that their user has rest. */
   away?: readonly string[];
+  paused?: readonly string[];
 }
 
 /** `towerline status <job> --json`. */
@@ -738,6 +751,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       labels: [...(job.labels ?? [])],
       waitsFor: waitsFor(wait),
       away: [...(estimate.away ?? [])],
+      paused: (estimate.away ?? []).filter((name) => estimate.paused?.includes(name) === true),
       usualMs: estimate.usualMs ?? null,
       endsAt:
         job.state === "running" && estimate.usualMs !== undefined
@@ -780,7 +794,7 @@ export function statusText(
   there?: { router: string; keepsLog: boolean },
 ): string {
   const ago = (t: number) => `${duration(now - t)} ago`;
-  const { usualMs, endsAt, startsAt, away } = statusView(job, wait, estimate).job;
+  const { usualMs, endsAt, startsAt, away, paused } = statusView(job, wait, estimate).job;
   const rows: [string, string][] = [
     [
       "state",
@@ -793,7 +807,7 @@ export function statusText(
   if (waiting !== null) rows.push(["waits", `${waitText(waiting)} (${waiting.job.id})`]);
   else if (job.state === "running" && job.remote?.waits === true)
     rows.push(["waits", `for a machine on \`${printable(`${job.target}`)}\``]);
-  else if (away.length > 0) rows.push(["waits", `for ${awayText(away)}`]);
+  else if (away.length > 0) rows.push(["waits", `for ${awayText(away, paused)}`]);
   else for (const one of full) rows.push(["waits", printable(`for \`${one.target}\`, which ${fullText(one, now)}`)]);
   if (there === undefined) rows.push(["command", printable(job.command.join(" "))]);
   else rows.push(["router", `${printable(there.router)}, which runs what is pushed from here`]);

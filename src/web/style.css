@@ -1828,6 +1828,10 @@ details ul {
   vertical-align: middle;
 }
 
+.machines .used {
+  white-space: nowrap;
+}
+
 .rows .acts {
   white-space: nowrap;
   text-align: right;
@@ -1875,10 +1879,6 @@ details ul {
   width: min(420px, 100%);
 }
 
-.machines .act.none {
-  color: var(--quiet);
-}
-
 .rows .ask td {
   padding: 0 16px;
   background: var(--wash);
@@ -1897,7 +1897,7 @@ details ul {
   margin-left: 8px;
 }
 
-/* A cloud's panel, under its row: its limit and the size of its machines side by side, then its key. */
+/* The panel of a cloud, or of a machine, under its row: its fields side by side, then a cloud's key, or what it may run. */
 .rows .choose .fields {
   display: flex;
   flex-wrap: wrap;
@@ -1910,7 +1910,7 @@ details ul {
   margin: 0;
 }
 
-.rows.clouds .name {
+.rows .choose .name {
   box-shadow: none;
 }
 
@@ -1918,6 +1918,21 @@ details ul {
   display: block;
   width: 150px;
   height: 44px;
+}
+
+.rows .fields .name.wide {
+  width: 340px;
+  max-width: 100%;
+}
+
+.rows .fields .name::placeholder {
+  font-weight: 400;
+  color: var(--quiet);
+  opacity: 1;
+}
+
+.rows .fields #machine-name {
+  width: 220px;
 }
 
 .rows .fields select.name {
@@ -1940,7 +1955,9 @@ details ul {
 
 /* A cloud's API key. Its letters are never shown, though its field is no password's: a browser would offer to
    keep that. */
-.choose label[for^="cloud-"] {
+.choose label[for^="cloud-"],
+.choose label[for^="machine-"],
+.choose .what {
   display: block;
   margin-bottom: 6px;
   font-size: 14px;
@@ -1987,10 +2004,9 @@ details ul {
   gap: 18px;
 }
 
-/* What a machine may run, or has: under its row, or first in the panel of the one being added. */
-.machines .may .act,
-.machines .labels .act {
-  margin: 0;
+/* What a machine may run: in the panel under its row, or first in that of the one being added. */
+.choose .what {
+  margin-top: 18px;
 }
 
 fieldset {
@@ -2363,7 +2379,7 @@ fieldset {
   .num .b {
     flex: 1;
   }
-  /* A machine to a block: its name and status, its system and slots, what it does and what changes it. */
+  /* A machine to a block: its name and slots, how it is, what it may run, what it has and what changes it. */
   .machines,
   .machines tbody {
     display: block;
@@ -2386,24 +2402,22 @@ fieldset {
     padding: 0;
     border: 0;
   }
-  .machines td:nth-child(2),
-  .machines td:nth-child(4),
-  .machines td.acts {
+  .machines td.used {
+    grid-row: 1;
+    grid-column: 2;
     text-align: right;
   }
-  .machines td:nth-child(3) {
+  .machines td.used::before {
+    content: "Slots: ";
     color: var(--quiet);
   }
-  .machines td:nth-child(4)::after {
-    content: " slots";
-  }
-  .machines td.acts {
-    grid-column: 2;
-    white-space: normal;
-  }
+  .machines td.is,
   .machines td.may,
-  .machines td.labels {
+  .machines td.labels,
+  .machines td.acts,
+  .machines tr.ask td {
     grid-column: 1 / -1;
+    text-align: left;
   }
   .machines td.may::before {
     content: "May run: ";

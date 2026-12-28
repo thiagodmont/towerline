@@ -1186,12 +1186,13 @@ async function hold(
         // Its targets refused to start one: who is before it is of no matter until one of them takes jobs again.
         const full = event.event === "waiting" && event.lock === undefined ? (event.full ?? []) : [];
         // Nor is it, while the only machines that could run it aren't there.
-        const away = event.event === "waiting" && event.lock === undefined ? (event.away ?? []) : [];
+        const [away, paused] =
+          event.event === "waiting" && event.lock === undefined ? [event.away ?? [], event.paused ?? []] : [[], []];
         const news =
           full.length > 0
             ? full.map(({ target, why }) => `${target}: ${why}`).join("\n")
             : away.length > 0
-              ? awayText(away)
+              ? awayText(away, paused)
               : behind;
         if (news !== "" && news !== told) {
           since ??= Date.now();
@@ -1576,9 +1577,18 @@ async function labelsHere(dir: string): Promise<string[] | undefined> {
   return info?.targets?.find((t) => t.name === LOCAL)?.labels;
 }
 
-/** The machines a job waits for, none of them there, in words: "mac, which is away", "mac or nas, which are away". */
-export function awayText(names: readonly string[]): string {
-  return `${names.map(printable).join(" or ")}, which ${names.length === 1 ? "is" : "are"} away`;
+/**
+ * The machines a job waits for, none of which takes one now, in words: "mac, which is away", "mac or nas, which are away",
+ * "mac, which is away, or phone, which is paused". `paused`: those of them that their user has rest.
+ */
+export function awayText(names: readonly string[], paused: readonly string[] = []): string {
+  const some = (those: readonly string[], how: string) =>
+    those.length === 0
+      ? []
+      : [`${those.map(printable).join(" or ")}, which ${those.length === 1 ? "is" : "are"} ${how}`];
+  const rest = names.filter((name) => paused.includes(name));
+  const away = names.filter((name) => !paused.includes(name));
+  return [...some(away, "away"), ...some(rest, "paused")].join(", or ");
 }
 
 /** `sys` without a leftover TOWERLINE_JOB: what it runs isn't in the slot of a job that ended. */

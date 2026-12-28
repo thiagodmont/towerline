@@ -1,10 +1,11 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { inWords } from "./address.ts";
-import type { Labelled, Limited } from "./agent.ts";
+import type { Labelled, Limited, Paused, SlotsSaid } from "./agent.ts";
 import type { FullAt } from "./api.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent, unansweringText } from "./client.ts";
+import type { Waiting } from "./configure.ts";
 import { LOG_CHUNK, PAGES, pageNamed } from "./dashboard.ts";
 import { filesOf, keptOf, listFiles } from "./files.ts";
 import {
@@ -434,6 +435,7 @@ async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { 
     waits,
     full = {},
     away = {},
+    paused = [],
   } = await answer<{ jobs: Job[] } & LsExtra>(client, "GET", "/v1/jobs?state=queued,running&usual=1&waits=1");
   const times = new Map(Object.entries(usual));
   const usualMs = times.get(job.id);
@@ -441,7 +443,7 @@ async function nowOf(client: AgentClient, job: Job): Promise<StatusEstimate & { 
   const wait = waitsAmong(info, jobs, waits).get(job.id);
   return {
     full: full[job.id] ?? [],
-    away: away[job.id] ?? [],
+    ...{ away: away[job.id] ?? [], paused },
     ...(usualMs === undefined ? {} : { usualMs }),
     ...(startsAt === undefined ? {} : { startsAt }),
     ...(wait === undefined ? {} : { wait }),
@@ -650,9 +652,25 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
 }
 
 const MACHINES_USAGE =
-  "usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines label <name> <label>... | machines label <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all";
+  "usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines label <name> <label>... | machines label <name> --off | machines slots <name> <number> | machines slots <name> --off | machines pause <name> [--end] | machines resume <name> | machines rename <name> <new name> | machines remove <name> | machines remove --all";
 
-/** `towerline machines`: every machine that shares this queue, with how it is; or one added, renamed or removed. */
+const isOff = (rest: readonly string[]) => rest.length === 1 && rest[0] === "--off";
+const areWords = (rest: readonly string[]) =>
+  rest.length > 0 && rest.every((word) => word !== "" && !word.startsWith("-"));
+
+/** What may stand after the machine's name, by what is asked of it. */
+const AFTER_NAME: Readonly<Record<string, (rest: readonly string[]) => boolean>> = {
+  add: (rest) => rest.length === 0,
+  limit: (rest) => isOff(rest) || areWords(rest),
+  label: (rest) => isOff(rest) || areWords(rest),
+  slots: (rest) => isOff(rest) || (rest.length === 1 && /^\d{1,4}$/.test(rest[0] as string)),
+  pause: (rest) => rest.length === 0 || (rest.length === 1 && rest[0] === "--end"),
+  resume: (rest) => rest.length === 0,
+  rename: (rest) => rest.length === 1,
+  remove: (rest) => rest.length === 0,
+};
+
+/** `towerline machines`: every machine that shares this queue, with how it is; or one added, changed, paused or removed. */
 export async function machines(
   args: readonly string[],
   io: Io,
@@ -666,12 +684,8 @@ export async function machines(
   const list = what === undefined || (what === "--json" && name === undefined);
   const all = what === "remove" && name === "--all";
   const named = name === undefined ? what === "add" : all || !name.startsWith("-");
-  const lists = what === "limit" || what === "label";
-  const off = lists && rest.length === 1 && rest[0] === "--off";
-  const right = lists
-    ? off || (rest.length > 0 && rest.every((word) => word !== "" && !word.startsWith("-")))
-    : rest.length === (what === "rename" ? 1 : 0);
-  if (!list && (!["add", "limit", "label", "rename", "remove"].includes(what) || !named || !right)) {
+  const off = isOff(rest);
+  if (!list && (!Object.hasOwn(AFTER_NAME, what) || !named || AFTER_NAME[what]?.(rest) !== true)) {
     io.err(`towerline machines: ${MACHINES_USAGE}\n`);
     return EXIT.usage;
   }
@@ -680,44 +694,34 @@ export async function machines(
     await ensureAgent(dir, { self: sys.self, start: starter(sys) });
     const client = new AgentClient(paths(dir).socket);
     const projects = await projectsAsked(only ?? (what === "limit" && !off ? rest : []), sys);
-    const [method, path, body] = list
-      ? (["GET", "/v1/machines", undefined] as const)
-      : what === "add"
-        ? ([
-            "POST",
-            "/v1/machines",
-            {
-              ...(name === undefined ? {} : { name }),
-              ...(mayPush ? { mayPush } : {}),
-              ...(only === undefined ? {} : { only: projects }),
-              // Someone is here to type a number, and this command waits: a machine may ask by name.
-              ...((["stdin", "stdout", "stderr"] as const).every((stream) => sys.terminal(stream))
-                ? { waits: true }
-                : {}),
-            },
-          ] as const)
-        : what === "limit"
-          ? ([
-              "POST",
-              `/v1/machines/${encodeURIComponent(name as string)}/limit`,
-              { only: off ? null : projects },
-            ] as const)
-          : what === "label"
-            ? ([
-                "POST",
-                `/v1/machines/${encodeURIComponent(name as string)}/label`,
-                { labels: off ? [] : rest },
-              ] as const)
-            : what === "rename"
-              ? (["POST", `/v1/machines/${encodeURIComponent(name as string)}/rename`, { name: rest[0] }] as const)
-              : all
-                ? (["POST", "/v1/machines/remove", undefined] as const)
-                : (["POST", `/v1/machines/${encodeURIComponent(name as string)}/remove`, undefined] as const);
-    const res = await client.request(method, path, body, AbortSignal.timeout(10_000));
+    const its = (path: string, body?: unknown) => [`/${encodeURIComponent(name as string)}/${path}`, body] as const;
+    const asks: Record<string, () => readonly [path: string, body: unknown]> = {
+      add: () => [
+        "",
+        {
+          ...(name === undefined ? {} : { name }),
+          ...(mayPush ? { mayPush } : {}),
+          ...(only === undefined ? {} : { only: projects }),
+          // Someone is here to type a number, and this command waits: a machine may ask by name.
+          ...((["stdin", "stdout", "stderr"] as const).every((stream) => sys.terminal(stream)) ? { waits: true } : {}),
+        },
+      ],
+      limit: () => its("limit", { only: off ? null : projects }),
+      label: () => its("label", { labels: off ? [] : rest }),
+      slots: () => its("slots", { most: off ? null : Number(rest[0]) }),
+      pause: () => its("pause", { paused: true, end: rest[0] === "--end" }),
+      resume: () => its("pause", { paused: false }),
+      rename: () => its("rename", { name: rest[0] }),
+      remove: () => (all ? ["/remove", undefined] : its("remove")),
+    };
+    const [path, body] = asks[what ?? ""]?.() ?? ["", undefined];
+    const res = await client.request(list ? "GET" : "POST", `/v1/machines${path}`, body, AbortSignal.timeout(10_000));
     const said = (await res.json()) as MachinesView &
       Added &
       Limited &
-      Labelled & { removed: string[]; error?: string };
+      Labelled &
+      SlotsSaid &
+      Paused & { removed: string[]; error?: string };
     // One from before codes answers with a line, or has no such path, or wants a name.
     // One from before limits makes a code with none: it is said nowhere, so no machine joins with it.
     const before =
@@ -742,6 +746,9 @@ export async function machines(
       if (watched) return await joins(name, said, client, io, sys, now, pollMs);
     } else if (what === "limit") io.err(limitedText(name as string, said));
     else if (what === "label") io.err(labelledText(said));
+    else if (what === "slots") io.err(slotsText(name as string, off ? null : Number(rest[0]), said));
+    else if (what === "pause") io.err(pausedText(said, rest[0] === "--end"));
+    else if (what === "resume") io.err(`✓ ${said.name} gets jobs again\n`);
     else if (what === "rename") io.err(`✓ ${name} is ${rest[0]} now\n`);
     else if (all) {
       const { removed } = said;
@@ -799,7 +806,28 @@ function limitedText(name: string, { projects, mayPush, running, waiting }: Limi
       ? ["  It may push, so what it pushes of these runs here, and can read what this machine can, other projects too"]
       : []),
     ...running.map((job) => `  ${title(job)} runs there now, and will finish`),
-    ...waiting.map((job) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``),
+    ...waiting.map(nowhereText),
+    "",
+  ].join("\n");
+}
+
+const nowhereText = (job: Waiting) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``;
+
+/** How many of a machine's slots are used now, and which jobs that leaves with nowhere to run. `slots`: this machine's own. */
+function slotsText(name: string, most: number | null, { waiting, slots }: SlotsSaid): string {
+  const count = (n: number) => `${n} slot${n === 1 ? "" : "s"}`;
+  const its = most === null ? "uses all the slots it has" : `uses at most ${count(most)}`;
+  const now = `${slots === undefined ? its : `has ${count(slots)}`} from now on`;
+  const unset = slots !== undefined && most === null ? ": its own setting is gone" : "";
+  return [`✓ ${name} ${now}${unset}`, ...waiting.map(nowhereText), ""].join("\n");
+}
+
+/** That a machine rests, what becomes of what it runs, and what waits for it. */
+function pausedText({ name, running, waiting }: Paused, ends: boolean): string {
+  return [
+    `✓ ${name} is paused: it gets no job until \`towerline machines resume ${name}\``,
+    ...running.map((job) => `  ${title(job)} runs there now, and ${ends ? "is asked to stop" : "will finish"}`),
+    ...waiting.map((job) => `  ${title(job)} waits for it`),
     "",
   ].join("\n");
 }
@@ -807,11 +835,7 @@ function limitedText(name: string, { projects, mayPush, running, waiting }: Limi
 /** What a machine's labels are now, and what they were when that is something else. */
 function labelledText({ name, labels, before, waiting = [] }: Labelled): string {
   const were = labels.join() === before.join() ? "as before" : `before: ${labelsText(before)}`;
-  return [
-    `✓ ${name} has ${labelsText(labels)} now (${were})`,
-    ...waiting.map((job) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``),
-    "",
-  ].join("\n");
+  return [`✓ ${name} has ${labelsText(labels)} now (${were})`, ...waiting.map(nowhereText), ""].join("\n");
 }
 
 /** What the agent says of a machine it made a code for. */

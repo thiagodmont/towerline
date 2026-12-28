@@ -29,7 +29,7 @@ import {
   saidIn,
 } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
-import { type About, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
+import { type About, type MachineChange, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
 import type { Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
 import { type PushedCommit, type PushedJobs, type PushedList, readPushedCommit, readPushedList } from "./pushed.ts";
@@ -63,7 +63,10 @@ interface MachinesHeard {
   removed(name: string): void;
   renamed(from: string, to: string): void;
   limited(name: string): Pick<Job, "project" | "name">[];
-  labelled(name: string): void;
+  /** What its router says of it changed: it hears that at once. */
+  told(name: string): void;
+  /** The jobs that it has now. */
+  jobsOf(name: string): Job[];
 }
 
 /** Where each name this machine is joined by works, in words: one line where both are the same. */
@@ -700,9 +703,13 @@ export class Network {
       roleOf(about.slots, router),
       { here: true, connected: true, seenAt: null },
       about,
-      router === undefined ? null : (this.#link?.link.state.mayPush ?? null),
-      null,
-      router === undefined ? (this.#config.labels ?? []) : (kept?.labels ?? null),
+      router === undefined
+        ? { labels: this.#config.labels ?? [] }
+        : {
+            mayPush: this.#link?.link.state.mayPush ?? null,
+            labels: kept?.labels ?? null,
+            paused: this.#link?.link.state.paused === true,
+          },
     );
     if (router === undefined) {
       // Those it knows are listed even while it listens nowhere.
@@ -850,58 +857,54 @@ export class Network {
   }
 
   /**
-   * Gives a machine another name, while its jobs run too: it is known by its key. A job it ran, or runs, keeps the name
-   * it had then. Throws, saying why, when it can't. False: `from` is this machine itself, whose name is a setting of its
-   * own, and `to` can be it.
+   * Changes what its router's user says of another machine, all of it or nothing, while its jobs run too: it is known by its
+   * key. A job it ran, or runs, keeps the name it had then. Says the jobs that it has the commit of and may run no more:
+   * they go on. Throws, saying why, when it can't.
    */
-  rename(from: string, to: string): boolean {
-    this.#isRouter("names it", "rename");
-    const isOwn = (name: string) => name.toLowerCase() === this.name.toLowerCase();
-    if (isOwn(from)) {
-      this.#known().checkFree(to);
-      return false;
+  change(
+    name: string,
+    change: MachineChange,
+  ): { name: string; labels: string[]; running: Pick<Job, "project" | "name">[] } {
+    const { name: to, projects, labels, most, paused } = change;
+    if (this.isOwn(name)) throw new Error(`\`${name}\` is this machine itself`);
+    if (to !== undefined && this.isOwn(to)) throw new Error(`\`${to}\` is this machine's own name`);
+    const before = this.#known().change(name, change);
+    const its = to ?? before.name;
+    if (its !== before.name) {
+      this.#work.renamed(before.name, its);
+      this.#say(`${before.name} is called ${its} now`);
     }
-    if (isOwn(to)) throw new Error(`\`${to}\` is this machine's own name`);
-    const before = this.#known().rename(from, to);
-    this.#work.renamed(before, to);
-    this.#say(`${before} is called ${to} now`);
-    return true;
+    if (projects !== undefined) {
+      const only = projects === null ? "every project" : `only ${projects.map(shownRepository).join(", ")}`;
+      this.#say(`${its} may run ${projects?.length === 0 ? "no project" : only} now`);
+    }
+    if (labels !== undefined) this.#say(`${its} has ${labelsText(labels)} now`);
+    if (most !== undefined)
+      this.#say(
+        `${its} is given ${most === null ? "all of its slots" : `${most} ${most === 1 ? "slot" : "slots"} at most`} now`,
+      );
+    if (paused !== undefined) this.#say(paused ? `${its} is paused: it gets no new job` : `${its} gets jobs again`);
+    const running = this.#work.limited(its);
+    if (labels !== undefined || paused !== undefined) this.#work.told(its);
+    return { ...before, running };
   }
 
-  /**
-   * Gives a machine these labels from now, in place of those it had: its name as it is, those, and whether it is this one,
-   * whose labels are a setting of its own, not changed here. Throws, saying why, when it can't.
-   */
-  label(name: string, labels: string[]): { name: string; before: string[]; own: boolean } {
-    this.#isRouter("says what it has", "label");
-    if (name.toLowerCase() === this.name.toLowerCase())
-      return { name: this.name, before: this.#config.labels ?? [], own: true };
-    const its = this.#known().label(name, labels);
-    this.#work.labelled(its.name);
-    this.#say(`${its.name} has ${labelsText(labels)} now`);
-    return { ...its, own: false };
+  /** Whether that is this machine's own name. */
+  isOwn(name: string): boolean {
+    return name.toLowerCase() === this.name.toLowerCase();
+  }
+
+  /** Throws when this machine can't be called so: another is, or may join as it. */
+  checkFree(name: string): void {
+    this.#known().checkFree(name);
   }
 
   /** Throws on a runner: what is asked is its router's to do. */
-  #isRouter(does: string, command: string): void {
+  isRouter(does: string, command: string): void {
     const { router } = this.#config;
     if (router === undefined) return;
     const its = this.#link?.link.state.router?.name ?? router;
     throw new Error(`this machine runs jobs for ${its}, which ${does}: run \`towerline machines ${command}\` there`);
-  }
-
-  /**
-   * Has a machine run jobs of these repositories only, from now, or of any with null. Says the jobs it has the commit of
-   * that it may run no more: they go on. Throws, saying why, when it can't.
-   */
-  limit(name: string, projects: string[] | null): Pick<Job, "project" | "name">[] {
-    this.#isRouter("says what it may run", "limit");
-    if (name.toLowerCase() === this.name.toLowerCase())
-      throw new Error(`\`${name}\` is this machine itself: a limit is for one of the others`);
-    const its = this.#known().limit(name, projects);
-    const only = projects === null ? "every project" : `only ${projects.map(shownRepository).join(", ")}`;
-    this.#say(`${its} may run ${projects?.length === 0 ? "no project" : only} now`);
-    return this.#work.limited(its);
   }
 
   /**
@@ -910,7 +913,7 @@ export class Network {
    */
   limitAdding(id: string, projects: string[] | null): void {
     const joined = this.#known().joined(id);
-    if (joined !== undefined) this.limit(joined, projects);
+    if (joined !== undefined) this.change(joined, { projects });
     else if (!this.#known().limitCode(id, projects))
       throw new Error("this code is no longer good: add the machine again");
   }

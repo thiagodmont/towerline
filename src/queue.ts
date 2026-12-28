@@ -13,6 +13,7 @@ import {
   type JobRequest,
   type JobState,
   LocalTarget,
+  NotNow,
   type Placed,
   StartCanceled,
   StartRefused,
@@ -54,9 +55,6 @@ const ASKED_AT_ONCE = 16;
 
 /** Where a refusal of a job by a target holds (`Target.scope`). */
 const placeIn = (target: Target, job: Placed): string => placeOf(target.name, target.scope?.(job));
-
-/** A job whose commit came while its target took no job, as it refused another: it wasn't asked for, and waits. */
-class NotNow extends Error {}
 
 /**
  * The queue the agent owns: its store, its targets and the runs waiting on it. Every change (a job in, a job's end, a
@@ -1096,6 +1094,7 @@ export class Queue {
         if (this.#refusals.any) this.#schedule();
       },
       asks: () => {
+        // Its commit came while its target took no job, as it refused another.
         if (this.#refusals.shut(place)) throw new NotNow(this.#refusals.full(place)?.why);
         start = this.#refusals.starts(place);
       },
@@ -1500,6 +1499,7 @@ export class Queue {
     const waits = this.lockWaits(jobs);
     const refused = this.refused(jobs);
     const gone = this.away(jobs);
+    const resting = this.paused();
     for (const job of jobs) {
       const listen = this.#listeners.get(job.id);
       if (job.state !== "queued" || listen === undefined) continue;
@@ -1507,7 +1507,8 @@ export class Queue {
       const lock = lockAhead(waits.get(job.id));
       const full = refused.get(job.id);
       const away = gone.get(job.id);
-      const now = key(ahead, lock, full, away);
+      const paused = away?.filter((name) => resting.includes(name)) ?? [];
+      const now = key(ahead, lock, full, away, paused);
       if (this.#told.get(job.id) === now) continue;
       this.#told.set(job.id, now);
       listen({
@@ -1516,12 +1517,18 @@ export class Queue {
         ...(lock === undefined ? {} : { lock }),
         ...(full === undefined ? {} : { full }),
         ...(away === undefined ? {} : { away }),
+        ...(paused.length === 0 ? {} : { paused }),
       });
     }
   }
 
+  /** The machines of the user's that they have rest, by name. */
+  paused(): string[] {
+    return this.#on().flatMap((t) => t.paused?.() ?? []);
+  }
+
   /**
-   * Of these jobs, those that only machines of the user's could run, none of which is there now: their names, by its id.
+   * Of these jobs, those that only machines of the user's could run, none of which takes one now: their names, by its id.
    * One that waited as its run ended waits still, for that run to go on.
    */
   away(jobs: readonly Job[] = this.#store.list("queued")): Map<string, string[]> {
@@ -1626,12 +1633,16 @@ function key(
   lock: LockAhead | undefined,
   full: readonly FullAt[] = [],
   away: readonly string[] = [],
+  paused: readonly string[] = [],
 ): string {
   // While they refuse, neither when each is asked again nor who is asked for first is news.
   const behind =
     full.length > 0
       ? full.map(({ target, why }) => `${target}:${why}`).join(";")
-      : [...ahead.map((a) => `${a.id}:${a.state}`), ...away.map((name) => `away:${name}`)].join(",");
+      : [
+          ...ahead.map((a) => `${a.id}:${a.state}`),
+          ...away.map((name) => `${paused.includes(name) ? "paused" : "away"}:${name}`),
+        ].join(",");
   return lock === undefined ? behind : `${behind};${lock.name}:${lock.on ?? ""}:${lock.by.id}:${lock.by.state}`;
 }
 

@@ -419,6 +419,10 @@ towerline machines limit <name> <project>...
 towerline machines limit <name> --off
 towerline machines label <name> <label>...
 towerline machines label <name> --off
+towerline machines slots <name> <number>
+towerline machines slots <name> --off
+towerline machines pause <name> [--end]
+towerline machines resume <name>
 towerline machines rename <name> <new name>
 towerline machines remove <name>
 towerline machines remove --all
@@ -429,6 +433,10 @@ towerline machines remove --all
 `limit` has a machine run only the jobs of these projects, and never be sent another's code; it replaces the projects given before, and `--off` lets it run every project again. `add --only` does it before the machine's first job. A project is one that has run jobs here, by its name (`web`, or `acme/web`); or, for any, the address of its repository, or `.` for this folder's. It says the jobs that go on there all the same, and those that wait and can now run nowhere. The list then has a column `MAY RUN`. Only the router can set a limit: see [Limit a machine to some projects](/docs/targets/machine#limit-a-machine-to-some-projects). Since 0.23.0.
 
 `label` says what a machine has that not every one of yours does, this one too: `towerline machines label mac-mini chrome cloudflare`. It gives all of its labels, in place of those it had, and `--off` leaves none. A label is a word of yours, 1 to 32 lowercase letters, digits, `.`, `_` and `-`, and a machine has 16 at most. A system or a processor isn't one: Towerline knows each machine's. The list then has a column `LABELS`. Only the router can set them. A job asks for them with [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have). It says the jobs that wait and can run nowhere any more. Since 0.32.0.
+
+`slots` says how many of a machine's slots this one's queue uses at most; `--off` uses all it has. The list then says `0 of 4, at most 2`. For this machine it is its own `slots` setting, 0 for none, and `--off` takes that away: it has 1 slot then. Since 0.33.0.
+
+`pause` gives a machine no job until `resume`, also when either restarts. What it runs goes on to its end, or is asked to stop now with `--end`; it says those jobs, and the ones that now wait for it. The machine this queue is on can't be paused: `towerline config set slots 0`. Since 0.33.0. See [Pause a machine, or use less of it](/docs/targets/machine#pause-a-machine-or-use-less-of-it).
 
 `rename` gives a machine another name, this one too (`name` in `config.json`), on the router and while it runs jobs. Its key and what it may do stay. A job that started before keeps the old name. Since 0.22.0.
 

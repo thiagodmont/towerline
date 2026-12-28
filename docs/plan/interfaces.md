@@ -65,7 +65,7 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   page itself, its script and style need no key; what the agent keeps does. The agent answers only requests for its own
   address (the `Host` 127.0.0.1 or localhost and its port: no other site's name that resolves here), and only reads
   (GET), but for this machine's settings, machines and clouds' keys, and a job it runs again: it has no route of the socket's, and
-  cancels nothing but what runs on a cloud that is turned off so. A change (`POST /api/settings`, `/api/machines/…`, `/api/keys/…`, `/api/runs/{id}/again`) takes the key and
+  cancels nothing but what runs on a cloud that is turned off so, or a machine paused so. A change (`POST /api/settings`, `/api/machines/…`, `/api/keys/…`, `/api/runs/{id}/again`) takes the key and
   this page's own `Origin`, and is never a GET a link could make. So the key is worth what `towerline machines` is: it can
   add a machine, never one that may push; `towerline keys`, which says none of them; and `towerline rerun` of a job kept here, for the commit it had, with no word of
   the request in its command but the id of a job that is there. Its answers allow no script but its own, no frame, no

@@ -22,6 +22,7 @@ import {
   keyHash,
   Machines,
   type MachinesView,
+  type MachineView,
   machineName,
   machinesText,
   olderOf,
@@ -267,7 +268,7 @@ describe("the machines a router knows", () => {
     // Joining by name takes another code in place of the first (`again`).
     const { id } = machines.code(undefined, false, [web]);
     machines.join(machines.again(id) as string, about, "phone");
-    machines.rename("phone", "pixel");
+    machines.change("phone", { name: "pixel" });
     for (const its of [machines, new Machines(file)]) {
       expect([its.mayRun("pixel", web), its.mayRun("pixel", other), its.mayRun("phone", web)]).toEqual([
         true,
@@ -282,8 +283,8 @@ describe("the machines a router knows", () => {
     const machines = new Machines(file);
     for (const name of ["phone", "nas"]) machines.join(machines.code(name).code, about, "x");
     expect(machines.views().map((m) => m.labels)).toEqual([[], []]);
-    expect(machines.label("PHONE", ["gpu", "chrome", "gpu"])).toEqual({ name: "phone", before: [] });
-    machines.rename("phone", "pixel");
+    expect(machines.change("PHONE", { labels: ["gpu", "chrome", "gpu"] })).toEqual({ name: "phone", labels: [] });
+    machines.change("phone", { name: "pixel" });
     // What it says of itself changes nothing of them.
     machines.heard("pixel", { ...about, labels: ["cloudflare"] } as never);
     for (const its of [machines, new Machines(file)]) {
@@ -293,8 +294,8 @@ describe("the machines a router knows", () => {
         ["pixel", ["chrome", "gpu"]],
       ]);
     }
-    expect(machines.label("pixel", ["db"])).toEqual({ name: "pixel", before: ["chrome", "gpu"] });
-    expect(() => machines.label("nobody", [])).toThrow("no machine is called `nobody`");
+    expect(machines.change("pixel", { labels: ["db"] })).toEqual({ name: "pixel", labels: ["chrome", "gpu"] });
+    expect(() => machines.change("nobody", { labels: [] })).toThrow("no machine is called `nobody`");
     // Those that can't be read are never none; those that can't be kept leave the ones before.
     const kept = readFileSync(file, "utf8");
     for (const wrong of ['"db"', "null", "[1]", '["a b"]', '["macos"]']) {
@@ -307,7 +308,7 @@ describe("the machines a router knows", () => {
     machines.join(machines.code("pixel").code, about, "x");
     expect(machines.labels("pixel")).toEqual([]);
     rmSync(root, { recursive: true });
-    expect(() => machines.label("nas", ["db"])).toThrow();
+    expect(() => machines.change("nas", { labels: ["db"] })).toThrow();
     expect(machines.labels("nas")).toEqual([]);
   });
 
@@ -317,20 +318,20 @@ describe("the machines a router knows", () => {
     const { code, id } = machines.code("phone", true);
     const key = machines.join(code, about, "x")?.key as string;
     machines.heard("phone", { ...about, used: 1 });
-    expect(machines.rename("PHONE", "pixel")).toBe("phone");
+    expect(machines.change("PHONE", { name: "pixel" }).name).toBe("phone");
     expect([machines.of(key), machines.mayPush("pixel"), machines.joined(id)]).toEqual(["pixel", true, "pixel"]);
     expect(machines.views()).toMatchObject([{ name: "pixel", connected: true, used: 1 }]);
     expect(new Machines(file).of(key)).toBe("pixel");
     // Only its letters' case: no other machine's.
-    machines.rename("pixel", "Pixel");
+    machines.change("pixel", { name: "Pixel" });
     machines.code("nas");
     machines.join(machines.code("mini").code, about, "x");
-    expect(() => machines.rename("pixel", "MINI")).toThrow("there is a machine called `MINI` already");
-    expect(() => machines.rename("pixel", "nas")).toThrow(
+    expect(() => machines.change("pixel", { name: "MINI" })).toThrow("there is a machine called `MINI` already");
+    expect(() => machines.change("pixel", { name: "nas" })).toThrow(
       "a machine may still join as `nas`: `towerline machines remove nas`",
     );
-    expect(() => machines.rename("pixel", "a b")).toThrow("1 to 32 letters, digits and `-`");
-    expect(() => machines.rename("phone", "other")).toThrow("no machine is called `phone`");
+    expect(() => machines.change("pixel", { name: "a b" })).toThrow("1 to 32 letters, digits and `-`");
+    expect(() => machines.change("phone", { name: "other" })).toThrow("no machine is called `phone`");
     expect(machines.of(key)).toBe("Pixel");
     // Its old name is free, for a machine with a key of its own.
     expect(machines.join(machines.code("phone").code, about, "x")?.name).toBe("phone");
@@ -349,20 +350,20 @@ describe("the machines a router knows", () => {
     expect(may(machines, "phone")).toEqual([true, false, false]);
     expect(may(machines, "nas")).toEqual([true, true, true]);
     expect(may(machines, "nobody")).toEqual([false, false, false]);
-    machines.rename("phone", "pixel");
+    machines.change("phone", { name: "pixel" });
     expect(may(new Machines(file), "pixel")).toEqual([true, false, false]);
     machines.heard("pixel", { ...about, slots: 3 });
     expect(machines.views().map((m) => [m.name, m.projects])).toEqual([
       ["nas", null],
       ["pixel", [web]],
     ]);
-    expect(machines.limit("PIXEL", [api])).toBe("pixel");
+    expect(machines.change("PIXEL", { projects: [api] }).name).toBe("pixel");
     expect(may(new Machines(file), "pixel")).toEqual([false, true, false]);
-    machines.limit("pixel", null);
+    machines.change("pixel", { projects: null });
     expect(may(new Machines(file), "pixel")).toEqual([true, true, true]);
-    expect(() => machines.limit("nobody", null)).toThrow("no machine is called `nobody`");
+    expect(() => machines.change("nobody", { projects: null })).toThrow("no machine is called `nobody`");
     // One that can't be read is never no limit; one that can't be kept leaves the one before.
-    machines.limit("pixel", [web]);
+    machines.change("pixel", { projects: [web] });
     const kept = readFileSync(file, "utf8");
     for (const wrong of ['"all"', "null", "{}", "[1]", '[""]', '["a b"]']) {
       writeFileSync(file, kept.replace(/"projects": \[[^\]]*\]/, `"projects": ${wrong}`));
@@ -372,8 +373,65 @@ describe("the machines a router knows", () => {
     writeFileSync(file, kept.replace('"nas"', '"Pixel"'));
     expect(() => new Machines(file)).toThrow("isn't the list of machines it was");
     rmSync(root, { recursive: true });
-    expect(() => machines.limit("pixel", null)).toThrow();
+    expect(() => machines.change("pixel", { projects: null })).toThrow();
     expect(may(machines, "pixel")).toEqual([true, false, false]);
+  });
+
+  it("are paused, and used up to a number of slots, through anything else that is said of them", () => {
+    const file = join(root, "machines.json");
+    const web = "https://github.com/acme/web";
+    const machines = new Machines(file);
+    for (const name of ["phone", "nas"]) machines.join(machines.code(name).code, about, "x");
+    const is = (of: Machines) => of.views().map((m) => [m.name, m.paused, m.most]);
+    expect(is(machines)).toEqual([
+      ["nas", false, null],
+      ["phone", false, null],
+    ]);
+    machines.change("phone", { most: 2 });
+    machines.change("PHONE", { paused: true });
+    machines.change("phone", { projects: [web] });
+    machines.change("phone", { labels: ["gpu"] });
+    machines.change("phone", { name: "pixel" });
+    machines.heard("pixel", { ...about, slots: 3, paused: false, most: 9 } as never);
+    for (const its of [machines, new Machines(file)]) {
+      expect(is(its)).toEqual([
+        ["nas", false, null],
+        ["pixel", true, 2],
+      ]);
+      expect([its.isPaused("Pixel"), its.isPaused("nas"), its.isPaused("phone")]).toEqual([true, false, false]);
+      expect([its.labels("pixel"), its.mayRun("pixel", web)]).toEqual([["gpu"], true]);
+    }
+    // All of it at once, or nothing.
+    const kept = readFileSync(file, "utf8");
+    expect(() => machines.change("pixel", { paused: false, most: 3, name: "nas" })).toThrow(
+      "there is a machine called `nas` already",
+    );
+    for (const most of [0, -1, 1.5, 1001]) {
+      expect(() => machines.change("pixel", { paused: false, most })).toThrow(
+        "how many slots at most is a whole number",
+      );
+    }
+    expect(readFileSync(file, "utf8")).toBe(kept);
+    expect(is(machines)[1]).toEqual(["pixel", true, 2]);
+    // What can't be read is never that it is not paused, or that all may be used.
+    for (const [its, wrong] of [
+      ['"paused": true', '"paused": "yes"'],
+      ['"paused": true', '"paused": false'],
+      ['"most": 2', '"most": 0'],
+      ['"most": 2', '"most": "2"'],
+    ] as const) {
+      expect(kept).toContain(its);
+      writeFileSync(file, kept.replace(its, wrong));
+      expect(() => new Machines(file)).toThrow("isn't the list of machines it was");
+    }
+    writeFileSync(file, kept);
+    machines.change("pixel", { most: null, paused: false });
+    expect(readFileSync(file, "utf8")).not.toMatch(/"(most|paused)"/);
+    // They go with the machine: another of its name has none.
+    machines.change("pixel", { most: 1, paused: true });
+    machines.remove("pixel");
+    machines.join(machines.code("pixel").code, about, "x");
+    expect(is(machines)[1]).toEqual(["pixel", false, null]);
   });
 
   it("gives each machine that may push an id of its own, kept before it is used", () => {
@@ -476,11 +534,13 @@ describe("the list of machines", () => {
   it("is a page of the dashboard too, with nothing of a name taken as HTML", () => {
     const page = (view: MachinesView) => routerPage(view, { running: 0, queued: 0, targets: [] }, now, String).text;
     const text = page(sample);
-    expect(text).toContain(
-      '<b>mac</b> <span class="sub">this machine</span></td><td><span aria-hidden="true" class="mark on"></span>Router</td><td>macOS arm64',
+    const row = (html: string, name: string) =>
+      /<tr[^>]*>(.*?)<\/tr>/.exec(html.slice(html.indexOf(`data-key="${name}"`) - 5))?.[1];
+    expect(row(text, "mac")).toStartWith(
+      '<td><span aria-hidden="true" class="mark on"></span><b>mac</b> <span class="sub">this machine</span></td><td class="is">Router, runs <b>web › e2e</b></td><td class="used">1 of 2</td><td class="may none">-</td><td class="labels">chrome, cloudflare</td>',
     );
-    expect(text).toContain(
-      '<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td class="may"><a class="act" href="#/router?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/router?label=phone" aria-label="Labels of phone: none">None</a></td><td>Gets no job: upgrade it to 0.18.0',
+    expect(row(text, "phone")).toStartWith(
+      '<td><span aria-hidden="true" class="mark on"></span><b>phone</b> <span class="sub">Linux arm64</span></td><td class="is"><b>Needs upgrade</b> <span class="sub">Gets no job: upgrade it to 0.18.0</span></td><td class="used">0 of 1</td><td class="may">web</td><td class="labels none">-</td>',
     );
     expect(text).toContain("Offline for 3 h, may push");
     expect(text).toContain("<b>web › e2e</b>");
@@ -492,8 +552,8 @@ describe("the list of machines", () => {
     const runner = page({
       schema: 1,
       machines: [
-        { ...mac, here: false },
-        { ...phone, here: true, name: "<b>", system: "plan9" },
+        { ...mac, here: false, system: "plan9" },
+        { ...phone, here: true, name: "<b>" },
       ] as never,
     });
     expect(runner).toContain("&lt;b&gt;");
@@ -510,8 +570,8 @@ describe("the list of machines", () => {
       slots: null,
       used: null,
     } as never;
-    expect(page({ schema: 1, machines: [unknown] })).toContain(
-      'Never connected</td><td>-</td><td>-</td><td class="may"><a class="act" href="#/router?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/router?label=phone" aria-label="Labels of phone: none">None</a></td><td>-</td>',
+    expect(row(page({ schema: 1, machines: [unknown] }), "phone")).toStartWith(
+      '<td><span aria-hidden="true" class="mark"></span><b>phone</b> <span class="sub"></span></td><td class="is">Never connected</td><td class="used">-</td><td class="may">web</td>',
     );
   });
 });
@@ -1017,7 +1077,8 @@ describe("a runner that leaves its router", () => {
         removed: () => {},
         renamed: () => {},
         limited: () => [],
-        labelled: () => {},
+        told: () => {},
+        jobsOf: () => [],
       },
       free: () => 1,
       push: () => false,
@@ -1038,17 +1099,22 @@ describe("a runner that leaves its router", () => {
 });
 
 describe("a runner's asks", () => {
-  it("say which labels it heard last, also ones that it doesn't take: its router says them until it does", async () => {
+  it("say what it heard last, also labels that it doesn't take: its router says it until it does", async () => {
     const says: unknown[] = [[], ["gpu"], ["macos"]];
     const heard: unknown[] = [];
+    const rests: unknown[] = [];
     const held = Promise.withResolvers<void>();
     const { cert, key } = makeCertificate();
     const mac = Bun.serve({
       ...{ hostname: "127.0.0.1", port: 0, tls: { cert, key } },
       fetch: async (req) => {
-        heard.push(((await req.json()) as { labels?: unknown }).labels ?? "none");
+        const asked = (await req.json()) as { labels?: unknown; paused?: unknown };
+        heard.push(asked.labels ?? "none");
+        rests.push(asked.paused ?? "none");
         if (says.length === 0) await held.promise;
-        return Response.json({ name: "phone", router: { name: "mac", about }, mayPush: false, labels: says.shift() });
+        const paused = says.length === 2 ? { paused: true } : {};
+        const answer = { name: "phone", router: { name: "mac", about }, mayPush: false, ...paused };
+        return Response.json({ ...answer, labels: says.shift() });
       },
     });
     const its: RouterFile = { address: `https://127.0.0.1:${mac.port}`, name: "phone", cert, key: "c".repeat(64) };
@@ -1057,6 +1123,7 @@ describe("a runner's asks", () => {
     try {
       await until("it to have heard them all", () => heard.length === 4);
       expect([heard, its.labels]).toEqual([["none", [], ["gpu"], ["macos"]], ["gpu"]]);
+      expect(rests).toEqual(["none", false, true, false]);
     } finally {
       await link.stop();
       held.resolve();
@@ -1066,6 +1133,59 @@ describe("a runner's asks", () => {
 });
 
 describe("a router whose address changed", () => {
+  it("says all that changed of one at once under its new name, to what gives it jobs", async () => {
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true });
+    const known = new Machines(p.machines);
+    known.join(known.code("phone").code, about, "x");
+    const heard: string[][] = [];
+    const note =
+      (what: string) =>
+      (...names: string[]) =>
+        void heard.push([what, ...names]);
+    const network = new Network({
+      paths: p,
+      name: "mac",
+      about: () => about,
+      say: () => {},
+      work: {
+        next: async () => undefined,
+        report: () => ({}) as never,
+        bundle: () => undefined,
+        removed: note("removed"),
+        renamed: note("renamed"),
+        limited: (name) => {
+          note("limited")(name);
+          return [{ project: "web", name: "e2e" }];
+        },
+        told: note("told"),
+        jobsOf: () => [],
+      },
+      free: () => 1,
+      push: () => false,
+      pushed: undefined as never,
+      worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} }),
+    });
+    await network.follow({});
+    const all = { name: "pixel", projects: [], labels: ["db"], most: 1, paused: true };
+    expect(network.change("phone", all)).toEqual({
+      name: "phone",
+      labels: [],
+      running: [{ project: "web", name: "e2e" }],
+    });
+    expect(heard).toEqual([
+      ["renamed", "phone", "pixel"],
+      ["limited", "pixel"],
+      ["told", "pixel"],
+    ]);
+    // What isn't changed is said to no one.
+    network.change("pixel", { most: null });
+    expect(heard.slice(3)).toEqual([["limited", "pixel"]]);
+    expect(() => network.change("pixel", { ...all, name: "MAC" })).toThrow("`MAC` is this machine's own name");
+    expect(heard).toHaveLength(4);
+    await network.stop();
+  });
+
   it("is found again by its runner on its networks, trusted by its certificate alone, and kept", async () => {
     const { address, line } = await router();
     const kept = await joinWith(line);
@@ -1126,7 +1246,8 @@ describe("a router whose address changed", () => {
           removed: () => {},
           renamed: () => {},
           limited: () => [],
-          labelled: () => {},
+          told: () => {},
+          jobsOf: () => [],
         },
         free: () => 1,
         push: () => false,
@@ -1285,14 +1406,14 @@ describe("a router's address", () => {
     expect((await waiting).status).toBe(401);
   });
 
-  it("tells a machine its labels again and again until it says that it heard them, and holds its ask then", async () => {
+  it("tells a machine its labels, and that it is paused, again and again until it says that it heard, and holds its ask then", async () => {
     const { address, line } = await router(60_000);
     const { key, cert } = await joinWith(line);
-    const asks = async (labels?: unknown) => {
+    const asks = async (labels?: unknown, paused?: boolean) => {
       const over = new AbortController();
       const said = fetch(`https://${address}/runner/v1/next`, {
         ...{ method: "POST", headers: { authorization: `Bearer ${key}` }, signal: over.signal },
-        body: JSON.stringify({ about, free: 1, jobs: [], ...(labels === undefined ? {} : { labels }) }),
+        body: JSON.stringify({ about, free: 1, jobs: [], ...(labels === undefined ? {} : { labels }), paused }),
         tls: { ca: cert, checkServerIdentity: () => undefined },
       }).then(async (res) => ((await res.json()) as { labels: string[] }).labels);
       const first = await Promise.race([said, Bun.sleep(300).then(() => "held")]);
@@ -1307,6 +1428,13 @@ describe("a router's address", () => {
     expect(await asks(["chrome", "gpu"])).toBe("held");
     // One from before labels says nothing of them.
     expect(await asks()).toBe("held");
+    const has = ["chrome", "gpu"];
+    for (const what of ["pause", "resume"]) {
+      expect((await towerline("mac", "machines", what, "phone")).code).toBe(0);
+      const isPaused = what === "pause";
+      for (const _ of [1, 2]) expect(await asks(has, !isPaused)).toEqual(has);
+      expect([await asks(has, isPaused), await asks(has)]).toEqual(["held", "held"]);
+    }
   });
 
   it("hears nothing of a machine removed while what it says comes", async () => {
@@ -1519,7 +1647,7 @@ describe("the dashboard", () => {
     const no = await fetch(`${at}/api/settings`, { method: "POST", headers, body: '{"router": "https://mac:1"}' });
     expect(no.status).toBe(400);
     expect(await no.text()).toContain("isn't a code");
-    // Its machines, as `towerline machines` changes them: added, waited for, renamed and removed.
+    // Its machines, as `towerline machines` changes them: added, waited for, edited, paused and removed.
     const change = async (path: string, body: unknown) => {
       const res = await fetch(`${at}/api/machines/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
       return res.ok ? res.json() : `${res.status} ${await res.text()}`;
@@ -1549,20 +1677,41 @@ describe("the dashboard", () => {
     expect(await mayRun()).toEqual([web]);
     expect(await change(`joins/${id}/limit`, { only: [] })).toEqual({});
     expect(await mayRun()).toEqual([]);
-    expect(await change("limit", { name: "phone", only: [] })).toBe(
-      "400 tick one project at least, or choose all of them",
+    expect(await change("edit", { name: "phone", only: [] })).toBe(
+      "400 tick one project at least, or choose every one",
     );
-    expect(await change("limit", { name: "phone", only: null })).toEqual({
-      projects: null,
-      mayPush: false,
-      running: [],
-      waiting: [],
-    });
+    expect(await change("edit", { name: "phone", only: null })).toEqual({ waiting: [] });
     expect(await mayRun()).toBeNull();
     expect(await change(`joins/${id}`, { n: 1, number: null })).toEqual({ right: null });
     expect((await list("mac")).machines[1]?.mayPush).toBe(false);
-    expect(await change("rename", { from: "phone", to: "pixel" })).toEqual({});
-    expect(await change("rename", { from: "pixel", to: "mac" })).toBe("409 `mac` is this machine's own name");
+    // All that is asked of one at once, or nothing of it; and this one too, but for what is the others' alone.
+    const its = async (n: number) => {
+      const { name, labels, most, projects, slots, paused } = (await list("mac")).machines[n] as MachineView;
+      return { name, labels, most, projects, slots, paused };
+    };
+    const before1 = await its(1);
+    expect(await change("edit", { name: "phone", to: "mac", labels: ["db"], most: 1, only: [web] })).toBe(
+      "409 `mac` is this machine's own name",
+    );
+    expect(await its(1)).toEqual(before1);
+    expect(await change("edit", { name: "phone", to: "pixel", labels: ["db"], most: 1, only: [web] })).toEqual({
+      waiting: [],
+    });
+    expect(await its(1)).toEqual({ ...before1, name: "pixel", labels: ["db"], most: 1, projects: [web] });
+    const own = await its(0);
+    expect(await change("edit", { name: "mac", to: "pixel", labels: ["gpu"], most: 5 })).toBe(
+      "409 there is a machine called `pixel` already: `towerline machines remove pixel` first",
+    );
+    expect(await change("edit", { name: "mac", labels: ["gpu"], only: null })).toBe(
+      "409 `mac` is this machine itself: a limit is for one of the others",
+    );
+    expect(await its(0)).toEqual(own);
+    expect(await change("edit", { name: "mac", labels: ["gpu"], most: 5 })).toEqual({ waiting: [] });
+    expect(await its(0)).toEqual({ ...own, labels: ["gpu"], slots: 5 });
+    expect(await change("pause", { name: "pixel", paused: true })).toEqual({ waiting: [] });
+    expect((await its(1)).paused).toBe(true);
+    expect(await change("pause", { name: "pixel", paused: false })).toEqual({ waiting: [] });
+    expect((await its(1)).paused).toBe(false);
     expect(await change("remove", { name: "pixel" })).toEqual({});
     expect((await list("mac")).machines.map((m) => m.name)).toEqual(["mac"]);
   });
@@ -1592,11 +1741,21 @@ describe("towerline machines", () => {
       ["add", "--only", "--may-push"],
       ["add", "a", "--only", ""],
       ["limit", "--off"],
+      ["slots", "a"],
+      ["slots", "a", "two"],
+      ["slots", "a", "-1"],
+      ["slots", "a", "1", "--off"],
+      ["pause"],
+      ["pause", "--end"],
+      ["pause", "a", "b"],
+      ["pause", "a", "--end", "--end"],
+      ["resume", "a", "--end"],
+      ["constructor", "a"],
     ]) {
       const { code, err } = await towerline("mac", "machines", ...args);
       expect({ code, err }).toEqual({
         code: 2,
-        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines label <name> <label>... | machines label <name> --off | machines rename <name> <new name> | machines remove <name> | machines remove --all\n",
+        err: "towerline machines: usage: towerline machines [--json] | machines add [name] [--may-push] [--only <project>]... | machines limit <name> <project>... | machines limit <name> --off | machines label <name> <label>... | machines label <name> --off | machines slots <name> <number> | machines slots <name> --off | machines pause <name> [--end] | machines resume <name> | machines rename <name> <new name> | machines remove <name> | machines remove --all\n",
       });
     }
     // A request that can't be read isn't one for a machine with no name.

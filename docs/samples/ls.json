@@ -40,6 +40,7 @@
           "labels": [],
           "waitsFor": null,
           "away": [],
+          "paused": [],
           "usualMs": 130000,
           "endsAt": 1800000191000,
           "startsAt": null
@@ -69,6 +70,7 @@
           "labels": [],
           "waitsFor": null,
           "away": [],
+          "paused": [],
           "usualMs": 120000,
           "endsAt": null,
           "startsAt": 1800000191000
@@ -105,6 +107,7 @@
             }
           },
           "away": [],
+          "paused": [],
           "usualMs": 60000,
           "endsAt": null,
           "startsAt": 1800000311000
