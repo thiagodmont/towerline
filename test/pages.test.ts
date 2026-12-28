@@ -979,12 +979,18 @@ describe("the Router page", () => {
     // One that refuses one repository's jobs takes the others'.
     const full = [{ why: "no access", again: now, repo: "acme/web" }];
     expect(map([mac], {}, [own, target("github", 0, 20, { full })]).slice(-2)).toEqual(["GitHub", "0 of 20 in use"]);
+    // One that can't run jobs, and has none, is no target of `ls`: it is one here still.
+    expect(map([mac], { clouds }, [own, target("github", 0, 20)]).slice(-5)).toEqual([
+      ...["GitHub", "0 of 20 in use", "Boat", "can't run jobs now", "no jobs go there"],
+    ]);
   });
 
   it("draws a router with no slots, with many projects, or with none and no standby", () => {
     expect(map([{ ...mac, slots: 0, used: 0, system: "linux", name: "desk" }])).toEqual([
       ...["Where jobs go", "This machine", "Routes now", "This machine", "desk", "no slots: it runs none"],
     ]);
+    // What ran as its slots were taken away runs still.
+    expect(map([{ ...mac, slots: 0, used: 1 }]).at(-1)).toBe("no slots: what runs goes on to its end");
     expect(page([mac])).toContain('<section class="map bare"');
     const hears = (names: string[]) => names.map((project) => ({ project, repo: project }));
     const many = (names: string[]) =>
@@ -1025,6 +1031,14 @@ describe("the Router page", () => {
     expect(who([{ ...mac, slots: 0 }], standby({ address: null })).slice(1, 3)).toEqual([
       ...[`${queue} It has no slots, so it runs none itself.`, "The standby takes over while this Mac is away"],
     ]);
+    // One set up before this machine joined another's queue is there still, and takes over for this one's.
+    const joined = [
+      { ...mac, here: false, name: "desk" },
+      { ...mac, role: ready.role },
+    ];
+    expect(who(joined, standby()).slice(2)).toEqual(said);
+    expect(page(joined, standby({ paused: true }))).toContain('<input type="checkbox" data-machines="standby">');
+    expect(who(joined, { router: { ...routed, standby: null } })).toHaveLength(2);
     // Only shown, by a dashboard that changes nothing.
     expect(who([mac], standby({}, {}, { pauses: false }))[2]).toBe(`${said.join(", ")}.`);
     expect(who([mac], standby({ paused: true }, {}, { pauses: false }))[2]).toBe(
@@ -1120,13 +1134,14 @@ describe("the Router page", () => {
         ?.split("<tr")
         .slice(2)
         .map((row) => read(`<tr${row}`, "<tr", "</tr>"));
+    const token = ["GH_TOKEN", "or", "GITHUB_TOKEN", ", else the sign-in of", "gh"];
     const its: KnownTarget[] = [
       ...known,
       { name: "instabox", room: 12, key: { variable: "MY_KEY", set: true } },
       { name: "boat", room: 5, unavailable: "sign in: `boat login`", key: { variable: "CI_BOAT_KEY", set: false } },
     ];
     expect(rows(cloudsOf(["github", "instabox", "boat"], its))).toEqual([
-      ["GitHub", "Ready", "5", "20", "GH_TOKEN", ", or the sign-in of", "gh"],
+      ["GitHub", "Ready", "5", "20", ...token],
       ["Instabox", "Ready", "0", "12", "In", "MY_KEY"],
       ["Boat", "Can't run jobs now:", "sign in:", "boat login", "0", "5", "Its CLI's own sign-in"],
       ["Celesto", "Off", "-", "-", "-"],
@@ -1138,7 +1153,7 @@ describe("the Router page", () => {
       [{ name: "github" }, { name: "instabox", full, key: { variable: "K", set: true } }],
     );
     expect(rows(changed)).toEqual([
-      ["GitHub", "Ready. Off once the agent restarts", "5", "-", "GH_TOKEN", ", or the sign-in of", "gh"],
+      ["GitHub", "Ready. Off once the agent restarts", "5", "-", ...token],
       ["Instabox", "Takes no job now: no room; asked again in 60 s. Off once the agent restarts", "0", "-", "In", "K"],
       ["Boat", "Off", "-", "-", "-"],
       ["Celesto", "On once the agent restarts", "-", "-", "-"],

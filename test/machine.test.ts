@@ -1746,7 +1746,9 @@ sets:
     expect(await page("router?label=phone")).toMatch(
       /<p class="stays">Without <b>chrome<\/b> or <b>db<\/b>, <b>.* › checks\/ui<\/b>, which waits, could run nowhere\.<\/p>/,
     );
-    expect(await page("machines?label=mac")).not.toContain("could run nowhere");
+    const own = await page("router?label=mac");
+    expect(own).toContain("What does mac have?");
+    expect(own).not.toContain("could run nowhere");
     // It has them no more: no one does, and the job still waits.
     const off = await towerline(["machines", "label", "phone", "--off"]);
     expect(off.err).toMatch(

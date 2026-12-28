@@ -1756,7 +1756,7 @@ details ul {
   border-top: 3px solid var(--ink);
 }
 
-.routing > p:not(.said),
+.routing > p:not(.said, .in-terminal),
 .standby > dl,
 [data-part="who"] > p,
 [data-part="clouds"] > p {
@@ -1765,6 +1765,7 @@ details ul {
 }
 
 .routing > .in-terminal {
+  max-width: 90ch;
   margin-top: 16px;
 }
 

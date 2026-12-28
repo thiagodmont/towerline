@@ -1389,6 +1389,8 @@ interface Place {
   goes: boolean;
 }
 
+const CANT_RUN = "can't run jobs now";
+
 /** Where this machine's jobs can go: itself, the other machines, then the clouds. A runner knows of itself alone. */
 function placesOf(
   { machines }: MachinesView,
@@ -1406,7 +1408,11 @@ function placesOf(
       // Its permission to push isn't about the jobs that go there.
       const [status] = machineStatus({ ...m, mayPush: null }, router, now);
       if (!m.here && !["connected", "runner"].includes(status)) return { ...nowhere, what: status };
-      if (m.slots === 0) return { ...nowhere, what, said: "no slots: it runs none" };
+      if (m.slots === 0) {
+        // What began before its slots were taken away goes on.
+        const said = (m.used ?? 0) === 0 ? "no slots: it runs none" : "no slots: what runs goes on to its end";
+        return { ...nowhere, what, said };
+      }
       if (!m.here && m.projects?.length === 0) return { ...nowhere, what: "may run nothing yet" };
       return { ...place, what, said: `${m.used ?? 0} of ${plural(m.slots ?? 0, "slot")} in use`, goes: true };
     });
@@ -1420,9 +1426,15 @@ function placesOf(
       const isFull = t.full?.some(({ repo }) => repo === undefined) === true;
       if (its?.unavailable === undefined && !isFull) return { ...place, what: "", said: slotsText(t), goes: true };
       const said = t.running.length === 0 ? "no jobs go there" : `${t.running.length} running, no new ones`;
-      return { ...place, what: isFull ? "takes none for now" : "can't run jobs now", said, goes: false };
+      return { ...place, what: isFull ? "takes none for now" : CANT_RUN, said, goes: false };
     });
-  return [...own, ...clouds];
+  // `ls` leaves out one that can't run jobs and has none: here it is a place still, as a machine that is away is.
+  const idle = known
+    .filter((t) => t.unavailable !== undefined && !isOwn(t.name) && !ls.targets.some(({ name }) => name === t.name))
+    .map((t): Place => {
+      return { name: targetName(t.name), target: t.name, what: CANT_RUN, said: "no jobs go there", goes: false };
+    });
+  return [...own, ...clouds, ...idle];
 }
 
 /** How many projects the picture names: it isn't their list. */
@@ -1493,26 +1505,32 @@ function whoPart(view: MachinesView, { router: its, pauses }: RouterAsked): Html
   const here = view.machines.find((m) => m.here);
   const me = itself(here);
   const does = "has the queue, and says where each job goes";
+  const turn = takesOver(its?.standby ?? null, me, pauses === true);
   if (router !== undefined && !router.here) {
+    // One that had a standby before it joined another machine's queue has it still, for its own.
     return html`<div data-part="who"><p><b>${router.name}</b> ${does}. ${capital(me)} runs jobs for it, and what you start here.</p>${
       router.connected
         ? ""
         : html`<p>It isn't connected now: what you push here goes to the queue of ${me} meanwhile.</p>`
-    }</div>`;
+    }${turn}</div>`;
   }
   const runs = here?.slots === 0 ? "It has no slots, so it runs none itself." : "It runs jobs too.";
   const who = html`<p><b>${capital(me)}</b> ${does}. ${runs}</p>`;
-  if (its?.standby == null) {
+  if (turn === "") {
     return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away: jobs wait for it. In a terminal, <code>towerline router add cloudflare</code> sets up a standby in your Cloudflare account that does. <a href="https://towerline.dev/docs/guides/standby" target="_blank" rel="noreferrer">How a standby works</a></p></div>`;
   }
-  const { paused, address } = its.standby;
+  return html`<div data-part="who">${who}${turn}</div>`;
+}
+
+/** Whether its standby takes over while this machine is away, to be ticked where it can be changed; nothing without one. */
+function takesOver(standby: RouterView["standby"], me: string, pauses: boolean): Html | "" {
+  if (standby === null) return "";
+  const { paused, address } = standby;
   const on = placeOf(address) ?? "The standby";
   const minutes = plural(SILENT_MS / 60_000, "minute");
-  return html`<div data-part="who">${who}${
-    pauses === true
-      ? html`<label class="turn"><input type="checkbox" data-machines="standby"${paused ? "" : html` checked`}><span>${on} takes over while ${me} is away <span class="quiet">after ${minutes}, and gives everything back</span></span></label>`
-      : html`<p>${on} ${paused ? "is paused: it takes over no more" : `takes over while ${me} is away, after ${minutes}, and gives everything back`}.</p>`
-  }</div>`;
+  return pauses
+    ? html`<label class="turn"><input type="checkbox" data-machines="standby"${paused ? "" : html` checked`}><span>${on} takes over while ${me} is away <span class="quiet">after ${minutes}, and gives everything back</span></span></label>`
+    : html`<p>${on} ${paused ? "is paused: it takes over no more" : `takes over while ${me} is away, after ${minutes}, and gives everything back`}.</p>`;
 }
 
 /**
@@ -1709,7 +1727,9 @@ function cloudStatus(on: boolean, over: boolean, its: KnownTarget | undefined, n
 function cloudKey(name: string, its: KnownTarget | undefined): Part {
   if (its === undefined) return undefined;
   if (its.key === undefined)
-    return name === GITHUB ? html`<code>GH_TOKEN</code>, or the sign-in of <code>gh</code>` : undefined;
+    return name === GITHUB
+      ? html`<code>GH_TOKEN</code> or <code>GITHUB_TOKEN</code>, else the sign-in of <code>gh</code>`
+      : undefined;
   return its.key.set ? html`In <code>${its.key.variable}</code>` : "Its CLI's own sign-in";
 }
 
