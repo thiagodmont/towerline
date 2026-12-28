@@ -264,7 +264,7 @@ export const placeOf = (address: string | null): string | null =>
 
 /** What there is to say in a line of the standby `of` this machine, as that is named. */
 export function lsStandby(standby: StandbyView, takes: boolean, short: number, of?: string): LsStandby {
-  const { address, paused, lent, wrong, stands, prepared, tokenEnds } = standby;
+  const { address, paused, lent, brings, wrong, stands, prepared, tokenEnds } = standby;
   const [is, why]: [LsStandby["is"], string | null] =
     wrong !== null
       ? ["silent", wrong]
@@ -280,7 +280,18 @@ export function lsStandby(standby: StandbyView, takes: boolean, short: number, o
   const on = placeOf(address);
   // What it said last of its jobs says nothing once it doesn't work.
   const there = { since: stands?.since ?? null, why, jobs: why === null ? (stands?.jobs ?? null) : null };
-  return { ...(of === undefined ? {} : { of }), on, takes, paused, lent, is, ...there, short, tokenEnds };
+  // As its work comes here, it is as if this machine were back from being away.
+  return {
+    ...(of === undefined ? {} : { of }),
+    on,
+    takes,
+    paused,
+    lent: brings ? null : lent,
+    is,
+    ...there,
+    short,
+    tokenEnds,
+  };
 }
 
 /** What a standby does, in as many words as a line of it has room for; nothing when that isn't known. */

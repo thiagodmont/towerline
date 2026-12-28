@@ -1246,8 +1246,8 @@ export function startAgent({
       queue.pruneLogs();
       const from = since ?? Math.min(...jobs.map((id) => opened.get(id)?.createdAt ?? Number.POSITIVE_INFINITY));
       try {
-        // With no job either: what it did the time before is shown no more.
-        if (Number.isFinite(from)) keepBack(p.back, { since: from, at: Date.now(), jobs });
+        // With no job either: what it did the time before is shown no more. What was shown as it ran there is no news.
+        if (Number.isFinite(from) && beats?.brings !== true) keepBack(p.back, { since: from, at: Date.now(), jobs });
       } catch (error) {
         say(`couldn't keep which jobs the standby ran: ${(error as Error).message}`);
       }
@@ -1329,7 +1329,8 @@ export function startAgent({
         const self = new ToldSelf(() => said.there);
         standbyJobs = new StandbyJobs({
           there: () => {
-            const { lent = null, stands = null, wrong = null, owes = false } = said.view() ?? {};
+            const { lent: since = null, stands = null, wrong = null, owes = false } = said.view() ?? {};
+            const lent = said.brings ? null : since;
             const told = self.told;
             if (stands === null && lent === null && !owes) return undefined;
             if (wrong !== null) return { why: `its starter doesn't answer: ${wrong}` };

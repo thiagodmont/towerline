@@ -464,7 +464,7 @@ describe("what it says of a standby", () => {
   const HEARS = [{ project: "web", repo: "https://github.com/acme/web.git" }];
   const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
     ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
-    ...{ lent: null, lends: true, works: false },
+    ...{ lent: null, lends: true, works: false, brings: false },
     ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, tokenEnds: null, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
@@ -493,6 +493,20 @@ describe("what it says of a standby", () => {
       [{ wrong: "no answer", stands }, false, "this machine's once its starter answers, or a minute after it doesn't"],
     ] as const)
       expect(text({ lent, ...change }, { takes }).split("\n")[0]).toBe(`pushes: ${said}`);
+    // They are its own for a moment, as what the standby did comes here.
+    const brings = { lent, works: true, brings: true };
+    const why = { prepared: { version: "1.2.3", sent: "s1", why: "no" } };
+    for (const [change, takes, said] of [
+      [{ stands }, false, "this machine's in a moment, as what its standby did comes here"],
+      [{}, true, "this machine's for a moment, as what its standby did comes here"],
+      [why, true, "this machine's until its standby can start"],
+      [{ wrong: "no answer" }, true, "this machine's, while its starter doesn't answer: they are handed over"],
+    ] as const) {
+      const lines = text({ ...brings, ...change }, { takes }).split("\n");
+      expect([lines[0], lines[1]?.startsWith("standby: ")]).toEqual([`pushes: ${said}`, true]);
+    }
+    const deaf = text(brings, { hears: [] }).split("\n");
+    expect(deaf[0]).toBe("pushes: this machine's until its standby hears a push again");
   });
 
   it("is how it is now", () => {

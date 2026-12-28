@@ -1,6 +1,6 @@
 # Cloudflare as the router
 
-Part of [the plan](../PLAN.md). Read it before you change `towerline router hand-over --keep-working`, or `works`, `own`, `ToldSelf`, `isRouter` and `StandbyJobs` in `src/`.
+Part of [the plan](../PLAN.md). Read it before you change `towerline router hand-over --keep-working`, or `works`, `own`, `ToldSelf`, `isRouter`, `StandbyJobs` and `Breaks` in `src/`.
 
 A user may want their computer to be one more machine that runs jobs, and the router to be one that is always there (TOW-120). Their
 standby on Cloudflare is an agent like any other (docs/plan/cloudflare.md), so it routes, with what is here already.
@@ -41,16 +41,16 @@ Decided on 2026-12-28, by the agent that built it, as its user asked it to:
 
 A job that the standby gives runs as on any machine of the user's (docs/plan/machines.md), and not as a push that the computer took itself:
 
-|                                 | The computer's own                                             | Given by its standby                                                                                                    |
-| ------------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Its folder                      | a checkout that is kept, with what is ignored (`node_modules`) | a new one for each job, deleted after it                                                                                |
-| `TOWERLINE_TARGET`, `on: local` | `local`                                                        | the same                                                                                                                |
-| Locks                           | held here                                                      | held here and there, so the computer's own jobs wait for them too                                                       |
-| Weight 0                        | takes no slot                                                  | counts as 1                                                                                                             |
-| Another job's outputs           | any                                                            | plain words (docs/plan/standby-machines.md › What the machine checks), or the job waits until the pushes are taken back |
-| How long                        | as long as it takes                                            | 2 hours at most                                                                                                         |
-| Its log                         | here                                                           | there, and here once its work is back                                                                                   |
-| Files that it keeps             | here                                                           | here                                                                                                                    |
+|                                 | The computer's own                                             | Given by its standby                                                                                                        |
+| ------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Its folder                      | a checkout that is kept, with what is ignored (`node_modules`) | a new one for each job, deleted after it                                                                                    |
+| `TOWERLINE_TARGET`, `on: local` | `local`                                                        | the same                                                                                                                    |
+| Locks                           | held here                                                      | held here and there, so the computer's own jobs wait for them too                                                           |
+| Weight 0                        | takes no slot                                                  | counts as 1                                                                                                                 |
+| Another job's outputs           | any                                                            | plain words (docs/plan/standby-machines.md › What the machine checks), or the job waits until the standby's work comes here |
+| How long                        | as long as it takes                                            | 2 hours at most                                                                                                             |
+| Its log                         | here                                                           | there, and here once its work is back                                                                                       |
+| Files that it keeps             | here                                                           | here                                                                                                                        |
 
 What a pre-push hook, a terminal or `rerun` starts on the computer is its own, and runs as before.
 
@@ -74,6 +74,33 @@ menu bar and the dashboard draw it as they do on such a machine, under the name 
 - **`towerline wait` waits for a commit there** when nothing of that commit ran here (`CommitHere.standby`), and `rerun` says that what ran there can
   be run again once it is back: the computer has neither its results nor what it takes to start it until then.
 
+## What it did comes back
+
+A standby gives its work back once it is over (docs/plan/standby.md › One holder at a time), and one that routes for good never is. So its
+results, logs and times would stay there for weeks, in a copy that grows, and it would keep the version that it began with. **So the router
+takes its pushes back for a moment now and then, by itself** (`Breaks`, `src/breaks.ts`), and lends them again: what came with it is the
+same as after `take-back`, and no second way for work to come here. `lent` in `starter.json` stays all the while, as that is the
+user's word.
+
+- **When**: an hour after the last one at the earliest, once nothing runs there, and something was done or waits. After 12 hours also when
+  something always runs. Only a router that was heard for 5 minutes, as a laptop that wakes for a moment would be away again before the work
+  is here.
+- **What only waits there comes too**, and is this router's to run, as after `take-back`: it may be a job that a machine which asks can't be
+  given, for another's output that is no plain word.
+- **A standby of another version is reason enough**: it gives no job to this one (docs/plan/machines.md).
+  So an upgrade needs nothing by hand. A starter that was sent again is the same: nothing is prepared by it yet.
+- **It is over once the work is here and another one can start** (`isOver`), which takes less than a minute when it was quiet. With a job
+  that still runs there the pushes are lent again after an hour, and the same container goes on. With no version that can start, or no key that
+  hears anything, they stay this router's until there is: lent to none that works they would be taken back for good after 10 minutes, and
+  that is its user's to choose.
+- **A push meanwhile is run once, by whoever holds them then**, as with any lending. The world of docs/plan/standby.md › Three parts takes
+  such breaks among its sleeps, crashes and lost words.
+- **It is said as what it is** (`StandbyView.brings`): by `towerline router` and on the Router page. The menu bar and `ls` say what they say
+  of a computer that is back from being away, as it is the same. There is no list of what was done meanwhile (`back.json`): nobody was away.
+
+Not kept: how things were between two breaks. An agent that starts again in the middle of one lends the pushes at once, and the work
+that wasn't taken in is what the next standby goes on from, or comes with the next break.
+
 ## What whoever has the Cloudflare account could do
 
 As for a machine that asks (docs/plan/standby-machines.md › What the machine checks), and two things more, because `local` is the machine
@@ -88,5 +115,6 @@ What the computer shows of the jobs there is that person's word too. It is read 
 ## In order
 
 1. The computer runs what its standby gives it (done). Tried whole in `test/cloudrouter.test.ts`: two agents and a starter in one process.
-2. What the standby does is seen on the computer while it has the pushes (done), and its results come back now and then.
-3. The choice on the dashboard: this computer, or Cloudflare, with what it costs.
+2. What the standby does is seen on the computer while it has the pushes (done), and its results come back now and then
+   (done).
+3. The choice on the dashboard: this computer, or Cloudflare.

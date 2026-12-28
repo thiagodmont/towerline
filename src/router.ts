@@ -181,20 +181,29 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
     const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
     return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
   }
-  const { address, heard, lent, works, wrong, stands, tokenEnds } = standby;
+  const { address, heard, lent, works, brings, wrong, stands, prepared, tokenEnds } = standby;
+  // As what that one did comes here; and they are its again once one can start, and hears any.
+  const brought =
+    prepared?.why != null
+      ? " until its standby can start"
+      : hears.length === 0
+        ? " until its standby hears a push again"
+        : " for a moment, as what its standby did comes here";
   const lines = [
     `pushes: ${
       takes
-        ? `this machine's${lent === null ? "" : ", while its starter doesn't answer: they are handed over"}`
+        ? `this machine's${lent === null ? "" : brings && wrong === null ? brought : ", while its starter doesn't answer: they are handed over"}`
         : lent !== null && wrong === null
-          ? `its standby's${stands === null ? " in a moment" : `, for ${ago(now - lent)}`}, until \`towerline router take-back\``
+          ? brings
+            ? "this machine's in a moment, as what its standby did comes here"
+            : `its standby's${stands === null ? " in a moment" : `, for ${ago(now - lent)}`}, until \`towerline router take-back\``
           : wrong !== null
             ? "this machine's once its starter answers, or a minute after it doesn't"
             : stands !== null
               ? "its standby's, and this machine's again in a minute"
               : "this machine's in a moment"
     }`,
-    ...(works && !takes ? ["this machine: it runs the jobs that its standby gives it"] : []),
+    ...(works && !takes && !brings ? ["this machine: it runs the jobs that its standby gives it"] : []),
     `standby: ${standbyText(standby, now, hears.length === 0)}`,
     ...(address === null
       ? []

@@ -31,7 +31,7 @@ export class Pair {
    * The time, which goes on only while this process does: one that a busy computer held up for two seconds would have been
    * silent for two minutes, and another standby would take over.
    */
-  #time = 1_000_000;
+  #time = 10_000_000;
   #ticked = performance.now();
   readonly #ticks: ReturnType<typeof setInterval>;
 

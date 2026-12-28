@@ -55,7 +55,8 @@ one that took the pushes back, changes nothing. When the answer isn't what the r
   - **A repository that isn't said any more is no reason**: its folder may not open for a moment, and a new container wouldn't hear it.
     Whether a push runs is its own commit's settings' to say, there as here.
   - **Another version of Towerline alone is none either**: the container that is there works, and npm may not have the new one
-    yet. The next container has it, so after an upgrade the first change of a setting may take minutes, not seconds.
+    yet. The next container has it, so after an upgrade the first change of a setting may take minutes, not seconds. Where the
+    standby routes for good, that is soon (docs/plan/cloud-router.md › What it did comes back).
 - **It ends by itself when no standby works** for 10 minutes, or the starter turns out to be older: the pushes would wait for
   nobody otherwise. The agent's log says so, and `lent` goes from the file.
 - **The standby says how many of its jobs run and wait** (`Looked.jobs`), and the answer to a beat passes it on: for a person to

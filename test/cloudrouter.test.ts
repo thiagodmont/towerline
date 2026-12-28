@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { lends } from "../src/beats.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import type { Ended, Job } from "../src/model.ts";
 import { realSystem } from "../src/system.ts";
@@ -138,6 +139,36 @@ describe("a router whose standby routes for it", () => {
       ["its standby", "passed", "local", undefined],
     ]);
     // All of the commit is this machine's to say, though its standby gave it one of the jobs.
+    expect(await towerline(mac, "wait", "--commit", commit, "--timeout", "30s")).toContain("passed: 3 jobs");
+  }, 120_000);
+
+  it("has what was done there now and then, though the pushes stay the standby's", async () => {
+    const mac = await ready();
+    // As if they had been lent for long: one break is an hour from the next.
+    lends(mac.p.starter, 1, true);
+    await until("the pushes to be the standby's", () => pair.standbys.length === 1);
+    opens();
+    const commit = place.push({ "x.txt": "1" });
+    place.cloud.end((await place.started("ci/build")).id, passed("yes"));
+    const its = () => mac.jobs().filter(({ given, commit: of }) => given === undefined && of === commit);
+    await until("it to be here", () => its().length === 3);
+    expect(its().map(({ name, state }) => [name, state])).toEqual(
+      expect.arrayContaining([
+        ["ci/build", "passed"],
+        ["ci/there", "passed"],
+        ["own/check", "passed"],
+      ]),
+    );
+    // Nobody was away, so nothing is said to have been done meanwhile.
+    expect(existsSync(mac.p.back)).toBe(false);
+    await until("another standby to have them", () => pair.standbys.length === 2);
+    const next = place.push({ "x.txt": "2" });
+    const build = await until("its job on the cloud", () => place.cloud.started.find((job) => job.commit === next));
+    place.cloud.end(build.id, passed("yes"));
+    await until("it to have run there", () => named(pair.standbys[1], "ci/there")?.state === "passed");
+    const { takes, standby } = await mac.router();
+    expect([takes, standby?.lent, standby?.brings]).toEqual([false, 1, false]);
+    for (const one of [commit, next]) expect(place.last(one)).toEqual({ build: "success", there: "success", ...OWN });
     expect(await towerline(mac, "wait", "--commit", commit, "--timeout", "30s")).toContain("passed: 3 jobs");
   }, 120_000);
 
