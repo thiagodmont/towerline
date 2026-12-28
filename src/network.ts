@@ -409,7 +409,7 @@ export class Network {
     const standby = this.#asking({
       ...{ name, free, labels: () => router.labels ?? [] },
       told: () => (this.#asksThat(router.standby) ? router.standby : undefined),
-      isOn: () => this.#asksThat(router.standby),
+      isOn: (from) => this.#asksThat(from),
       isLeft: () => {
         const { connected, why, lent, paused } = link.state;
         return paused !== true && (connected ? lent === true : why !== "connecting");

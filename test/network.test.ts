@@ -1493,6 +1493,7 @@ describe("a machine that has jobs of its router and of that one's standby", () =
     };
     try {
       await network.follow({ router: address, standby: true });
+      const isOn = () => its?.isOn?.({ ...standby, repositories: [] });
       // As it connects still, nothing is known of its router.
       expect([its?.isLeft(), its?.name(), its?.told()?.id]).toEqual([false, "phone", standby.id]);
       await left(true, { lent: true });
@@ -1509,10 +1510,10 @@ describe("a machine that has jobs of its router and of that one's standby", () =
       work.jobs.length = 0;
       await mac.stop(true);
       await left(true, {});
-      expect([its?.told()?.id, its?.isOn?.()]).toEqual([standby.id, true]);
+      expect([its?.told()?.id, isOn()]).toEqual([standby.id, true]);
       // Its user has it ask none any more.
       await network.follow({ router: address });
-      expect([its?.told(), its?.isOn?.(), readRouter(p.router)?.standby]).toEqual([undefined, false, undefined]);
+      expect([its?.told(), isOn(), readRouter(p.router)?.standby]).toEqual([undefined, false, undefined]);
       // One whose router has it rest, and is away as its agent starts: it is left to nobody.
       await network.follow({});
       writeFileSync(p.router, JSON.stringify({ ...kept, paused: true }));
@@ -1538,7 +1539,7 @@ describe("a machine that hosts a standby, and wasn't told to ask one", () => {
     };
     const at = "https://10.0.0.7:7433";
     const own = { ...cloudflare, id: "2".repeat(32), address: at, addresses: [at], cert: its.cert };
-    let standby: object = cloudflare;
+    let standby: object | null = cloudflare;
     const heard: { standby?: unknown }[] = [];
     const mac = Bun.serve({
       ...{ hostname: "127.0.0.1", port: 0, tls: { cert, key } },
@@ -1560,29 +1561,35 @@ describe("a machine that hosts a standby, and wasn't told to ask one", () => {
         return asksNone;
       },
     } as never);
-    const now = () => [asks?.told()?.id, asks?.isOn?.(), network.asksStandby];
+    // What it asks now, and whose jobs it runs: Cloudflare's, and those of the one that it hosts.
+    const runs = () => [cloudflare, own].map((from) => asks?.isOn?.(from));
+    const now = () => [asks?.told()?.id, ...runs(), network.asksStandby];
     const knows = (id: string | undefined) =>
       until(`it to be told of ${id}`, () => readRouter(p.router)?.standby?.id === id);
     try {
       await network.follow({ router: address });
       await until("it to be connected", () => heard.length > 1);
-      expect([now(), heard.at(-1)?.standby]).toEqual([[undefined, false, false], undefined]);
+      expect([now(), heard.at(-1)?.standby]).toEqual([[undefined, false, false, false], undefined]);
       // It says which it heard of, so that it is told of another: whether that is its own is for this machine to see.
       hosting.said = { hash: "a".repeat(64), addresses: [], cert: "", why: "it is just beginning" };
       await knows(cloudflare.id);
-      expect(now()).toEqual([undefined, false, false]);
+      expect(now()).toEqual([undefined, false, false, false]);
       hosting.said = { hash: "a".repeat(64), addresses: [at], cert: its.cert };
       await until("it to say so", () => heard.at(-1)?.standby === cloudflare.id);
-      expect(now()).toEqual([undefined, false, false]);
+      expect(now()).toEqual([undefined, false, true, false]);
       standby = own;
       await knows(own.id);
-      expect(now()).toEqual([own.id, true, true]);
+      expect(now()).toEqual([own.id, false, true, true]);
+      // Its router is back and has none in use (paused, or being removed): it waits for the jobs that this one's gave to end.
+      standby = null;
+      await knows(undefined);
+      expect(now()).toEqual([undefined, false, true, true]);
       standby = cloudflare;
       await knows(cloudflare.id);
-      expect(now()).toEqual([undefined, false, false]);
+      expect(now()).toEqual([undefined, false, true, false]);
       // Its user says otherwise.
       await network.follow({ router: address, standby: true });
-      expect(now()).toEqual([cloudflare.id, true, true]);
+      expect(now()).toEqual([cloudflare.id, true, true, true]);
     } finally {
       await network.stop();
       await mac.stop(true);
