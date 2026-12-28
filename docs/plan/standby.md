@@ -120,7 +120,7 @@ own in it. The router is the one who asks, or one of its machines (docs/plan/sta
 - **It hears pushes as `watch:` does**: `git ls-remote` every 30 seconds, by the address, since it has no working tree. A new
   head is fetched into a clone of its own and run as a push from a runner is (docs/plan/machines.md › A push from a runner):
   the commit's own settings, its set, its statuses. Only the repository's own branches, never a fork's pull request
-  (that is TOW-78).
+  (docs/plan/outside.md › Why it waits).
 - **Without a hook on the computer that pushed**: a project that only has a pre-push hook, and no `watch:`, has nothing for a
   standby to hear. `towerline router status` says which projects those are.
 - **A job for the user's own machines waits.** They count as machines that are away, so it isn't refused as with `slots: 0`: its

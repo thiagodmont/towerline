@@ -89,6 +89,9 @@ here, in the code or on a card, is the section of that name: this list says whic
 - [github](plan/github.md): before you change the dispatcher (`.github/workflows/towerline.yml`), or the checks of pull
   requests from outside.
   › GitHub's machines · › Pull requests
+- [outside](plan/outside.md): a design that isn't built: read it before code from outside runs anywhere but on GitHub's machines.
+  › What a cloud must promise · › Where one may run · › Whose settings · › Who may start one · › How it hears · › How it runs ·
+  › What would be left · › Why it waits
 - [boxes](plan/boxes.md): before you change a provider of boxes, or the tools installed there.
   › Instabox's boxes · › Boat's boxes · › Celesto's computers · › The tools of a box
 - [containers](plan/containers.md): before you change `--container`, or the engines that run one.
