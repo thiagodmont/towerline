@@ -25,7 +25,7 @@ import {
   type Usage,
 } from "./model.ts";
 import { placeOf, Refusals, type RefusalTimes, type Starting } from "./refusals.ts";
-import { aloneRemoved, type KnownTarget, machineOf, noTargetHere, targetsHere } from "./routing.ts";
+import { aloneRemoved, type KnownTarget, machineOf, noTargetHere, sameName, targetsHere } from "./routing.ts";
 import { Unsaved } from "./saving.ts";
 import { ableAmong, type LockWait, lockWaits, schedule } from "./scheduler.ts";
 import type { Machine } from "./standby.ts";
@@ -652,6 +652,8 @@ export class Queue {
     const wrong = labels.length === 0 || labelsProblem(labels) !== undefined;
     if (wrong || invalid(rest, this.#targets) !== undefined) return undefined;
     const own = this.#on().filter((t) => rest.targets.includes(t.name) && t.labelsFor !== undefined);
+    // What another has is nothing to one that is for a machine alone.
+    if (rest.onMachine !== undefined) return own[0]?.refuses?.({ ...rest, labels });
     const why = noneHas(
       labels,
       own.flatMap((t) => t.labelsFor?.(rest) ?? []),
@@ -664,7 +666,8 @@ export class Queue {
   /** A machine was removed: the jobs that wait for it alone fail, as nothing else is to run them. */
   removed(name: string): void {
     for (const job of this.#store.list("queued"))
-      if (job.onMachine === name) this.#unlabelled.set(job.id, aloneRemoved(name));
+      if (job.onMachine !== undefined && sameName(job.onMachine, name))
+        this.#unlabelled.set(job.id, aloneRemoved(name));
     this.#schedule();
   }
 

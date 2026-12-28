@@ -88,7 +88,8 @@ export const TARGETS: Readonly<Record<string, string>> = {
 };
 
 export function targetName(target: string): string {
-  return TARGETS[target] ?? target;
+  // It may be a machine's name, which may be any word.
+  return Object.hasOwn(TARGETS, target) ? (TARGETS[target] as string) : target;
 }
 
 /** The systems' names, in words. */

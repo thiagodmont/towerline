@@ -72,6 +72,8 @@ export interface AgentInfo {
   folders?: Unopened[];
   /** This router's standby, in a line: when one is set up (since 0.32.0). */
   standby?: LsStandby;
+  /** The one machine it was asked about (`machine`), said by an agent that knows jobs for one machine, and to who asks alone. */
+  onMachine?: string;
 }
 
 /** A run of a commit's jobs: its jobs by name, those it has left (`RunNow`), and whether it goes on. */

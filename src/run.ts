@@ -58,7 +58,17 @@ import { Pipe } from "./pipe.ts";
 import { printable } from "./printable.ts";
 import type { Push } from "./pushes.ts";
 import { isStepsResult } from "./remote.ts";
-import { fullText, HERE_VAR, isImage, LOCAL, machineOf, queueTargets, SET_NAME, TARGET_VAR } from "./routing.ts";
+import {
+  asMachine,
+  fullText,
+  HERE_VAR,
+  isImage,
+  LOCAL,
+  machineOf,
+  queueTargets,
+  SET_NAME,
+  TARGET_VAR,
+} from "./routing.ts";
 import { starter } from "./service.ts";
 import type { Output, StopSignal, System } from "./system.ts";
 import { Before } from "./unfinished.ts";
@@ -751,8 +761,8 @@ async function handOver(
 
 /** What a run says of where it goes this once, for when its job is run again: the machine's name, when it said one. */
 export function onAgain({ on, onMachine }: Pick<Options, "on" | "onMachine">): { on?: string } {
-  const said = onMachine ?? on;
-  return said === undefined ? {} : { on: said };
+  if (onMachine !== undefined) return { on: asMachine(onMachine) };
+  return on === undefined ? {} : { on };
 }
 
 /** The queue's targets of a run: a job's, as they were worked out; else `--on`'s; else this machine. */
@@ -918,11 +928,6 @@ export async function runHere(
         `towerline run: the agent (Towerline ${held.version}) doesn't know labels, and would run it on a machine without ${labelsNamed(held.dropped)}: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
       );
       return RUN_EXIT.failed;
-    case "anywhere":
-      io.err(
-        `towerline run: the agent (Towerline ${held.version}) doesn't know jobs for one machine, and would run it on any: restart it into this version once nothing runs or waits (\`towerline agent restart\`)\n`,
-      );
-      return RUN_EXIT.failed;
     case "left":
       if (options.stopped) options.stopped.yes = true;
       io.err("towerline run: left the queue\n");
@@ -1029,7 +1034,6 @@ type Held =
     }
   /** The same of the labels it needs, by one from before labels: it could run on a machine that has none of them. */
   | { kind: "unlabelled"; version: string; dropped: string[] }
-  | { kind: "anywhere"; version: string }
   | { kind: "left"; signal: StopSignal }
   | { kind: "canceled"; replacedBy?: string };
 
@@ -1181,10 +1185,6 @@ async function hold(
         if (unknown.length > 0) {
           abort.abort();
           return { kind: "unlabelled", version: await agentVersion(dir), dropped: unknown };
-        }
-        if (request.onMachine !== undefined && job.onMachine === undefined) {
-          abort.abort();
-          return { kind: "anywhere", version: await agentVersion(dir) };
         }
         // One from before `max_jobs` drops it too: the job runs, said to be under no limit of its project's.
         if (request.maxJobs !== undefined && event.job.maxJobs === undefined) {

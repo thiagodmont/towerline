@@ -8,7 +8,7 @@ import { systemsOf } from "./model.ts";
 import type { Pusher } from "./pushed.ts";
 import { isLimit, mayRun, repositoryNames } from "./repositories.ts";
 import type { Role } from "./role.ts";
-import { isCloudflare, MACHINE_NAME } from "./routing.ts";
+import { isCloudflare, MACHINE_NAME, sameName } from "./routing.ts";
 import { printable } from "./run.ts";
 import { VERSION } from "./version.ts";
 
@@ -293,7 +293,7 @@ export class Machines {
   code(name?: string, mayPush = false, projects: string[] | null = null): { code: string; until: number; id: string } {
     if (name !== undefined) this.check(name);
     for (const [code, { name: other, until }] of this.#codes) {
-      if (until < this.#now() || (name !== undefined && other !== undefined && same(other, name))) {
+      if (until < this.#now() || (name !== undefined && other !== undefined && sameName(other, name))) {
         this.#codes.delete(code);
       }
     }
@@ -333,7 +333,7 @@ export class Machines {
   /** `name`, or with a number after it when a machine has it, may join as it, or it is the router's `own`. */
   free(name: string, own = ""): string {
     const taken = (its: string) =>
-      isCloudflare(its) || same(own, its) || this.#mayJoin(its) || this.#find(its) !== undefined;
+      isCloudflare(its) || sameName(own, its) || this.#mayJoin(its) || this.#find(its) !== undefined;
     let free = name;
     for (let n = 2; taken(free); n++) free = `${name.slice(0, 31 - `${n}`.length)}-${n}`;
     return free;
@@ -419,7 +419,7 @@ export class Machines {
     const found = this.#find(name);
     if (found === undefined) throw new Error(`no machine is called \`${name}\``);
     // `phone` may be `Phone`: it is no other machine's.
-    if (to !== undefined && !same(found.name, to)) this.checkFree(to);
+    if (to !== undefined && !sameName(found.name, to)) this.checkFree(to);
     const wrong = most == null ? undefined : mostSlotsProblem(most);
     if (wrong !== undefined) throw new Error(wrong);
     const its = { ...found };
@@ -479,7 +479,7 @@ export class Machines {
     const found = this.#find(name);
     for (const [code, { name: its, joined }] of this.#codes) {
       if (joined !== undefined) continue;
-      if (its === undefined ? found !== undefined : same(its, name)) this.#codes.delete(code);
+      if (its === undefined ? found !== undefined : sameName(its, name)) this.#codes.delete(code);
     }
     if (found === undefined) return false;
     this.#keep(this.#kept.filter((m) => m !== found));
@@ -520,7 +520,7 @@ export class Machines {
   #mayJoin(name: string): boolean {
     return [...this.#codes.values()].some(
       (code) =>
-        code.joined === undefined && code.until >= this.#now() && code.name !== undefined && same(code.name, name),
+        code.joined === undefined && code.until >= this.#now() && code.name !== undefined && sameName(code.name, name),
     );
   }
 
@@ -542,7 +542,7 @@ export class Machines {
   }
 
   #find(name: string): Kept | undefined {
-    return this.#kept.find((m) => same(m.name, name));
+    return this.#kept.find((m) => sameName(m.name, name));
   }
 
   #seen(machine: Kept, about: About, write: boolean): void {
@@ -574,8 +574,6 @@ export class Machines {
 }
 
 /** Two names of one machine: a list with `Phone` and `phone` would only mislead. */
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
 /** The machines a router's file keeps: none without a file. One that can't be read is said, never written over. */
 function readKept(file: string): Kept[] {
   let text: string;

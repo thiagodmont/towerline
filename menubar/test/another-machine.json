@@ -41,6 +41,22 @@
           "startedAt": null,
           "since": 1800000120000,
           "position": 1
+        },
+        {
+          "id": "j3",
+          "project": "web",
+          "name": "ci/check",
+          "state": "queued",
+          "target": null,
+          "machine": null,
+          "onMachine": "macbook-pro",
+          "targets": ["machine"],
+          "weight": 1,
+          "commit": null,
+          "createdAt": 1800000120000,
+          "startedAt": null,
+          "since": 1800000120000,
+          "position": 2
         }
       ]
     }

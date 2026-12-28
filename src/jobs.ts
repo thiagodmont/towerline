@@ -304,7 +304,7 @@ export function localAs(sys: System, known: readonly KnownTarget[] | undefined):
 async function containerPlaces(
   key: string,
   places: readonly string[],
-  options: Pick<Options, "container">,
+  options: Pick<Options, "container" | "onMachine">,
   known: readonly KnownTarget[] | undefined,
   sys: System,
 ): Promise<{ places: string[]; why?: string } | string> {
@@ -315,7 +315,11 @@ async function containerPlaces(
   const theirs = known?.some((k) => k.name === MACHINE && k.containers === true) === true;
   const here = own.includes(LOCAL) ? await noContainersOn(sys, known) : undefined;
   const able = places.filter((name) => (name === LOCAL ? here === undefined : name !== MACHINE || theirs));
-  const why = here ?? (own.includes(MACHINE) && !theirs ? "none of your other machines can make one now" : undefined);
+  const none =
+    options.onMachine === undefined
+      ? "none of your other machines can make one now"
+      : `${options.onMachine} can't make one`;
+  const why = here ?? (own.includes(MACHINE) && !theirs ? none : undefined);
   if (able.length === 0) return `${key} needs a container, and ${why}: it never runs without`;
   return { places: able, ...(here === undefined ? {} : { why: here }) };
 }

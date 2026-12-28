@@ -692,7 +692,7 @@ function againPart(again: Again, now: number): Html {
       ? `running on ${placeName(on, going.machine)} for ${span(now - going.since)}`
       : going.position === null
         ? `waiting for ${span(now - going.since)}`
-        : `${ordinal(going.position)} in line for ${targetName(on)}`;
+        : `${ordinal(going.position)} in line for ${going.onMachine ?? targetName(on)}`;
   return html`<div class="again"><p tabindex="-1">It runs again: ${link}, ${how}.</p></div>`;
 }
 

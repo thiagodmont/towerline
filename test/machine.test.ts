@@ -503,15 +503,22 @@ describe("the router's side", () => {
       expect(of.refuses(its(more as Partial<Job>))).toStartWith(why);
     }
     expect(of.able(its({ repo: api }))).toEqual([]);
-    // One that never said what it is may run it.
-    expect(of.refuses(its({ onMachine: "new" }))).toBeUndefined();
+    // Of one that never said what it is, nobody can say whether it could: said so, and not waited for.
+    const never = "new never said what it runs: start Towerline there first";
+    expect(of.refuses(its({ onMachine: "new" }))).toBe(never);
+    expect(of.forRepository(web, "new")).toEqual({ unavailable: never });
     // Its slots, system and labels are what a run is told, and why it can't run there.
     expect(of.forRepository(web, "phone")).toEqual({
       systems: ["linux"],
       mostSlots: 2,
       machines: [{ system: "linux", labels: ["chrome"] }],
     });
+    // It is waited for while it is away: what it said last counts, where any machine must be there now.
+    const away = { system: "linux", labels: ["chrome"] };
+    machines = machines.map((m) => ({ ...m, connected: false }));
     expect(of.forRepository(web, "nas")).toMatchObject({ mostSlots: 4, containers: true });
+    expect(of.forRepository(web)).not.toHaveProperty("containers");
+    expect(of.forRepository(web, "phone").machines).toEqual([away]);
     expect(of.forRepository(api, "phone").unavailable).toStartWith("phone may not run example.com/acme/api (");
     expect(of.forRepository(api, "gone").unavailable).toBe("no machine is called gone now");
   });
@@ -533,6 +540,20 @@ describe("the router's side", () => {
     machines = [known("nas", { slots: 4 })];
     of.removed("pixel");
     await expect(next).rejects.toThrow("it was for pixel alone, which was removed");
+  });
+
+  it("puts a job for one machine back in the queue when that one went before it was offered it, and no other", async () => {
+    machines = [known("phone"), known("nas", { slots: 4 })];
+    const of = target({ noTakerMs: 60, now: () => Date.now() });
+    const went = of.start(job({ onMachine: "phone" }));
+    await expect(went).rejects.toBeInstanceOf(NotNow);
+    // It may have started where its answer was lost: it isn't started twice.
+    const { given, end } = asks(of, "phone", 1);
+    const lost = of.start(job({ id: "j2", onMachine: "phone" }));
+    expect((await given)?.id).toBe("j2");
+    end();
+    await expect(lost).rejects.toThrow("no machine with room for it took it: is one still connected?");
+    await expect(of.start(job({ id: "j3" }))).rejects.not.toBeInstanceOf(NotNow);
   });
 
   it("knows a machine by its new name, with the jobs it has and was offered, and its old name as another's", async () => {
@@ -2140,6 +2161,7 @@ sets:
       `jobs:
   checks/where: { run: 'echo on $TOWERLINE_TARGET', targets: [here], runs-on: ${HERE} }
   checks/mine: { run: 'echo never' }
+  checks/gpu: { run: 'echo never', labels: [gpu] }
 `,
     );
     const git = (...args: string[]) => {
@@ -2184,19 +2206,20 @@ sets:
     const failed = towerline(["run", "--job", "ci/check", "--on", "phone"]);
     const running = await until("it to run there", () => mac.queue.list("running")[0]);
     expect((await towerline(["status", running.id])).out).toMatch(/\nfor +phone alone\n/);
-    expect(running.again).toMatchObject({ job: "ci/check", on: "phone" });
+    expect(running.again).toMatchObject({ job: "ci/check", on: "machine:phone" });
     // The phone's one slot is taken: the next waits, though the other machine has room.
     const next = queued(mac, request(of, { name: "ci/next", onMachine: "phone" }));
     await Bun.sleep(200);
     expect(mac.queue.get(next.id)?.state).toBe("queued");
     const ls = JSON.parse((await towerline(["ls", "--json"])).out).targets as { name: string; queued: object[] }[];
     expect(ls.find((t) => t.name === "machine")?.queued).toMatchObject([{ id: next.id, onMachine: "phone" }]);
+    expect((await towerline(["ls"])).out).toMatch(/ waiting +web › ci\/next .*, 1st in line for phone /);
     // Its name is another's to have now: what waits for it follows, and so does what is run again.
     expect((await towerline(["machines", "rename", "phone", "pixel"])).code).toBe(0);
     writeFileSync(go, "");
     expect(await failed).toMatchObject({ code: 3, out: expect.stringContaining("a workflow on machine\n") });
     expect(await next.ended).toMatchObject({ job: { exitCode: 3, remote: { id: "pixel" }, onMachine: "pixel" } });
-    expect(mac.queue.get(running.id)).toMatchObject({ onMachine: "pixel", again: { on: "pixel" } });
+    expect(mac.queue.get(running.id)).toMatchObject({ onMachine: "pixel", again: { on: "machine:pixel" } });
     expect((await towerline(["rerun", running.id])).code).toBe(0);
     await until("it to have run again", () => last().id !== next.id && FINAL.has(last().state));
     expect(last()).toMatchObject({ name: "ci/check", onMachine: "pixel", remote: { id: "pixel" } });
@@ -2231,6 +2254,12 @@ sets:
       code: 2,
       err: expect.stringMatching(/nas may not run .*origin.* \(`towerline machines limit` changes that\)/),
     });
+    // What it lacks is said of it, though the other one has it.
+    expect((await towerline(["machines", "label", "nas", "gpu"])).code).toBe(0);
+    expect(await towerline(["run", "--job", "checks/gpu", "--on", "pixel"])).toMatchObject({
+      code: 125,
+      err: "towerline run: pixel doesn't have the label `gpu`\n",
+    });
     // In the slot of a job that runs here it would run here.
     const held = queued(mac, { project: "web", name: "holds", command: ["true"], weight: 1, targets: ["local"] });
     await until("it to have its slot", () => mac.queue.get(held.id)?.state === "running");
@@ -2239,18 +2268,27 @@ sets:
       err: "towerline run: it runs in its job's slot, on this machine, and not on pixel\n",
     });
     mac.queue.leave(held.id);
-    expect(mac.queue.recent(9).filter((j) => j.id !== held.id)[0]?.id).toBe(before);
+    expect(mac.queue.recent(9).find((j) => j.id !== held.id && j.name !== "checks/gpu")?.id).toBe(before);
+    // With a target's name it is still that machine, for what is run again too: `machine:` says so on a command line.
+    expect((await where("pixel")).code).toBe(0);
+    const { id: old } = last();
+    expect((await towerline(["machines", "rename", "pixel", "boat"])).code).toBe(0);
+    expect((await towerline(["rerun", old])).code).toBe(0);
+    await until("it to run there", () => last().id !== old && FINAL.has(last().state));
+    expect(last()).toMatchObject({ state: "passed", target: "machine", remote: { id: "boat" }, onMachine: "boat" });
+    expect((await where("machine:boat")).code).toBe(0);
+    expect((await where("boat")).err).toContain("doesn't run on this machine (--on boat)");
     // With its machine removed, nothing else is to run it.
-    expect((await towerline(["machines", "pause", "pixel"])).code).toBe(0);
-    const gone = queued(mac, request(of, { name: "ci/gone", onMachine: "pixel" }));
+    expect((await towerline(["machines", "pause", "boat"])).code).toBe(0);
+    const gone = queued(mac, request(of, { name: "ci/gone", onMachine: "Boat" }));
     const any = queued(mac, request(of, { name: "ci/any" }));
     await until("both to wait", () => mac.queue.list("queued").length === 2);
-    expect((await towerline(["machines", "remove", "pixel"])).code).toBe(0);
-    const why = "it was for pixel alone, which was removed";
+    expect((await towerline(["machines", "remove", "boat"])).code).toBe(0);
+    const why = "it was for boat alone, which was removed";
     expect(await gone.ended).toMatchObject({ why, job: { state: "failed", target: null } });
     expect(JSON.parse((await towerline(["status", gone.id, "--json"])).out).job).toMatchObject({
       why,
-      onMachine: "pixel",
+      onMachine: "Boat",
     });
     expect(mac.queue.get(any.id)?.state).toBe("queued");
   }, 120_000);

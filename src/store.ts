@@ -17,7 +17,7 @@ import {
   type Steps,
   type Usage,
 } from "./model.ts";
-import { LOCAL } from "./routing.ts";
+import { asMachine, LOCAL } from "./routing.ts";
 
 /** The columns there were when the table was made again (below). */
 const KEPT =
@@ -489,8 +489,10 @@ export class Store {
   /** A machine has another name: the jobs that are for it alone are so by that one, also when they are run again. */
   renamed(from: string, to: string): void {
     this.#db
-      .query("update jobs set on_machine = $to, again = json_set(again, '$.on', $to) where on_machine = $from")
-      .run({ from, to });
+      .query(
+        "update jobs set on_machine = $to, again = json_set(again, '$.on', $on) where on_machine = $from collate nocase",
+      )
+      .run({ from, to, on: asMachine(to) });
   }
 
   /** Hears each job queued and each move a job makes, once kept. */

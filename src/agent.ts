@@ -851,6 +851,7 @@ export function startAgent({
         ...(checkouts === undefined ? {} : { checkouts }),
         ...(folders.length === 0 ? {} : { folders }),
         ...(standby === undefined ? {} : { standby }),
+        ...(onMachine === undefined ? {} : { onMachine }),
         slots: queue.local.slots,
         slotsFrom,
         ...(clouds === undefined ? {} : { targetsFrom: clouds.from }),

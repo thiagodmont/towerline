@@ -220,6 +220,12 @@ function runsOnTarget(targets: readonly string[], name: string): boolean {
 /** How a machine is named: letters, digits and `-`. */
 export const MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 
+/** Whether two names are one machine's: no two differ by their capitals alone. */
+export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+
+/** What `--on` says of one machine whatever it is called, a target's name too: what a job that is run again goes by. */
+export const asMachine = (name: string): string => `${MACHINE}:${name}`;
+
 /** Whether that is what a standby on Cloudflare is called where one on a machine has its name: no machine is called so. */
 export const isCloudflare = (name: string): boolean => name.toLowerCase() === "cloudflare";
 

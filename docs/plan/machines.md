@@ -206,14 +206,17 @@ own on the router. The menu bar and the dashboard show the pushed jobs apart, un
 A machine's name is said on a command line only, never in `towerline.yml`: it is nothing that the project's other users have, and labels
 say what a job needs (`docs/plan/labels.md`). Decided (2026-12-28):
 
-- **A target's name comes first** (`local`, `github`…), one that only the agent has too. A machine may have such a name, and is reached with `--on machine` or a label.
+- **A target's name comes first** (`local`, `github`…), one that only the agent has too. A machine may have such a name: `--on machine:github` is that machine.
 - **This machine's own name is `--on here`.**
 - **It waits for the machine** when that is away, busy or paused, and never goes to another. What could never run there (its system, slots, labels,
-  or project) is refused before anything is queued, as with `--on machine`, saying it of that one machine.
+  or project) is refused as with `--on machine`, saying it of that one machine, and so is one for a machine that never said what it runs. A job that was
+  offered to it, and that it never said it has, fails as any does: it may have started there.
 - **Only the router's own runs**: a runner is told no other's name, so one that asks for another machine is told to ask there.
-- **It is kept with the job** (`onMachine`, its only target `machine`), and what `towerline rerun` goes by (`again.on`) is the name. A machine
-  that is renamed has both follow, a started job that no machine has taken yet too. With it removed, those that wait for it alone fail: nothing else is to run them.
-- **An agent from before this** drops the name, and would run it on any machine: the run leaves the queue then, and says so.
+- **It is kept with the job** (`onMachine`, its only target `machine`), and what `towerline rerun` goes by (`again.on`) is `machine:phone`, so that a
+  machine renamed to a target's name stays that machine. Both follow a new name, a started job that no machine has taken yet too. With it removed, those
+  that wait for it alone fail: nothing else is to run them.
+- **An agent from before this** drops the name, and would run it on any machine: it is asked first (`/v1/agent?machine=phone` answers with the name),
+  and nothing is queued then.
 - In a job's slot it is refused, as that runs on the machine that the job has.
 
 A run that goes on while its machine is renamed queues nothing more there: it knows the name it was given.

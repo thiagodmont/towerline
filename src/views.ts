@@ -580,7 +580,7 @@ export function lsText(view: LsView, now: number): string {
         estimateText(j, now) +
         (takesNoSlot(j, j.at) ? ", takes no slot" : "") +
         (j.position === null ? "" : `, ${ordinal(j.position)} in line`) +
-        (j.state === "queued" && j.at === MACHINE && j.away.length === 0 ? " for another of your machines" : "") +
+        (j.state === "queued" && j.at === MACHINE && j.away.length === 0 ? ` for ${oneOf(j)}` : "") +
         (j.waitsFor === null ? "" : `, ${waitText(j.waitsFor)}`) +
         (j.away.length === 0 ? "" : `, for ${awayText(j.away, j.paused)}`);
       const what = madeFor(j);
@@ -646,6 +646,10 @@ function pushedLines({ router, why, waiting, jobs, toCome }: LsPushed, now: numb
   return rows.length === 0 ? [] : [`pushed from here, on ${at}`, ...rows];
 }
 
+/** Which machine a job in line for `machine` is for: the one that it names, or any of the others. */
+const oneOf = ({ onMachine }: Pick<LsJob, "onMachine">): string =>
+  onMachine === null ? "another of your machines" : printable(onMachine);
+
 /** A job that one to come waits for, and how it is: "ci/changes (running)", "ci/changes (3rd in line here)". */
 function afterText({ name, jobs }: LsToCome["after"][number], view: LsView): string {
   const its = view.targets.flatMap((t) =>
@@ -660,7 +664,7 @@ function afterText({ name, jobs }: LsToCome["after"][number], view: LsView): str
       ? "running"
       : first.position === null
         ? "waiting"
-        : `${ordinal(first.position)} in line ${on === LOCAL ? "here" : on === MACHINE ? "for another of your machines" : `for ${printable(on)}`}`;
+        : `${ordinal(first.position)} in line ${on === LOCAL ? "here" : on === MACHINE ? `for ${oneOf(first)}` : `for ${printable(on)}`}`;
   return `${printable(name)} (${how})`;
 }
 

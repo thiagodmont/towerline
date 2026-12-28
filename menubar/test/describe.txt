@@ -189,6 +189,10 @@ icon: "1·1" · Towerline: 1 running, 1 waiting
       waiting for 1 min 0 s, 1st in line for another of your machines
       (no log)
       Cancel → towerline cancel j2
+  web › ci/check
+      waiting for 1 min 0 s, 2nd in line for macbook-pro
+      (no log)
+      Cancel → towerline cancel j3
   ---
   Open dashboard → towerline dashboard --no-start
   ---
