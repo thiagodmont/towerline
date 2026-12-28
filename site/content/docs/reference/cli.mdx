@@ -386,12 +386,15 @@ The API keys this machine's agent keeps for its cloud targets: one for each of `
 ```sh
 towerline keys [--json]
 towerline keys set <provider>
+towerline keys test <provider>
 towerline keys remove <provider>
 ```
 
 With nothing, or `--json`, it says where each provider's key is: saved here, with its last 4 characters; in its variable; or in neither, and then the CLI's own sign-in is used. A key under 16 characters shows none of them.
 
 `set` asks for the key without showing it, or reads it from a pipe. It never takes it as an argument. The agent tries the key with the provider first: when no job could run with it (refused, no answer, its CLI missing, an account that can't start a machine), it says why, saves nothing and exits 1. Otherwise the key replaces the one before and is used at once.
+
+`test` tries the one saved here again, and exits 1 with why when no job could run with it now.
 
 `remove` forgets the key here. It is refused while a job runs there with it. It doesn't revoke the key: do that at the provider.
 

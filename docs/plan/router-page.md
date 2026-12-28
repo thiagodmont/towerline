@@ -1,0 +1,37 @@
+# The Router page
+
+Part of [the plan](../PLAN.md). Read it before you change the dashboard's Router page, or what it changes: the machines, their
+router's standby, the clouds.
+
+## What it has (TOW-122)
+
+Who says where each job goes, and all that it can go to, as in the mockup the owner said yes to. It was the page Machines until
+0.33.0, whose address and name still lead there. First a picture of it, whose words are all text: the projects, the router's
+station, its standby's beside it (yellow is the one that has the pushes), and a line for each machine and cloud, dotted while it
+gets no job. Then who routes, with a box to have the standby take over or not; the standby (`docs/plan/interfaces.md` › The
+standby); the machines; and the clouds: how each is, how many of its jobs run, and where its key is. A runner's page has its
+router and itself: which others that one has isn't known there. When `config.json` can't be read, only the clouds say so.
+
+- **On a router it adds machines** (TOW-49): the code to run there, which only the page that asked for it has, in its memory
+  (never kept, nor in an address); while the page is seen it asks every second, which keeps the wait by name open, and shows a
+  machine that asks: what it calls itself, its system and address, and a field for the number it shows. The page never has that
+  number before it is typed: the agent says it once it was right, with the ✓, so the yes on the new machine can be checked
+  against it. Never a machine that may push: that takes a terminal.
+- **It renames and removes them** in their row, removing once asked again, and has what each may run and its labels chosen
+  under it (`docs/plan/labels.md`). A runner's page changes nothing of them.
+- **Each part is put in place alone** at a refresh, so what is being typed in one stays: every part is there whatever it has to
+  say. Its one link to another site, the standby's guide, opens a tab of its own: a join's code is in this one's memory.
+
+## A cloud's key (TOW-124)
+
+What `towerline keys` does, in the cloud's row: its panel (`?cloud=boat`) has the field for a key, or the one saved with how it is,
+to test, replace or remove, the last once asked again. Each machine has its own agent's clouds, so a runner's page has it too.
+
+- **The key is in its field alone**, from when it is pasted until it is saved: it goes to the agent once, in a request's body, and no
+  answer, address, log or storage of the browser has it. What is wrong with a request never repeats its body. What the page is
+  told is what `towerline keys` says: its last 4 characters.
+- **The field is no password's.** A browser offers to keep what is typed in one of those, whatever the page asks, and the owner
+  wants no key kept there. So it is a text whose letters the page's style hides, with no autofill and no spelling looked up (a
+  browser may send that away). What it costs: what is typed there can be copied again until it is saved.
+- **It is tried, then saved**, by the agent, as the command does (`docs/plan/targets.md` › Keys saved here). Once asked there is
+  nothing to cancel: a page that is closed meanwhile doesn't undo it.

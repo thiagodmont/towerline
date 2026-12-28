@@ -23,7 +23,10 @@ Trying it with instabox…
 
 When the provider refuses it, or can't be asked, nothing is saved and what was there before stays. Since 0.33.0.
 
+Or do it in the browser: `towerline dashboard router`, then **Edit** beside the cloud. It does the same, and the page keeps nothing of the key: not in its address, nor in the browser's storage or passwords.
+
 - **See what there is**: `towerline keys` says where each provider's key is, and shows its last 4 characters. No command shows more of it.
+- **Try one again**: `towerline keys test instabox` asks the provider whether a job could run with it now.
 - **Replace one**: run `keys set` again. Jobs that run there go on with the new key when it is of the same account. With a key of another account, Towerline can't find them any more, and they are `lost`: wait until they end first.
 - **Remove one**: `towerline keys remove instabox`, once no job runs there. Then the key in the variable is used again, or the CLI's own sign-in. The key itself goes on working until you revoke it at the provider.
 - **From a script**: the key may come from a pipe, never as an argument, which other programs on the machine could read: `pass show instabox | towerline keys set instabox`.

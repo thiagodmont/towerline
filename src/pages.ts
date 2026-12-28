@@ -39,6 +39,7 @@ import {
   takesNoSlot,
 } from "./routing.ts";
 import { awayText, duration } from "./run.ts";
+import type { KeysView, KeyView } from "./savedkeys.ts";
 import {
   loadText,
   type Signal,
@@ -120,6 +121,8 @@ const QUERY = [
   "label",
   "rename",
   "remove",
+  "cloud",
+  "key",
 ] as const;
 type Query = { [K in (typeof QUERY)[number]]?: string | undefined };
 
@@ -1305,7 +1308,7 @@ ${
 <p class="quiet">Where else this machine may send jobs. A change here needs an agent restart.${
     over ? html` The agent was started with <code>${view.targetsOver}</code>, which says its targets over these.` : ""
   }</p>
-<form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${CLOUD_NAMES.map(row)}</ul>${save}<p class="quiet">Name the variable, never the key: the key itself is not kept or shown here.</p></form>
+<form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${CLOUD_NAMES.map(row)}</ul>${save}<p class="quiet">Name the variable, never the key. To save the key itself: <a href="${route(ROUTER)}">Your clouds</a>.</p></form>
 <p class="said" id="targets-said" role="status"></p></section>
 <section class="setting" aria-labelledby="among-title"><h2 id="among-title">Other machines</h2>
 <p class="quiet">Your other computers can run this one's jobs, or this one can run another's: not both. <a href="${route(ROUTER)}">See the machines</a></p>
@@ -1333,6 +1336,10 @@ export interface RouterAsked {
   back?: BackJobs;
   /** The settings of the clouds, and how the agent has each; or why `config.json` can't be read. */
   clouds?: Clouds | { wrong: string };
+  /** Their API keys, when this page may change them; the cloud being edited, and what of its key (`replace`, `remove`). */
+  keys?: KeysView;
+  cloud?: string;
+  change?: string | undefined;
   join?: { id: string; joining: Joining };
   limit?: string;
   repositories?: readonly string[];
@@ -1380,7 +1387,7 @@ ${whoPart(view, asked)}
 <p class="said" id="standby-said" role="status"></p></section>
 ${standbyPart(asked, itself(here), now, clock)}
 ${machinesPart(view, now, asked)}
-${cloudsPart(view, ls, now, asked.clouds)}`;
+${cloudsPart(view, ls, now, clock, asked)}`;
 }
 
 /** A place that jobs can go to, as the picture has it: a line of its colour, dotted while none goes there. */
@@ -1696,10 +1703,17 @@ function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number,
 }
 
 /** The clouds that jobs can go to: how each is, how many of its jobs run, and where its key is. */
-function cloudsPart(view: MachinesView, ls: Pick<LsView, "targets">, now: number, clouds: RouterAsked["clouds"]): Html {
+function cloudsPart(
+  view: MachinesView,
+  ls: Pick<LsView, "targets">,
+  now: number,
+  clock: Clock,
+  { clouds, keys, cloud, change }: RouterAsked,
+): Html {
   const router = view.machines.find((m) => m.role.router);
   const here = itself(view.machines.find((m) => m.here));
   const settings = html`<a href="${route("/settings")}">Settings</a>`;
+  const edited = keys?.keys.find((key) => key.name === cloud);
   const table = () => {
     if (clouds === undefined) return "";
     if ("wrong" in clouds) return html`<p class="bad">${quoted(clouds.wrong)}.</p>`;
@@ -1710,15 +1724,86 @@ function cloudsPart(view: MachinesView, ls: Pick<LsView, "targets">, now: number
       const on = config.targets.value.includes(name);
       const over = config.targetsOver !== null;
       const running = ls.targets.find((t) => t.name === name)?.running.length ?? 0;
-      return html`<tr${its === undefined ? html` class="quiet"` : ""}><td><span aria-hidden="true" class="${its === undefined ? "mark" : `dot ${targetClass(name)}`}"></span><b>${targetName(name)}</b></td><td>${cloudStatus(on, over, its, now)}</td>${cell(its === undefined && running === 0 ? undefined : running)}${cell(its?.room)}${cell(cloudKey(name, its))}</tr>`;
+      const key = keys?.keys.find((one) => one.name === name);
+      const edit =
+        keys === undefined
+          ? ""
+          : key === undefined
+            ? html`<td class="acts none"></td>`
+            : html`<td class="acts"><a class="act" href="${route(ROUTER, { cloud: name })}" aria-label="Edit ${targetName(name)}">Edit</a></td>`;
+      return html`<tr${its === undefined ? html` class="quiet"` : ""}><td><span aria-hidden="true" class="${its === undefined ? "mark" : `dot ${targetClass(name)}`}"></span><b>${targetName(name)}</b></td><td>${cloudStatus(on, over, its, now)}</td>${cell(its === undefined && running === 0 ? undefined : running)}${cell(its?.room)}${cell(cloudKey(name, its, key))}${edit}</tr>${
+        keys === undefined || key === undefined || key !== edited
+          ? ""
+          : html`<tr class="ask choose" data-key="${name} edit"><td colspan="6"><fieldset><legend>Edit ${targetName(name)}</legend>
+${keyPart(key, change, { running, clock, here, where: keys.kept === "keychain" ? `${here}'s Keychain` : `a file of ${here} that only you can read` })}
+<p class="said" id="key-said" role="status"></p></fieldset></td></tr>`
+      }`;
     };
-    return html`<div class="scroll"><table class="rows clouds"><thead><tr><th scope="col">Cloud</th><th scope="col">Status</th><th scope="col">In use</th><th scope="col">At most</th><th scope="col">Key</th></tr></thead><tbody>${CLOUD_NAMES.map(row)}</tbody></table></div>`;
+    return html`<div class="scroll"><table class="rows clouds"><thead><tr><th scope="col">Cloud</th><th scope="col">Status</th><th scope="col">In use</th><th scope="col">At most</th><th scope="col">Key</th>${
+      keys === undefined ? "" : html`<th scope="col"><span class="sr">Change</span></th>`
+    }</tr></thead><tbody>${CLOUD_NAMES.map(row)}</tbody></table></div>`;
   };
+  // A cloud being edited, the list is a form whose field stays while it is typed in: what it is of is in `data-from`.
+  const list =
+    edited === undefined
+      ? html`<div data-part="clouds">${table()}</div>`
+      : html`<form data-part="clouds" data-cloud="${edited.name}" data-from="${[edited.name, change, edited.saved?.at].join(" ")}">${table()}</form>`;
   return html`<section class="routing" aria-labelledby="clouds-title"><h2 id="clouds-title">Your clouds</h2>
-<div data-part="clouds">${table()}</div>
+${list}
 <p class="quiet">${
     router?.here === false ? `For the queue of ${here}: the router has its own. ` : ""
   }Turn one on or off, and name the variable that its key is in, in ${settings}.</p></section>`;
+}
+
+/**
+ * A cloud's API key, under its row: the field that one is pasted in, the one saved with what is done with it, or whether to
+ * remove it. No more of it than its end is ever here. The field isn't a password's (its letters are hidden by the page's
+ * style), so that no browser offers to keep what is in it.
+ */
+function keyPart(
+  { name, variable, set, saved, on, unavailable }: KeyView,
+  change: string | undefined,
+  { running, clock, here, where }: { running: number; clock: Clock; here: string; where: string },
+): Html {
+  const cloud = targetName(name);
+  const back = route(ROUTER, { cloud: name });
+  const ends = saved?.ends == null ? "" : html` that ends in ${saved.ends}`;
+  if (saved === null || change === "replace") {
+    const now =
+      saved !== null
+        ? html`It takes the place of the key${ends}, once a job could run with it.`
+        : html`A job must be able to run with it, or it isn't saved. ${set ? html`It is used instead of the one in <code>${variable}</code>.` : ""}`;
+    return html`<label for="cloud-key">${cloud} key</label>
+<p class="do key"><input id="cloud-key" name="key" class="name secret" type="text" placeholder="Paste it here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="key-what key-said" data-first> <button class="b solid" name="save" aria-disabled="true">Save</button> <a class="b" href="${saved === null ? route(ROUTER) : back}">Cancel</a></p>
+<p class="quiet" id="key-what">${now} It is kept in ${where}, and this page never shows more than its last 4 characters.</p>`;
+  }
+  if (change === "remove") {
+    return html`<p data-first tabindex="-1"><b>Remove the ${cloud} key${ends}?</b> ${
+      set
+        ? html`Jobs there then use the one in <code>${variable}</code>.`
+        : `Then no job runs there, unless its CLI is signed in on ${here}.`
+    } The key itself goes on working until you end it at ${cloud}.</p>
+${
+  running === 0
+    ? ""
+    : html`<p class="stays">${plural(running, "job runs", "jobs run")} there now with it: it can be removed once ${running === 1 ? "that one ends" : "they end"}.</p>`
+}
+<p class="do">${running === 0 ? html`<button class="b red" name="remove">Remove it</button> ` : ""}<a class="b" href="${back}">Keep it</a></p>`;
+  }
+  const at = saved.at === null ? "" : `Saved ${clock(saved.at)}, in ${where}.`;
+  const how =
+    saved.why !== undefined
+      ? html`<b class="bad">It can't be read:</b> ${quoted(saved.why)}.`
+      : on && unavailable === undefined
+        ? html`<b><span aria-hidden="true">✓ </span>Works.</b> ${at}`
+        : on
+          ? at
+          : `${at} It is used once ${cloud} is on.`;
+  return html`<p class="its-key" data-first tabindex="-1"><b>Key</b> <span class="ends">${
+    saved.ends === null ? "" : html`<span class="sr">ends in </span><span aria-hidden="true">•••• </span>${saved.ends}`
+  }</span> <span>${how}</span></p>
+<p class="its-acts"><button class="act" name="test">Test</button> <a class="act" href="${route(ROUTER, { cloud: name, key: "replace" })}">Replace</a> <a class="act" href="${route(ROUTER, { cloud: name, key: "remove" })}">Remove</a></p>
+<p class="do"><a class="b" href="${route(ROUTER)}">Close</a></p>`;
 }
 
 /** How a cloud is, for its row: as the agent has it, else what becomes of it once that restarts. */
@@ -1733,17 +1818,17 @@ function cloudStatus(on: boolean, over: boolean, its: KnownTarget | undefined, n
 }
 
 /** Where a cloud's key is: the end of one saved here, or a variable's name; never what is in it. */
-function cloudKey(name: string, its: KnownTarget | undefined): Part {
+function cloudKey(name: string, its: KnownTarget | undefined, key: KeyView | undefined): Part {
+  const saved = key?.saved ?? its?.key?.saved ?? null;
+  if (saved !== null)
+    return saved.ends === null
+      ? "Saved here"
+      : html`<span class="sr">Saved here, ends in </span><span aria-hidden="true">•••• </span>${saved.ends}`;
   if (its === undefined) return undefined;
   if (its.key === undefined)
     return name === GITHUB
       ? html`<code>GH_TOKEN</code> or <code>GITHUB_TOKEN</code>, else the sign-in of <code>gh</code>`
       : undefined;
-  const { saved } = its.key;
-  if (saved !== undefined)
-    return saved.ends === null
-      ? "Saved here"
-      : html`<span class="sr">Saved here, ends in </span><span aria-hidden="true">•••• </span>${saved.ends}`;
   return its.key.set ? html`In <code>${its.key.variable}</code>` : "Its CLI's own sign-in";
 }
 

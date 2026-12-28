@@ -1035,6 +1035,7 @@ Where the API key of each provider is, as [`towerline keys`](/docs/reference/cli
 ```json
 {
   "schema": 1,
+  "kept": "keychain",
   "keys": [
     { "name": "instabox", "variable": "CI_INSTABOX_KEY", "set": false, "saved": { "at": 1798370000000, "ends": "7f3a" }, "on": true },
     { "name": "boat", "variable": "CI_BOAT_KEY", "set": true, "saved": null, "on": true },
@@ -1045,6 +1046,7 @@ Where the API key of each provider is, as [`towerline keys`](/docs/reference/cli
 
 | Field | Type | What it is |
 | ----- | ---- | ---------- |
+| `kept` | string | Where a key saved here is kept: `keychain` on a Mac, else `file` (`keys.json`). |
 | `keys[].name` | string | The provider: `instabox`, `boat` or `celesto`. |
 | `keys[].variable` | string | The variable its key may be in instead. |
 | `keys[].set` | boolean | Whether the agent has a key in that variable. |

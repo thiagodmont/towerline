@@ -52,7 +52,7 @@ import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
-import { KEY_NAMES, type Keys, type KeysView, type KeyView, keyProblem } from "./savedkeys.ts";
+import { KEY_NAMES, type Keys, type KeysHere, type KeyView, keyProblem, noneSaved } from "./savedkeys.ts";
 import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { commitFiles, readSettings, watchedBy } from "./settings.ts";
@@ -816,6 +816,7 @@ export function startAgent({
       const jobs = back.jobs.flatMap((id) => (store as Store).get(id) ?? []);
       return jobs.length === 0 ? undefined : { ...back, jobs };
     };
+    const theirKeys = keys === undefined ? undefined : keysHere(keys, queue, say);
     // The dashboard, started when first asked for: an agent nobody opens it for listens on no port.
     let dashboard: Dashboard | undefined;
     const openDashboard = (page?: string): { url: string; open: string } => {
@@ -835,6 +836,7 @@ export function startAgent({
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
           commit: (commit) => commitHere(commit, false),
           again: runsAgain({ self, dir, env: withoutKeys(dir, env) }),
+          ...(theirKeys === undefined ? {} : { keys: theirKeys }),
           settings: () => ({ config: configView(p, info()), targets: queue.targets(), network: network.status() }),
           machines: () => network.view(),
           changeMachines: {
@@ -932,7 +934,7 @@ export function startAgent({
           pushed: (push, router) => opened.pushed(push, router),
           commit: commitHere,
           standing,
-          keys: keys === undefined ? undefined : keysHere(keys, queue, say),
+          keys: theirKeys,
         }),
       error: (error) => json(500, { error: error.message }),
     });
@@ -1262,14 +1264,7 @@ function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?
   return { stop: () => clearInterval(timer) };
 }
 
-/** The providers' keys as `/v1/keys` has them: what is changed counts at once, for the target that is on. */
-interface KeysHere {
-  view: () => KeysView;
-  /** Each throws, with nothing changed, when it can't. */
-  set: (name: string, key: string) => Promise<KeyView>;
-  remove: (name: string) => Promise<KeyView>;
-}
-
+/** The providers' keys, with what the agent knows of their targets: what is changed counts at once, for one that is on. */
 function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHere {
   const view = () => {
     const targets = queue.targets();
@@ -1285,10 +1280,16 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
     return view().find((key) => key.name === name) as KeyView;
   };
   return {
-    view: () => ({ schema: 1, keys: view() }),
+    view: () => ({ schema: 1, kept: keys.kept, keys: view() }),
     async set(name, key) {
       await keys.set(name, key);
       return changed(name, "was saved here");
+    },
+    async test(name) {
+      const why = await keys.test(name);
+      // What its target says of it is as old as its last check.
+      await queue.rekeyed(name);
+      return { why: why ?? null };
     },
     async remove(name) {
       // They are asked after, and their machines deleted, with it.
@@ -1299,7 +1300,7 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
           `${jobs} on \`${name}\` with it: wait until ${running === 1 ? "it ends" : "they end"}, or cancel ${running === 1 ? "it" : "them"}`,
         );
       }
-      if (!(await keys.remove(name))) throw new Error(`no key is saved here for \`${name}\``);
+      if (!(await keys.remove(name))) throw new Error(noneSaved(name));
       return changed(name, "that was saved here was removed");
     },
   };
@@ -1394,7 +1395,7 @@ const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const RENAME = /^\/v1\/machines\/([^/]+)\/rename$/;
 const LIMIT = /^\/v1\/machines\/([^/]+)\/limit$/;
 const LABEL = /^\/v1\/machines\/([^/]+)\/label$/;
-const KEY = /^\/v1\/keys\/([^/]+?)(\/remove)?$/;
+const KEY = /^\/v1\/keys\/([^/]+?)(?:\/(test|remove))?$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -1441,10 +1442,10 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   const its = KEY.exec(path);
   if (its !== null && ctx.keys !== undefined) {
     if (method !== "POST") return notAllowed("POST");
-    const [, name, removed] = its as unknown as [string, string, string | undefined];
+    const [, name, what] = its as unknown as [string, string, "test" | "remove" | undefined];
     if (!KEY_NAMES.includes(name)) return json(404, { error: `no key is kept for that: ${KEY_NAMES.join(", ")}` });
     try {
-      if (removed !== undefined) return json(200, await ctx.keys.remove(name));
+      if (what !== undefined) return json(200, await ctx.keys[what](name));
       const { key } = Object(await body(req)) as { key?: unknown };
       const wrong = keyProblem(key);
       return wrong === undefined ? json(200, await ctx.keys.set(name, key as string)) : json(400, { error: wrong });

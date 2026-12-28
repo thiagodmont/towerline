@@ -64,10 +64,10 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   then, and the pages that had it must be opened again. `towerline dashboard` never opens the browser with the key. The
   page itself, its script and style need no key; what the agent keeps does. The agent answers only requests for its own
   address (the `Host` 127.0.0.1 or localhost and its port: no other site's name that resolves here), and only reads
-  (GET), but for this machine's settings and machines, and a job it runs again: it has no route of the socket's, and
-  cancels nothing. A change (`POST /api/settings`, `POST /api/machines/…`, `POST /api/runs/{id}/again`) takes the key and
+  (GET), but for this machine's settings, machines and clouds' keys, and a job it runs again: it has no route of the socket's, and
+  cancels nothing. A change (`POST /api/settings`, `/api/machines/…`, `/api/keys/…`, `/api/runs/{id}/again`) takes the key and
   this page's own `Origin`, and is never a GET a link could make. So the key is worth what `towerline machines` is: it can
-  add a machine, never one that may push; and `towerline rerun` of a job kept here, for the commit it had, with no word of
+  add a machine, never one that may push; `towerline keys`, which says none of them; and `towerline rerun` of a job kept here, for the commit it had, with no word of
   the request in its command but the id of a job that is there. Its answers allow no script but its own, no frame, no
   referrer, nothing kept.
 - **Pages made by the agent.** Each page is HTML the agent makes from the same views as the CLI's `--json` (history,
@@ -127,23 +127,9 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
   runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
   didn't.
-- **Router** (Machines until 0.33.0, whose address and name still lead there; TOW-122, as in the mockup the owner said yes to):
-  who says where each job goes, and all that it can go to. First a picture of it, whose words are all text: the projects, the
-  router's station, its standby's beside it (yellow is the one that has the pushes), and a line for each machine and cloud,
-  dotted while it gets no job. Then who routes, with a box to have the standby take over or not; the standby (› The standby);
-  the machines; and the clouds: how each is, how many of its jobs run, and the variable its key is in. A runner's page has its
-  router and itself: which others that one has isn't known there. When `config.json` can't be read, only the clouds say so.
-  - **On a router it adds machines** (TOW-49): the code to run there, which only the page that asked for it has, in its memory
-    (never kept, nor in an address); while the page is seen it asks every second, which keeps the wait by name open, and shows
-    a machine that asks: what it calls itself, its system and address, and a field for the number it shows. The page never has
-    that number before it is typed: the agent says it once it was right, with the ✓, so the yes on the new machine can be
-    checked against it. Never a machine that may push: that takes a terminal.
-  - **It renames and removes them** in their row, removing once asked again, and has what each may run and its labels chosen
-    under it (`docs/plan/labels.md`). A runner's page changes nothing.
-  - **Each part is put in place alone** at a refresh, so what is being typed in one stays: every part is there whatever it has
-    to say. Its one link to another site, the standby's guide, opens a tab of its own: a join's code is in this one's memory.
+- **Router**: who says where each job goes, and all that it can go to, changed there (`docs/plan/router-page.md`).
 - **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
-  the variable each provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its
+  the variable each provider's key is in (its name: the key itself is saved on the Router page). Each part is saved on its
   own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
   is the agent's, and would go with it; it says the command.
 - **Later**, with cloud targets: what they cost, by target and project, and what a job would cost there.

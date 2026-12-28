@@ -9,9 +9,12 @@ import { AgentClient } from "../../src/client.ts";
 import { Access, startDashboard } from "../../src/dashboard.ts";
 import { findRouters } from "../../src/find.ts";
 import { joinRouter } from "../../src/join.ts";
+import { placeOfKey } from "../../src/keys.ts";
 import type { MachinesView } from "../../src/machines.ts";
+import type { Target } from "../../src/model.ts";
 import { paths } from "../../src/paths.ts";
 import type { PushedJob } from "../../src/pushed.ts";
+import { Keys, SavedKeys } from "../../src/savedkeys.ts";
 import { hashOf } from "../../src/starterapi.ts";
 import { realSystem, type System } from "../../src/system.ts";
 import { lsView } from "../../src/views.ts";
@@ -563,6 +566,87 @@ for (const hand of ["pointer", "keyboard"] as const) {
       }
     });
 
+    it("a cloud's key is saved, tried, replaced and removed, and nothing of it stays on the page", async () => {
+      const [first, second, wrong] = ["bk_first-key-0000007f3a", "bk_second-key-000009e1c", "bk_wrong-key-00000000bad"];
+      const { page, takes, saved, asked } = await withBoat(hand);
+      const nowhere = async () => {
+        // What the page is made of, what its fields have, what the browser keeps, and each address it was at or asked for.
+        const all = await page.js<string>(`JSON.stringify([document.documentElement.outerHTML,
+          [...document.querySelectorAll("input")].map((el) => el.value), { ...localStorage, ...sessionStorage }, location.href,
+          performance.getEntries().map((e) => e.name)])`);
+        for (const key of [first, second, wrong]) expect(all).not.toContain(key);
+        expect(Object.keys(await page.kept())).toEqual(["towerline-key"]);
+      };
+      const FIELD = "input[name='key']";
+      const SAVE = "form[data-cloud='boat'] [name='save']";
+      const off = () => page.js(`document.querySelector("${SAVE}").getAttribute("aria-disabled")`);
+      // Its letters are hidden as they are typed, in a field that no browser takes for a password's.
+      takes.add(first);
+      await page.use("a[href='#/router?cloud=boat']");
+      await page.sees("Boat key", "form[data-cloud='boat']");
+      expect(await off()).toBe("true");
+      await page.fill(FIELD, wrong);
+      expect(await off()).toBe("false");
+      expect(
+        await page.js(`(({ type, autocomplete, spellcheck }) => [type, autocomplete, spellcheck,
+          getComputedStyle(document.querySelector("${FIELD}")).webkitTextSecurity])(document.querySelector("${FIELD}"))`),
+      ).toEqual(["text", "off", false, "disc"]);
+      // Refused: said, with what was typed there to be put right.
+      await page.press("Enter");
+      await page.sees("Boat refused this key. Nothing was changed.", "#key-said.refused");
+      expect([await page.value(FIELD), await page.focus(), saved.saved("boat")]).toEqual([wrong, "key", undefined]);
+      expect(await page.js(`document.querySelector("${FIELD}").getAttribute("aria-invalid")`)).toBe("true");
+      // What is being typed stays, whatever a refresh brings.
+      await page.fill(FIELD, first);
+      expect(await page.text("#key-said")).toBe("");
+      await page.look();
+      await Bun.sleep(100);
+      expect(await page.value(FIELD)).toBe(first);
+      // While it is tried there is nothing to press, and nothing to cancel.
+      const held = Promise.withResolvers<void>();
+      takes.wait = held.promise;
+      await page.use(SAVE);
+      await page.sees("Testing…", SAVE);
+      expect([await off(), await page.shown("form[data-cloud='boat'] a.b")]).toEqual(["true", false]);
+      await page.press("Enter");
+      held.resolve();
+      await page.sees("Works. Saved", ".its-key");
+      expect(asked).toEqual([wrong, first]);
+      expect(await page.text(".its-key .ends")).toContain("7f3a");
+      expect(await page.js("document.activeElement.className")).toBe("its-key");
+      await nowhere();
+      // Tried again, as it is now: what it said stays there.
+      await page.use("form[data-cloud='boat'] [name='test']");
+      await page.sees("It works: a job could run there now.", "#key-said");
+      takes.delete(first);
+      await page.use("form[data-cloud='boat'] [name='test']");
+      await page.sees("It doesn't work now: Boat refused this key.", "#key-said.refused");
+      await page.sees("Can't run jobs now", ".clouds");
+      await page.sees("It doesn't work now: Boat refused this key.", "#key-said.refused");
+      // Another in its place.
+      takes.add(second);
+      await page.use("a[href='#/router?cloud=boat&key=replace']");
+      await page.sees("It takes the place of the key that ends in 7f3a", "#key-what");
+      expect(await page.text("#key-said")).toBe("");
+      await page.fill(FIELD, second);
+      await page.press("Enter");
+      await page.sees("9e1c", ".its-key .ends");
+      expect(await page.address()).toBe("/#/router?cloud=boat");
+      await nowhere();
+      // Removed, once it was asked: not by leaving it.
+      await page.use("a[href='#/router?cloud=boat&key=remove']");
+      await page.sees("Remove the Boat key that ends in 9e1c?", "form[data-cloud='boat']");
+      await page.use("form[data-cloud='boat'] a.b");
+      await page.sees("9e1c", ".its-key .ends");
+      await page.use("a[href='#/router?cloud=boat&key=remove']");
+      await page.use("form[data-cloud='boat'] [name='remove']");
+      await until("it to be forgotten", () => saved.saved("boat") === undefined);
+      await page.sees("Boat key", "form[data-cloud='boat'] label");
+      await page.use("form[data-cloud='boat'] a.b");
+      await until("it to be closed", async () => !(await page.shown("form[data-cloud='boat']")));
+      await nowhere();
+    });
+
     it("a machine is added, approved by its number, limited, renamed and removed", async () => {
       const page = await mac("/router", hand);
       expect(await run("unit", "true")).toBe(0);
@@ -658,6 +742,49 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await until("it to go from the page", async () => !(await page.text("#view")).includes("pixel"));
     });
   });
+}
+
+/** The Router page of a machine with Boat on: a pretend one, that takes the keys in `takes`, once `wait` is over. */
+async function withBoat(hand: Hand) {
+  const saved = new SavedKeys(join(root, "keys.json"));
+  await saved.load();
+  const takes: Set<string> & { wait?: Promise<void> } = new Set<string>();
+  const asked: string[] = [];
+  const refuses = (key: string | undefined) =>
+    key === undefined ? "it isn't signed in" : takes.has(key) ? undefined : "Boat refused this key";
+  const given = (name: string) => ({ variable: `CI_${name.toUpperCase()}_KEY` });
+  const keys = new Keys({
+    saved,
+    given,
+    tries: async (_, key) => {
+      asked.push(key);
+      await takes.wait;
+      return refuses(key);
+    },
+  });
+  const key = saved.of("boat", given("boat"));
+  let why = refuses(undefined);
+  const boat: Target = {
+    name: "boat",
+    room: 2,
+    get key() {
+      return placeOfKey(key);
+    },
+    fits: () => true,
+    hasRoom: () => true,
+    unavailable: () => why,
+    check: async () => {
+      why = refuses(key.value);
+    },
+    start: async () => ({ log: null }),
+    status: async () => ({ state: "running" }),
+    logs: async () => null,
+    cancel: async () => {},
+  };
+  machine("mac", 0, { targets: [boat], keys });
+  const page = await open((await dashboard("router")).open, hand);
+  await page.sees("Your clouds");
+  return { page, takes, saved, asked };
 }
 
 /** A person at the terminal of another machine: what it says, and what they type when it asks. */

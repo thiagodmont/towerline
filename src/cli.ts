@@ -117,6 +117,7 @@ Usage:
                                                         is, and how it ends
   towerline keys set <provider>                         save one here, and use it at once: it is typed, never
                                                         an argument, and tried first (instabox, boat, celesto)
+  towerline keys test <provider>                        whether a job could run with the one saved, now
   towerline keys remove <provider>                      forget it: its variable's is used again, or its CLI's
                                                         own sign-in
   towerline config set listen [192.168.1.10]            let other machines of yours connect here, to run this

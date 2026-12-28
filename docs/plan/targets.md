@@ -161,7 +161,8 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   same account's, most often, and the old one may be revoked by then. Not chosen: each job goes on with the key it started with.
 - **It is tried first**, beside the target that runs (`tryKey`; for Boat, in a home of its own): saved only when a job could run with
   it. So one that is refused, or that can't be tried, changes nothing.
-- **Asked for on the agent's socket only** (`/v1/keys`), which its user alone can open. Nobody gets it back: what is told is its last 4
+- **Asked for on the agent's socket** (`/v1/keys`), which its user alone can open, **or on the dashboard**, behind its own key
+  (`docs/plan/router-page.md` › A cloud's key). Nobody gets it back: what is told is its last 4
   characters, and none of one shorter than 16. It is typed or comes from a pipe, never an argument, which `ps` shows.
 - **The Keychain is asked through `/usr/bin/security`**, over stdin: an item is given without a question to the program that made it, and
   Towerline's own binary is another one after each upgrade. On a locked keychain, whatever it is asked opens a window for the user's

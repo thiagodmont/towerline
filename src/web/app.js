@@ -3,8 +3,9 @@
 // `#` (or a ticket for it, good once: what `towerline dashboard` opens), and is kept by the browser for this address
 // only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved,
 // the machines: it adds one, sends the number typed for one that asks by name, renames and removes them; their router's
-// standby, which it pauses; and a job that didn't pass, which it asks to run again. The code that adds a machine is only in this page's memory: never kept, nor in
-// an address.
+// standby, which it pauses; the clouds' API keys, which it saves, tries and removes; and a job that didn't pass, which it asks
+// to run again. The code that adds a machine is only in this page's memory: never kept, nor in an address. A cloud's key is
+// only in its field, until it is saved: no answer has one.
 "use strict";
 
 const KEY = "towerline-key";
@@ -123,6 +124,7 @@ function putSettings(body) {
   }
   again()?.focus({ preventScroll: true });
   showCode();
+  showTried();
   return all;
 }
 
@@ -150,6 +152,7 @@ function put(body, refreshing) {
     replacing = false;
   }
   showCode();
+  showTried();
   showRefused();
   for (const el of view.querySelectorAll("details")) if (open.has(el.dataset.key)) el.open = true;
   for (const el of view.querySelectorAll("button[data-push]")) {
@@ -258,6 +261,9 @@ function arrived(hash) {
     scrollTo(0, linked ? 0 : (scrolls.get(hash) ?? 0));
     view.querySelector("h1")?.focus({ preventScroll: true });
   }
+  // What had the focus is gone, with what was done there: it goes to what is there instead.
+  else if (from !== hash && document.activeElement === document.body)
+    view.querySelector("[data-first]")?.focus({ preventScroll: true });
   from = hash;
   linked = false;
 }
@@ -419,6 +425,7 @@ function edited(form) {
 view.addEventListener("input", (event) => {
   const form = event.target.closest("form[data-setting]");
   if (form !== null) edited(form);
+  if (event.target.name === "key") typedKey(event.target.form);
 });
 view.addEventListener("click", (event) => {
   const step = event.target.closest("button[data-step]");
@@ -454,6 +461,7 @@ view.addEventListener("submit", (event) => {
   if (event.target.matches("form[data-setting]")) save(event.target);
   else if (event.target.matches("form[data-machines='adding']")) limitAdding(event.target);
   else if (event.target.matches("form[data-machines]")) changeMachines(event.target, event.submitter);
+  else if (event.target.matches("form[data-cloud]")) changeKey(event.target, event.submitter);
   else filter(event.target);
 });
 view.addEventListener("keydown", (event) => {
@@ -488,11 +496,14 @@ function showCode() {
   listening.hidden = false;
 }
 
-/** Asks the agent to change its machines: what it answered, or why it changed nothing, said in `said`. */
-async function change(path, body, said) {
+/**
+ * Asks the agent to change its machines, or a cloud's key: what it answered, or why it changed nothing, said in `said`
+ * (with `more` to say of that).
+ */
+async function change(path, body, said, more = "") {
   saves++;
   try {
-    const res = await fetch(`/api/machines/${path}`, {
+    const res = await fetch(`/api/${path}`, {
       method: "POST",
       headers: { authorization: `Bearer ${localStorage.getItem(KEY) ?? ""}`, "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -500,7 +511,7 @@ async function change(path, body, said) {
     });
     const text = await res.text();
     if (res.ok) return JSON.parse(text);
-    said?.replaceChildren(...quoted(`${text.charAt(0).toUpperCase()}${text.slice(1)}.`));
+    said?.replaceChildren(...quoted(`${text.charAt(0).toUpperCase()}${text.slice(1)}.${more}`));
     said?.classList.add("refused");
   } catch {
     said?.replaceChildren("The agent didn't answer: try again.");
@@ -513,7 +524,7 @@ async function change(path, body, said) {
 
 /** Adds a machine: its code is kept here, and the page waits for it. */
 async function addMachine() {
-  const added = await change("add", {}, document.getElementById("machines-said"));
+  const added = await change("machines/add", {}, document.getElementById("machines-said"));
   if (added === undefined) return;
   joinCode = { id: added.id, code: added.code, listening: added.listening };
   location.hash = `/router?join=${added.id}`;
@@ -547,7 +558,7 @@ async function limitAdding(form) {
       said.classList.remove("refused");
       const only = chosenIn(form);
       const sent = fields.map((field) => field.checked);
-      if ((await change(`joins/${form.dataset.id}/limit`, { only }, said)) === undefined) {
+      if ((await change(`machines/joins/${form.dataset.id}/limit`, { only }, said)) === undefined) {
         // As the page gave it, or was last kept.
         if (form.dataset.again === undefined) for (const field of fields) field.checked = field.defaultChecked;
         continue;
@@ -576,7 +587,7 @@ async function changeMachines(form, submitter) {
     const what = form.dataset.machines;
     if (what === "number") {
       const number = submitter?.name === "refuse" ? null : form.elements.number.value;
-      const answer = await change(`joins/${form.dataset.id}`, { n: Number(form.dataset.n), number }, said);
+      const answer = await change(`machines/joins/${form.dataset.id}`, { n: Number(form.dataset.n), number }, said);
       if (answer === undefined) return;
       if (answer.right === false) {
         said.replaceChildren(
@@ -593,12 +604,12 @@ async function changeMachines(form, submitter) {
     }
     const done =
       what === "rename"
-        ? await change("rename", { from: form.dataset.from, to: form.elements.name.value }, said)
+        ? await change("machines/rename", { from: form.dataset.from, to: form.elements.name.value }, said)
         : what === "limit"
-          ? await change("limit", { name: form.dataset.from, only: chosenIn(form) }, said)
+          ? await change("machines/limit", { name: form.dataset.from, only: chosenIn(form) }, said)
           : what === "label"
-            ? await change("label", { name: form.dataset.from, labels: typedLabels(form) }, said)
-            : await change("remove", { name: form.dataset.name }, said);
+            ? await change("machines/label", { name: form.dataset.from, labels: typedLabels(form) }, said)
+            : await change("machines/remove", { name: form.dataset.name }, said);
     if (done === undefined) return;
     toSay = (done.waiting ?? [])
       .map((job) => `${job.project} › ${job.name} waits, and can run nowhere now: \`towerline cancel ${job.id}\`. `)
@@ -617,7 +628,7 @@ async function pauseStandby(box) {
   const said = document.getElementById("standby-said");
   said.replaceChildren();
   said.classList.remove("refused");
-  if ((await change("standby", { paused: !box.checked }, said)) === undefined) box.checked = !box.checked;
+  if ((await change("machines/standby", { paused: !box.checked }, said)) === undefined) box.checked = !box.checked;
   box.setAttribute("aria-disabled", "false");
   // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The one that is in place stays as
   // it is, with what is being typed there.
@@ -639,6 +650,86 @@ view.addEventListener("click", (event) => {
     },
   );
 });
+
+/** What was said of a saved key once it was tried, at the page's address then: it stays there while the page is refreshed. */
+let tried;
+
+/** Says what a cloud said of its saved key, on the page where it was tried. */
+function showTried() {
+  if (tried?.hash !== location.hash) tried = undefined;
+  const said = document.getElementById("key-said");
+  if (said === null || tried === undefined || said.textContent !== "") return;
+  said.replaceChildren(...quoted(tried.text));
+  said.classList.toggle("refused", tried.refused);
+}
+
+/** A key's field as it is being typed in: what was said of the one before is over, and Save is there to press. */
+function typedKey(form) {
+  const { key, save } = form.elements;
+  const said = document.getElementById("key-said");
+  said.replaceChildren();
+  said.classList.remove("refused");
+  key.removeAttribute("aria-invalid");
+  save.setAttribute("aria-disabled", String(key.value.trim() === ""));
+}
+
+/** Sends what a cloud's form asks of its key: to save the one typed, once the cloud takes it, to try the saved one, to remove it. */
+async function changeKey(form, submitter) {
+  const { key: field } = form.elements;
+  const button = submitter ?? form.elements.save;
+  if (form.dataset.saving === "1" || field?.value.trim() === "") return;
+  form.dataset.saving = "1";
+  const { hash } = location;
+  const path = `keys/${form.dataset.cloud}`;
+  const said = document.getElementById("key-said");
+  const words = button.textContent;
+  const cancel = form.querySelector(".ask a.b");
+  tried = undefined;
+  said.replaceChildren();
+  said.classList.remove("refused");
+  button.setAttribute("aria-disabled", "true");
+  try {
+    if (button.name === "remove") {
+      if ((await change(`${path}/remove`, {}, said)) === undefined || location.hash !== hash) return;
+      location.hash = `/router?cloud=${form.dataset.cloud}`;
+      return;
+    }
+    button.textContent = "Testing…";
+    if (button.name === "test") {
+      const answer = await change(`${path}/test`, {}, said);
+      if (answer === undefined) return;
+      const text = answer.why === null ? "It works: a job could run there now." : `It doesn't work now: ${answer.why}.`;
+      tried = { hash, text, refused: answer.why !== null };
+      said.replaceChildren();
+      showTried();
+      return;
+    }
+    // Once asked, it is saved if it works: there is nothing to cancel.
+    cancel.hidden = true;
+    field.readOnly = true;
+    if ((await change(path, { key: field.value.trim() }, said, " Nothing was changed.")) === undefined) {
+      field.setAttribute("aria-invalid", "true");
+      return;
+    }
+    // Nothing of it stays here.
+    field.value = "";
+    if (location.hash !== hash) return;
+    const saved = `#/router?cloud=${form.dataset.cloud}`;
+    field.blur();
+    if (hash === saved) {
+      from = undefined;
+      await show(true);
+      view.querySelector("[data-first]")?.focus({ preventScroll: true });
+    } else location.hash = saved.slice(1);
+  } finally {
+    delete form.dataset.saving;
+    button.textContent = words;
+    button.setAttribute("aria-disabled", "false");
+    cancel.hidden = false;
+    if (field !== undefined) field.readOnly = false;
+    if (location.hash === hash) show();
+  }
+}
 
 /** Why a job wasn't run again, by its page: said there until it is asked again. */
 const refusedAgain = new Map();
