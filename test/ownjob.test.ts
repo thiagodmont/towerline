@@ -2,11 +2,9 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Event } from "../src/api.ts";
 import { mirrorCommits } from "../src/boxes.ts";
 import { gitWith } from "../src/checkout.ts";
 import type { SaidEnd } from "../src/machine.ts";
-import type { Job, JobRequest } from "../src/model.ts";
 import {
   type AskedJob,
   arePlain,
@@ -15,8 +13,11 @@ import {
   ownSide,
   parseAsked,
   recipeOf,
+  type ThisMachine,
   type ToldRepository,
 } from "../src/ownjob.ts";
+import { Queue } from "../src/queue.ts";
+import { Store } from "../src/store.ts";
 import { Refusal, Worker, type WorkerOptions } from "../src/worker.ts";
 
 /*
@@ -33,9 +34,10 @@ jobs:
   ci/cloud: { targets: [instabox] }
   ci/here: { targets: [here] }
   ci/boxed: { container: "node:24" }
+  ci/labelled: { labels: [gpu, prod-net] }
   ci/lint: { run: "echo linted", targets: [machine], runs-on: linux }
 sets:
-  all: [ci/test, ci/cloud, ci/here, ci/boxed, ci/lint]
+  all: [ci/test, ci/cloud, ci/here, ci/boxed, ci/lint, ci/labelled]
   deploys: [site/deploy]
 watch: { main: all, "release/*": deploys, "wip/*": false }
 `;
@@ -58,6 +60,7 @@ jobs:
   cloud: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
   here: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
   boxed: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  labelled: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
   person: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 `;
 const SITE = `
@@ -112,7 +115,10 @@ const asked = (more: Partial<AskedJob> = {}): AskedJob => ({
   ...{ id: "j1", name: "ci/test (2, linux)", weight: 1, commit: head, branch: "main", repo: REPO, needs: needs() },
   ...more,
 });
-const recipe = (more: Partial<AskedJob> = {}) => recipeOf(asked(more), host, { env });
+/** A Linux machine with one label. */
+const phone: ThisMachine = { system: "linux", arch: "arm64", labels: ["gpu"] };
+const recipe = (more: Partial<AskedJob> = {}, here: Partial<ThisMachine> = {}) =>
+  recipeOf(asked(more), host, { env, here: () => ({ ...phone, ...here }) });
 /** Why a job isn't run here. */
 const refusal = async (what: Promise<unknown>) => {
   const error = await what.then(
@@ -136,6 +142,9 @@ describe("what a standby says of a job", () => {
       ...{ entry: { shard: "$(evil)" }, inputs: { level: "$(evil)" }, strategy: {} },
     };
     expect(parseAsked(said)).toEqual(asked());
+    // Of each that it needs too: a script may have all that is said of them.
+    const more = { check: { ...needs().check, x: "$(evil)", outcome: "$(evil)" } };
+    expect(parseAsked({ ...asked(), needs: more })).toEqual(asked());
   });
 
   it("is refused when it isn't that", () => {
@@ -162,36 +171,71 @@ describe("what a standby says of a job", () => {
 
   it("is believed of what another job gave only when that is words", () => {
     for (const text of [
-      "",
-      "true",
-      "1.2.3-rc.1",
-      "src/a b.ts, ../c",
-      '["a","b"]',
-      '{"include":[{"os":"linux"}]}',
-      "50% + 1 = ~2 #3!",
-      "[1,-1]",
-      "a - b",
+      ...[
+        "",
+        " ",
+        "true",
+        "-1",
+        "1.2.3-rc.1",
+        "src/a b.ts, ../c",
+        "a - b",
+        "87.5%",
+        "é_ü",
+        "https://a.example:80/x@v1+b",
+      ],
+      ...[
+        "[]",
+        '["a","b"]',
+        '["a", "b c"]',
+        '{"include":[{"os":"linux","n":-1.5e+3,"on":true,"no":null}]}',
+        "[1,-1]",
+        '""',
+      ],
     ])
       expect([text, isPlain(text)]).toEqual([text, true]);
     for (const text of [
-      "$(evil)",
-      "`evil`",
-      "a; evil",
-      "a | evil",
-      "a && evil",
-      "a > b",
-      "<a",
-      "a\nevil",
-      "a\revil",
-      "'a'",
-      "a\\",
-      "f(x)",
-      "--upload-pack=evil",
-      "main -x",
-      '["--x"]',
-      "{a,--b}",
+      ...[
+        "$(evil)",
+        "`evil`",
+        "a; evil",
+        "a | evil",
+        "a && evil",
+        "a > b",
+        "<a",
+        "a\nevil",
+        "a\revil",
+        "'a'",
+        "a\\",
+        "f(x)",
+      ],
+      // Options, also as a shell makes them of braces.
+      ...["--upload-pack=evil", "--x", "main -x", '["--x"]', '{"--x":1}', "{a,--b}", "{,}--x", '["a -x"]'],
+      // What begins a comment, sets a variable, or names files.
+      ...["prod #", "#3", '["#"]', "BASH_ENV=x", "a=b", "*", "~/x", "a?", "!x", "a^"],
+      // A quote that isn't closed, or closes one of the script's: only whole JSON has any.
+      ...[
+        '"',
+        'evil "',
+        '"a',
+        '"a" "b"',
+        '["a"',
+        '{"a":}',
+        "[a]",
+        "{",
+        '"a"b',
+        '"a\\u002db"',
+        '["a\u2028"]',
+        "\u00a0",
+        "\u0000",
+      ],
+      // The value that a parser leaves out is in the script too.
+      ...['{"a":"--x","a":"b"}', '{"a":"$(evil)","a":"b"}'],
     ])
       expect([text, isPlain(text)]).toEqual([text, false]);
+    // One that is long, and wrong at its end, is seen to be at once.
+    const long = 64 * 1024 - 1;
+    for (const text of ["a ".repeat(long / 2), "1".repeat(long), "[".repeat(long), '""'.repeat(long / 2)])
+      expect(isPlain(`${text.slice(0, long)}$`)).toBe(false);
     expect([isPlain("a".repeat(64 * 1024)), isPlain("a".repeat(64 * 1024 + 1))]).toEqual([true, false]);
     expect([arePlain(needs()), arePlain(needs({ said: "$(evil)" })), arePlain({})]).toEqual([true, false, true]);
   });
@@ -231,12 +275,16 @@ describe("what a machine runs for a job that a standby names", () => {
     expect(await no({ name: "ci/check", weight: 1 })).toContain("a weight of 2, not 1");
     expect(await no({ name: "ci/check (1)", weight: 2 })).toContain("its matrix has no `ci/check (1)`");
     expect(await no({ name: "ci/lint (1)" })).toBe("a command has no matrix");
-    // Its router's own machine is `local` to a standby.
-    const { spec } = await recipeOf(asked({ name: "ci/here", needs: {} }), host, { env, place: "local" });
-    expect(spec).toMatchObject({ job: "here" });
-    await expect(recipeOf(asked({ name: "ci/lint", needs: {} }), host, { env, place: "local" })).rejects.toThrow(
-      "keep it from",
+    // One that needs what this machine hasn't, or another system than its own.
+    expect(await no({ name: "ci/labelled" })).toContain(
+      "this machine doesn't have the label `prod-net`, which it needs",
     );
+    expect((await recipe({ name: "ci/labelled", needs: {} }, { labels: ["gpu", "prod-net"] })).spec).toBeDefined();
+    const mac = { system: "macos" };
+    expect(await refusal(recipe({}, mac))).toBe("it runs on ubuntu-latest (`runs-on`), which this machine isn't");
+    expect(await refusal(recipe({ name: "ci/lint", needs: {} }, mac))).toContain("it runs on linux (`runs-on`)");
+    // In a container it has Linux there too.
+    expect((await recipe({ name: "ci/boxed", needs: {} }, mac)).container).toEqual({ image: "node:24" });
   });
 
   it("takes of the jobs that it needs only what these could have said", async () => {
@@ -247,11 +295,11 @@ describe("what a machine runs for a job that a standby names", () => {
     expect(await no({ other: needs().check })).toContain("isn't of those");
     expect(await no(needs({ shards: "[1,2]", more: "x" }))).toBe("`check` gives no output `more`");
     expect(await no(needs({ shards: "[1,2]", said: '"; evil' }))).toContain(
-      "what `check` gave as `said` could be a part of a command",
+      "what `check` gave as `said` isn't plain words, or JSON of these",
     );
     // An entry that its matrix hasn't with those, and one that can't be worked out.
     expect(await no(needs({ shards: "[1]" }))).toContain("its matrix has no `ci/test (2, linux)`");
-    expect(await no(needs({ shards: "[1" }))).toContain("it can't be worked out from its commit");
+    expect(await no(needs({ shards: "x y" }))).toContain("it can't be worked out from its commit");
     // Its `if:` counts here too.
     expect(await no({ check: { result: "failure", outputs: { shards: "[1,2]" } } })).toContain("its `if:` skips it");
   });
@@ -267,7 +315,7 @@ describe("what a machine runs for a job that a standby names", () => {
     head = commit({ ".towerline/workflows/big.yml": "jobs: [" });
     // One that is wrong runs nothing, and the others all the same.
     expect((await recipe()).spec).toMatchObject({ job: "test" });
-    expect(await refusal(recipeOf(asked({ commit: "0".repeat(40) }), host, { env }))).toContain("can't be read");
+    expect(await refusal(recipe({ commit: "0".repeat(40) }))).toContain("can't be read");
   });
 });
 
@@ -319,6 +367,46 @@ describe("a commit that a standby names", () => {
     expect(await refusal(bring())).toBe("its branch `main` is gone");
   });
 
+  it("is waited for no longer than its job goes on, whatever git does then", async () => {
+    const real = gitWith(env);
+    const hangs = (from: string) => {
+      const did = { began: Promise.withResolvers<void>(), ended: Promise.withResolvers<void>() };
+      const git: typeof real = (args, cwd, signal) => {
+        if (args[0] !== from) return real(args, cwd, signal);
+        did.began.resolve();
+        return new Promise((_, reject) =>
+          signal?.addEventListener("abort", () => {
+            did.ended.resolve();
+            reject(new Error("killed"));
+          }),
+        );
+      };
+      return { did, git };
+    };
+    for (const from of ["ls-remote", "fetch"]) {
+      const { did, git } = hangs(from);
+      const job = asked({ repo: host });
+      const commits = mirrorCommits(join(root, `mirrors-${from}`), git);
+      const own = { told: () => told(), git, commits, env, here: () => phone };
+      const side = ownSide(
+        async () => ({ received: 0, stop: false, ended: false }),
+        () => job,
+        own,
+      );
+      const over = new AbortController();
+      const brought = side.bundle("j1", join(root, "job.bundle"), over.signal).catch((error: Error) => error.message);
+      await did.began.promise;
+      // Another job of the same repository waits for that one's git, and is over before it.
+      const other = new AbortController();
+      const waits = side.bundle("j1", join(root, "job.bundle"), other.signal).catch((error: Error) => error.message);
+      other.abort();
+      expect(await waits).toBe("it took too long");
+      over.abort();
+      expect(await brought).toBe("it took too long");
+      await did.ended.promise;
+    }
+  });
+
   it("is waited for when its code host doesn't answer: that is no refusal", async () => {
     rmSync(host, { recursive: true });
     const error = await bring().catch((error: unknown) => error);
@@ -332,15 +420,8 @@ describe("a machine's worker, with a standby's jobs", () => {
   async function run(job: AskedJob, more: Partial<WorkerOptions> = {}) {
     const said = { log: "", ended: undefined as SaidEnd | undefined, asked: 0 };
     const idle = Promise.withResolvers<void>();
-    const here = { id: "here" } as Job;
-    const queue = {
-      submit: (_: JobRequest, listen: (event: Event) => void) => {
-        listen({ event: "queued", job: here, ahead: [], token: "t" });
-        queueMicrotask(() => listen({ event: "started", job: here }));
-        return here;
-      },
-      end: () => {},
-    } as unknown as WorkerOptions["queue"];
+    const store = new Store(join(root, "state.sqlite"));
+    const queue = new Queue(store, { slots: 1 });
     const report = async (_: string, { at, log, ended }: { at: number; log: string; ended?: SaidEnd }) => {
       const bytes = Buffer.from(log, "base64");
       said.log += bytes.toString();
@@ -353,7 +434,7 @@ describe("a machine's worker, with a standby's jobs", () => {
         said.asked++;
         return gitWith(env)(...args);
       },
-      ...{ commits: mirrorCommits(join(root, "mirrors"), gitWith(env)), env },
+      ...{ commits: mirrorCommits(join(root, "mirrors"), gitWith(env)), env, here: () => phone },
     };
     const worker = new Worker({
       ...{ runs: join(root, "runs"), dir: root, queue, self: [process.execPath, MAIN], slots: () => 1 },
@@ -366,22 +447,29 @@ describe("a machine's worker, with a standby's jobs", () => {
     const spec = { command: "evil", file: "../evil.yml" };
     worker.take({ id: "j1", project: "web", spec, ...{ name, weight, commit, branch, repo } });
     await idle.promise;
-    return said;
+    // As this machine's own list has it.
+    const state = queue.list("queued", "running", "passed", "failed", "canceled", "lost").at(-1)?.state;
+    await queue.close();
+    store.close();
+    rmSync(join(root, "state.sqlite"), { force: true });
+    return { ...said, state };
   }
 
   it("runs the job as its commit has it", async () => {
-    const { log, ended } = await run(asked({ repo: host }));
+    const { log, ended, state } = await run(asked({ repo: host }));
     expect(log).toContain(`shard 2 of ${head}, low, all well`);
     expect(ended).toMatchObject({ exitCode: 0, result: { result: "success" } });
+    expect(state).toBe("passed");
   }, 30_000);
 
   it("says why it doesn't run one, at once, and runs nothing of it", async () => {
     const refused = await run(asked({ repo: host, name: "ci/person", needs: {} }));
     expect(refused.log).toContain("towerline: phone doesn't run it: it isn't in `all`");
-    expect(refused.ended).toEqual({ exitCode: null });
+    expect([refused.ended, refused.state]).toEqual([{ exitCode: null }, "failed"]);
     const newer = await run(asked({ repo: host, commit: "0".repeat(40) }));
     expect(newer.log).toContain("phone doesn't run it: a newer commit is on `main`");
     expect([newer.ended, newer.asked]).toEqual([{ exitCode: null, state: "canceled" }, 1]);
+    expect(newer.state).toBe("canceled");
     const unknown = await run(asked({ id: "j2", repo: host }));
     expect(unknown.log).toContain("phone doesn't run it: nothing is known of it here");
     expect(existsSync(join(root, "runs", "j1"))).toBe(false);

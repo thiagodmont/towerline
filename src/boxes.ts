@@ -96,7 +96,7 @@ export interface Commits {
    * branches as `refs/remotes/origin/*`, as a checkout with its whole history has them. False when its repository's
    * remote hasn't the commit (yet).
    */
-  bundle(repo: string, commit: string, name: string, into: string): Promise<boolean>;
+  bundle(repo: string, commit: string, name: string, into: string, signal?: AbortSignal): Promise<boolean>;
 }
 
 /**
@@ -115,16 +115,21 @@ export interface Commits {
  */
 const busy = new Map<string, Promise<unknown>>();
 
-export function mirrorCommits(mirrors: string, git: Git, exact: () => boolean = () => false): Commits {
+export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolean = () => false): Commits {
   // What came by another address before stays out of the mirrors of those that are exact.
   const mirrorOf = (repo: string, only: boolean) =>
     join(mirrors, `${createHash("sha256").update(repo).digest("hex").slice(0, 16)}${only ? "-exact" : ""}.git`);
-  const fails = async (args: readonly string[], cwd: string) => {
-    const said = await git(args, cwd);
-    if (said.code !== 0)
-      throw new Error(`\`git ${args[0]}\` failed: ${said.err.split("\n").at(-1) || `exit ${said.code}`}`);
-  };
-  const bundle = async (dir: string, only: boolean, repo: string, commit: string, name: string, into: string) => {
+  const bundle = async (
+    [dir, only]: [string, boolean],
+    [repo, commit, name, into]: [string, string, string, string],
+    signal: AbortSignal | undefined,
+  ) => {
+    const git = (args: readonly string[], cwd: string) => gitHere(args, cwd, signal);
+    const fails = async (args: readonly string[], cwd: string) => {
+      const said = await git(args, cwd);
+      if (said.code !== 0)
+        throw new Error(`\`git ${args[0]}\` failed: ${said.err.split("\n").at(-1) || `exit ${said.code}`}`);
+    };
     if (!existsSync(join(dir, "HEAD"))) {
       mkdirSync(mirrors, { recursive: true, mode: 0o700 });
       await fails(["init", "-q", "--bare", dir], mirrors);
@@ -146,16 +151,16 @@ export function mirrorCommits(mirrors: string, git: Git, exact: () => boolean = 
     try {
       await fails(["bundle", "create", "-q", join(into, "job.bundle"), ref, "--remotes"], dir);
     } finally {
-      await git(["update-ref", "-d", ref], dir);
+      await gitHere(["update-ref", "-d", ref], dir);
     }
     return true;
   };
   return {
-    bundle(repo, commit, name, into) {
+    bundle(repo, commit, name, into, signal) {
       const only = exact() && onGitHub(repo) === undefined;
       const dir = mirrorOf(repo, only);
       const after = busy.get(dir) ?? Promise.resolve();
-      const mine = after.catch(() => {}).then(() => bundle(dir, only, repo, commit, name, into));
+      const mine = after.catch(() => {}).then(() => bundle([dir, only], [repo, commit, name, into], signal));
       busy.set(dir, mine);
       void mine.finally(() => busy.get(dir) === mine && busy.delete(dir)).catch(() => {});
       return mine;

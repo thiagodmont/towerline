@@ -42,11 +42,14 @@ out for itself what it runs (`src/ownjob.ts`).
   run again what the user's branch has now, and nothing else.
 - **What is run is made from that commit's files** (`recipeOf`), as a run on the router makes it: the set that its settings name for the
   branch, a job of that set, an entry of its matrix, its container, `github` and `inputs`. The job's `targets:` let a machine have it,
-  and its weight is the settings', so it takes no fewer slots than it should. Its `if:` is asked here too.
+  this one has its labels (as the router said them) and the system of its `runs-on`, and its weight is the settings', so it takes
+  no fewer slots than it should. Its `if:` is asked here too.
 - **What the jobs before it gave is believed, as far as it is words** (`isPlain`). A script has such a text in it as if it had been
-  typed there. So each is an output that the job in question has, and none has a character that a shell acts on (`` ` ``, `$`, `;`,
-  `&`, `|`, `<`, `>`, `\`, `'`, `(`, a new line) nor a word that is an option of a command (`--x`). Lists as JSON are fine, as a
-  matrix is made from them. A job that needs another text waits for the router, and the standby gives it to no machine.
+  typed there, so what is taken is what is known to be harmless, and not all but what is known to do harm. It is an output that the
+  job in question has: letters, digits, spaces and `. _ / : @ + , % -`, with no word that is an option of a command (`--x`); or
+  whole JSON of such words, as a matrix is made from it. Any other quote, `#`, `=` or `*` is refused with all the rest: one quote
+  that isn't closed changes the script after it. Nothing else that is said of those jobs is kept. A job that needs another
+  text waits for the router, and the standby gives it to no machine.
 - **What isn't right isn't run, nor tried again** (`Refusal`), and the job's log says why. A code host that doesn't answer is no
   such thing: that is tried again, as a commit that doesn't come from a router is.
 

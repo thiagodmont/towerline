@@ -1,11 +1,13 @@
 import { dirname } from "node:path";
 import type { Commits } from "./boxes.ts";
 import type { Git } from "./checkout.ts";
-import { dispatchInputs, githubOf, statusOf, strategyOf } from "./contexts.ts";
-import { condition, ExpressionFailure, evaluate, type Scope, truthy, type Value } from "./expressions.ts";
+import { dispatchInputs, githubOf, labelsOf, statusOf, strategyOf } from "./contexts.ts";
+import { condition, ExpressionFailure, evaluate, type Scope, truthy, type Value, valueOf } from "./expressions.ts";
+import { labelsNamed, lacking } from "./labels.ts";
 import type { GivenJob } from "./machine.ts";
 import { weightAway } from "./model.ts";
-import { jobRouting, LOCAL, MACHINE, queueTargets } from "./routing.ts";
+import { printable } from "./printable.ts";
+import { jobRouting, MACHINE, queueTargets } from "./routing.ts";
 import { commitFiles, readSettings, type Settings, watchedBy } from "./settings.ts";
 import type { Heard } from "./standby.ts";
 import type { StepsSpec } from "./steps.ts";
@@ -20,6 +22,7 @@ import {
   matrixOf,
   plan,
   readWorkflows,
+  suits,
   type WorkflowJob,
 } from "./workflows.ts";
 
@@ -41,19 +44,55 @@ export interface AskedJob extends Pick<GivenJob, "id" | "name" | "weight" | "com
 /** A repository of its router's, as that one told this machine of it: what a standby may ask for is of these. */
 export type ToldRepository = Pick<Heard, "project" | "repo" | "watch">;
 
+/** This machine, as far as a job asks for one: its system as a machine says it, and what its router says that it has. */
+export interface ThisMachine {
+  system: string;
+  arch: string;
+  labels: readonly string[];
+}
+
+/** What a machine works with. */
+export interface OwnWork {
+  told: () => readonly ToldRepository[];
+  git: Git;
+  commits: Commits;
+  env: Readonly<Record<string, string | undefined>>;
+  here: () => ThisMachine;
+}
+
+/** How long a commit has to come, as from a router. */
+const COMMIT_MS = 10 * 60_000;
+
 /** The longest output of a job that is believed. */
 const MOST_OUTPUT = 64 * 1024;
 
-/** What a shell acts on, or the languages that a step may be in: the end of a text, another command, a call, another line. */
-const ACTS = /[`$;&|<>\\'()\u0000-\u001f\u007f\u0085\u2028\u2029]/;
-/** A word that is an option of the command that it is given to, as the shell has it once quotes and braces are off: not `-1`. */
-const OPTION = /(^|[\s"{,])-[^\s\d]/;
+/**
+ * Words with spaces between: letters, digits, and what paths, versions and addresses have. None is an option of the command that
+ * is given it (`-1` is no option).
+ */
+const WORDS = String.raw`(?!-[^\s\d])(?:[\p{L}\p{N}._/:@+,%-]| (?!-[^\s\d]))*`;
+const PLAIN = new RegExp(`^${WORDS}$`, "u");
+/** The same in JSON, each text by itself: of two values with one name, a parser says the last. */
+const LISTED = new RegExp(
+  String.raw`^(?:"${WORDS}"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\d.])|true|false|null|[\[\]{}:, ])*$`,
+  "u",
+);
 
 /**
- * Whether what a job gave adds nothing to a script that has it but words: numbers, paths, and lists of them as JSON. A script has an
- * output's text in it as if somebody had typed it there.
+ * Whether what a job gave adds nothing but words to a script that has it, or JSON of words. A script has an output's text in it as if
+ * somebody had typed it there, so what isn't known to be harmless isn't: a quote that is never closed changes what comes after it.
  */
-export const isPlain = (text: string): boolean => text.length <= MOST_OUTPUT && !ACTS.test(text) && !OPTION.test(text);
+export function isPlain(text: string): boolean {
+  if (text.length > MOST_OUTPUT) return false;
+  if (PLAIN.test(text)) return true;
+  if (!LISTED.test(text)) return false;
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Whether all that these jobs gave is that: a machine takes no other from a standby, so none is given one. */
 export const arePlain = (needs: Needs): boolean =>
@@ -92,7 +131,9 @@ export function parseAsked(value: unknown): AskedJob | string {
   if (!isName(branch)) return "`branch` is a branch's name";
   if (typeof repo !== "string") return "`repo` is a repository's address";
   if (!isNeeds(needs)) return "`needs` says how each job that it needs ended";
-  return { id, name, weight: weight as number, commit, branch, repo, needs };
+  // Of each no more than that: a script may have all of them in it (`toJSON(needs)`).
+  const its = Object.entries(needs).map(([job, { result, outputs }]) => [job, { result, outputs }]);
+  return { id, name, weight: weight as number, commit, branch, repo, needs: Object.fromEntries(its) as Needs };
 }
 
 /** What its router told this machine of a job's repository, whose branch it watches. Throws when it told it of none. */
@@ -112,29 +153,27 @@ export async function bringCommit(
   job: AskedJob,
   to: string,
   { told, git, commits }: { told: readonly ToldRepository[]; git: Git; commits: Commits },
+  signal?: AbortSignal,
 ): Promise<void> {
   const { id, repo, branch, commit } = job;
   toldOf(job, told);
   const into = dirname(to);
-  const head = await headOf(into, branch, git, repo);
+  const head = await headOf(into, branch, (args, cwd) => git(args, cwd, signal), repo);
   if (head === undefined) throw new Refusal(`its branch \`${branch}\` is gone`, "canceled");
   if (head !== commit) throw new Refusal(`a newer commit is on \`${branch}\``, "canceled");
-  if (!(await commits.bundle(repo, commit, `job/${id}`, into)))
+  if (!(await commits.bundle(repo, commit, `job/${id}`, into, signal)))
     throw new Error(`${commit.slice(0, 12)} isn't on ${repo}`);
 }
 
 /**
  * What this machine runs for a job, from its commit's own files (`work` is its checkout): the job is one that this commit runs
- * for its branch, here, and each thing that its steps may see is worked out as a run here does. Throws `Refusal` when it isn't.
- * `place`: which of the user's machines this is to the standby, its router's own (`local`) or another.
+ * for its branch, on a machine like this one, and each thing that its steps may see is worked out as a run here does. Throws
+ * `Refusal` when it isn't.
  */
 export async function recipeOf(
   { name, repo, branch, commit, weight, needs }: AskedJob,
   work: string,
-  {
-    env,
-    place = MACHINE,
-  }: { env: Readonly<Record<string, string | undefined>>; place?: typeof LOCAL | typeof MACHINE },
+  { env, here }: Pick<OwnWork, "env" | "here">,
 ): Promise<Pick<GivenJob, "spec" | "container">> {
   const files = await commitFiles(work, commit, env);
   const settings = typeof files === "string" ? files : (files.refused ?? readSettings(work, files));
@@ -143,23 +182,30 @@ export async function recipeOf(
   const set = watchedBy(settings.watch ?? {}, branch)?.set;
   if (!set) throw new Refusal(`its commit's settings run nothing for \`${branch}\``);
   const workflows = readWorkflows(work, settings, files);
-  const its = (settings.routing.sets[set] ?? []).flatMap((key) => jobsFor(key, workflows, settings));
-  const key = its.map((one) => one.key).find((one) => one === name || name.startsWith(`${one} (`));
+  const all = (settings.routing.sets[set] ?? []).flatMap((key) => jobsFor(key, workflows, settings));
+  const key = all.map((one) => one.key).find((one) => one === name || name.startsWith(`${one} (`));
   if (key === undefined)
     throw new Refusal(`it isn't in \`${set}\`, the set that its commit's settings run for \`${branch}\``);
-  const job = its.find((one) => one.key === key)?.job;
-  const routing = jobRouting(settings.routing, key, place);
-  if (!queueTargets(routing.targets, true).includes(place))
+  const job = all.find((one) => one.key === key)?.job;
+  const routing = jobRouting(settings.routing, key, MACHINE);
+  if (!queueTargets(routing.targets, true).includes(MACHINE))
     throw new Refusal("its commit's settings keep it from this machine (`targets:`)");
-  if (weight !== (place === LOCAL ? routing.weight : weightAway(routing)))
+  const its = here();
+  const lacks = lacking(routing.labels, its.labels);
+  if (lacks.length > 0) throw new Refusal(`this machine doesn't have ${labelsNamed(lacks)}, which it needs`);
+  if (weight !== weightAway(routing))
     throw new Refusal(`its commit's settings give it a weight of ${routing.weight}, not ${weight}`);
   const container = routing.container === undefined ? {} : { container: routing.container };
+  // In a container it has Linux, on whatever makes one.
+  const machine = { system: routing.container === undefined ? its.system : "linux", arch: its.arch };
   if (job === undefined) {
     if (name !== key) throw new Refusal("a command has no matrix");
+    if (!suits({ runsOn: routing.runsOn ?? [], command: true }, machine))
+      throw new Refusal(otherSystem(routing.runsOn));
     return { spec: { command: key }, ...container };
   }
   try {
-    return { spec: specOf(job, name, needs, { repo, branch, commit }), ...container };
+    return { spec: specOf(job, name, needs, { repo, branch, commit }, machine), ...container };
   } catch (error) {
     if (error instanceof ExpressionFailure || error instanceof MatrixFailure)
       throw new Refusal(`it can't be worked out from its commit: ${error.message}`);
@@ -184,6 +230,7 @@ function specOf(
   name: string,
   needs: Needs,
   made: Pick<AskedJob, "repo" | "branch" | "commit">,
+  machine: Pick<ThisMachine, "system" | "arch">,
 ): Omit<StepsSpec, "result"> & Record<string, unknown> {
   checkNeeds(job, needs);
   const { workflow } = job;
@@ -196,17 +243,23 @@ function specOf(
   const all = matrixOf(job, scope);
   const index = all.findIndex((entry: Entry) => `${job.key}${entryName(entry)}` === name);
   if (index < 0) throw new Refusal(`its matrix has no \`${name}\``);
+  const entry = all[index] as Entry;
+  const runsOn = labelsOf(valueOf(field(job.token, "runs-on"), { ...scope, contexts: { ...contexts, matrix: entry } }));
+  if (!suits({ runsOn }, machine)) throw new Refusal(otherSystem(runsOn));
   const { failFast, maxParallel } = strategyOf(job, scope, all.length);
   return {
     file: workflow.file,
     job: job.id,
-    entry: all[index] as Entry,
+    entry,
     needs,
     github: { ...github, job: job.id },
     inputs,
     strategy: { "fail-fast": failFast, "job-index": index, "job-total": all.length, "max-parallel": maxParallel },
   };
 }
+
+const otherSystem = (runsOn: readonly string[] = []) =>
+  `it runs on ${printable(runsOn.join(", "))} (\`runs-on\`), which this machine isn't`;
 
 /** Throws unless what is said of the jobs that one needs is of those alone, and what they gave is outputs of theirs. */
 function checkNeeds(job: WorkflowJob, needs: Needs): void {
@@ -220,7 +273,7 @@ function checkNeeds(job: WorkflowJob, needs: Needs): void {
       if (!known.includes(output)) throw new Refusal(`\`${id}\` gives no output \`${output}\``);
       if (!isPlain(text))
         throw new Refusal(
-          `what \`${id}\` gave as \`${output}\` could be a part of a command: a machine takes none from a standby`,
+          `what \`${id}\` gave as \`${output}\` isn't plain words, or JSON of these: a machine takes no other from a standby`,
         );
     }
   }
@@ -230,13 +283,7 @@ function checkNeeds(job: WorkflowJob, needs: Needs): void {
 export function ownSide(
   report: RouterSide["report"],
   asked: (id: string) => AskedJob | undefined,
-  own: {
-    told: () => readonly ToldRepository[];
-    git: Git;
-    commits: Commits;
-    env: Readonly<Record<string, string | undefined>>;
-    place?: typeof LOCAL | typeof MACHINE;
-  },
+  own: OwnWork,
 ): RouterSide {
   const its = (id: string): AskedJob => {
     const job = asked(id);
@@ -245,7 +292,14 @@ export function ownSide(
   };
   return {
     report,
-    bundle: async (id, to) => bringCommit(its(id), to, { ...own, told: own.told() }),
+    bundle: async (id, to, signal) => {
+      const over = AbortSignal.any([signal, AbortSignal.timeout(COMMIT_MS)]);
+      // It may wait for what another job has git do there: not once it is over.
+      const isOver = new Promise<never>((_, reject) =>
+        over.addEventListener("abort", () => reject(new Error("it took too long")), { once: true }),
+      );
+      return Promise.race([bringCommit(its(id), to, { ...own, told: own.told() }, over), isOver]);
+    },
     recipe: async (id, work) => recipeOf(its(id), work, own),
   };
 }

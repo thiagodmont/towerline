@@ -9,7 +9,7 @@ import { AgentClient, ensureAgent } from "./client.ts";
 import { type Given, type RunHow, TELL_MS, Telling } from "./coming.ts";
 import { type Config, readConfig } from "./config.ts";
 import { type ContainSpec, noContainers } from "./container.ts";
-import { dispatchInputs, githubOf, type Strategy, statusOf, strategyOf } from "./contexts.ts";
+import { dispatchInputs, githubOf, labelsOf, type Strategy, statusOf, strategyOf } from "./contexts.ts";
 import {
   condition,
   ExpressionFailure,
@@ -2351,13 +2351,6 @@ function continuesOnError(job: WorkflowJob, scope: Scope, entry: Entry): boolean
   } catch {
     return false;
   }
-}
-
-/** A `runs-on` as the labels of the runner it asks for: `{ group, labels }` names its runners by their labels. */
-function labelsOf(runsOn: Value): string[] {
-  const labels =
-    runsOn !== null && typeof runsOn === "object" && !Array.isArray(runsOn) ? (runsOn.labels ?? []) : (runsOn ?? []);
-  return (Array.isArray(labels) ? labels : [labels]).map((label) => text(label));
 }
 
 /** The `github` context of a run here: its commit, branch and repository, and the event (a dispatch when it can be). */

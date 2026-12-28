@@ -1,4 +1,4 @@
-import { type Scope, type Status, truthy, type Value, valueOf } from "./expressions.ts";
+import { type Scope, type Status, text, truthy, type Value, valueOf } from "./expressions.ts";
 import type { StepsSpec } from "./steps.ts";
 import { field, type Workflow, type WorkflowJob } from "./workflows.ts";
 
@@ -86,4 +86,11 @@ export function strategyOf(job: Pick<WorkflowJob, "token">, scope: Scope, entrie
     failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
     maxParallel: Number(valueOf(field(given, "max-parallel"), scope) ?? entries) || entries,
   };
+}
+
+/** A `runs-on` as the labels of the runner it asks for: `{ group, labels }` names its runners by their labels. */
+export function labelsOf(runsOn: Value): string[] {
+  const labels =
+    runsOn !== null && typeof runsOn === "object" && !Array.isArray(runsOn) ? (runsOn.labels ?? []) : (runsOn ?? []);
+  return (Array.isArray(labels) ? labels : [labels]).map((label) => text(label));
 }

@@ -242,6 +242,10 @@ export class Worker {
     }, limitMs);
     try {
       ended = await this.#steps(run, here.id, () => clearTimeout(limit));
+    } catch (error) {
+      // In this machine's own list too it is one that was canceled, and didn't fail.
+      if (error instanceof Refusal && error.state === "canceled") this.#stop(run);
+      throw error;
     } finally {
       clearTimeout(limit);
       run.here = undefined;
