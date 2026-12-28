@@ -81,6 +81,7 @@ export async function tryKey(
   agent: Pick<ForAgent, "env" | "version" | "dir">,
   kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
 ): Promise<string | undefined> {
+  // By this agent's own, so that it goes with that if the agent leaves meanwhile (`forgetSignIns`).
   const home = `${signInHome(paths(agent.dir).boat)}-${crypto.randomUUID()}`;
   const its: ProviderKey = { variable: "", value: key, called: "this key" };
   try {

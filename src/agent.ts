@@ -1266,7 +1266,7 @@ function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?
 interface KeysHere {
   view: () => KeysView;
   /** Each throws, with nothing changed, when it can't. */
-  set: (name: string, key: string) => Promise<KeyView>;
+  set: (name: string, key: string, signal?: AbortSignal) => Promise<KeyView>;
   remove: (name: string) => Promise<KeyView>;
 }
 
@@ -1286,8 +1286,8 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
   };
   return {
     view: () => ({ schema: 1, keys: view() }),
-    async set(name, key) {
-      await keys.set(name, key);
+    async set(name, key, signal) {
+      await keys.set(name, key, signal);
       return changed(name, "was saved here");
     },
     async remove(name) {
@@ -1453,7 +1453,9 @@ async function route(req: Request, ctx: Context): Promise<Response> {
       if (removed !== undefined) return json(200, await ctx.keys.remove(name));
       const { key } = Object(await body(req)) as { key?: unknown };
       const wrong = keyProblem(key);
-      return wrong === undefined ? json(200, await ctx.keys.set(name, key as string)) : json(400, { error: wrong });
+      return wrong === undefined
+        ? json(200, await ctx.keys.set(name, key as string, req.signal))
+        : json(400, { error: wrong });
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }

@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -10,6 +20,7 @@ import { paths } from "../src/paths.ts";
 import { Keys, keyProblem, SavedKeys, type Vault } from "../src/savedkeys.ts";
 import { realSystem } from "../src/system.ts";
 import { savedIn } from "../src/targets.ts";
+import { until } from "./until.ts";
 
 const KEY = "bk_live_0123456789abcdef7f3a";
 const NEXT = "bk_live_fedcba98765432109e1c";
@@ -492,6 +503,33 @@ describe("towerline keys", () => {
     );
     expect(asked().at(-1)).toBe(`limits ${NEXT}`);
     expect((await info())?.key).toEqual({ variable: "CI_BOAT_KEY", set: true });
+  });
+
+  it("saves none for one who left before it was tried", async () => {
+    const { env } = boat(KEY, NEXT);
+    // The program is held until the file is there.
+    const go = join(dir, "go");
+    const program = join(dir, "bin", "boat");
+    writeFileSync(
+      program,
+      readFileSync(program, "utf8").replace("#!/bin/sh\n", `#!/bin/sh\nwhile [ ! -e '${go}' ]; do sleep 0.02; done\n`),
+    );
+    writeFileSync(go, "");
+    await serves(env);
+    await keys(["set", "boat"], { typed: KEY });
+    rmSync(go);
+    const gone = new AbortController();
+    const client = new AgentClient(paths(dir).socket);
+    const set = client.request("POST", "/v1/keys/boat", { key: NEXT }, gone.signal);
+    await until("it to be tried", () => readdirSync(paths(dir).boat).some((name) => name.includes("-")));
+    gone.abort();
+    await expect(set).rejects.toThrow();
+    // It is in line already, and is told first that nobody waits.
+    writeFileSync(go, "");
+    const removed = await client.request("POST", "/v1/keys/celesto/remove");
+    expect(removed.status).toBe(409);
+    expect((await info())?.key?.saved?.ends).toBe("7f3a");
+    expect(readFileSync(file(), "utf8")).not.toContain(NEXT);
   });
 
   it("says that it isn't known whether one was saved, when the agent doesn't answer", async () => {

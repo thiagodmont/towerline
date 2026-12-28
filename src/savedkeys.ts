@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { writeSecret } from "./certificate.ts";
-import { endOf, type ProviderKey, type SavedKey } from "./keys.ts";
+import { endOf, type ProviderKey, type SavedKey, unsaid } from "./keys.ts";
 import { KEY_VARS } from "./routing.ts";
 
 /*
@@ -126,8 +126,8 @@ export class SavedKeys {
   async save(name: string, key: string): Promise<void> {
     const kept = readKept(this.#path);
     const at = this.#now();
-    await this.#vault?.keep(name, key);
     try {
+      await this.#vault?.keep(name, key);
       writeKept(this.#path, { ...kept, [name]: this.#vault === undefined ? { at, key } : { at } });
     } catch (error) {
       // Nothing is changed: the vault has the one before again, or none.
@@ -251,11 +251,19 @@ export class Keys {
     });
   }
 
-  /** Saves one, once a job could run with it. Throws, with nothing changed, when none could. */
-  set(name: string, key: string): Promise<void> {
+  /**
+   * Saves one, once a job could run with it. Throws, with nothing changed, when none could, or when whoever asked is gone
+   * by then (`signal`): they were told that nothing was saved, or left before they knew.
+   */
+  set(name: string, key: string, signal?: AbortSignal): Promise<void> {
+    const wanted = () => {
+      if (signal?.aborted) throw new Error("nobody waits for it any more");
+    };
     return this.#inTurn(async () => {
+      wanted();
       const why = await this.#tries(name, key);
-      if (why !== undefined) throw new Error(why.replaceAll(key, "…"));
+      if (why !== undefined) throw new Error(unsaid(why, key));
+      wanted();
       await this.#saved.save(name, key);
     });
   }

@@ -178,7 +178,8 @@ describe("a provider's CLI", () => {
     expect(signInHome(root, 42)).toBe(join(root, "42"));
     forgetSignIns(root);
     const [mine, gone, other] = [7, 8, 9].map((pid) => signInHome(root, pid)) as [string, string, string];
-    for (const home of [mine, gone, other]) mkdirSync(home, { recursive: true });
+    // And of a key that the last was trying.
+    for (const home of [mine, gone, other, `${other}-a1`]) mkdirSync(home, { recursive: true });
     // One that leaves (or finds another agent serving): its own only.
     forgetSignIns(root, undefined, other);
     expect(readdirSync(root).sort()).toEqual(["7", "8"]);
@@ -211,7 +212,8 @@ describe("a provider's CLI", () => {
       () => asked.push("forget"),
     );
     await Promise.all([cli.tagged("a"), cli.tagged("b"), cli.tagged("c")]);
-    expect(asked).toEqual(["login one", "in", "list", "list", "list"]);
+    // What an agent of the same number left there goes first.
+    expect(asked).toEqual(["forget", "login one", "in", "list", "list", "list"]);
     key = { variable: "K", value: "two" };
     asked.length = 0;
     await Promise.all([cli.tagged("a"), cli.tagged("b")]);
@@ -231,6 +233,28 @@ describe("a provider's CLI", () => {
     await cli.tagged("a");
     await cli.ready();
     expect(asked).toEqual(["forget", "list", "limits"]);
+  });
+
+  it("never has its key repeated, however its JSON writes it", () => {
+    const key = 'ab"c\\d/e&f+K';
+    const all = JSON.stringify({ error: `no such key: ${key}!` });
+    const ways = [
+      all,
+      all.replace("/", "\\/"),
+      all.replace("&", "\\u0026").replace("+", "\\u002B"),
+      `${key}!`,
+      `"${key}!"`,
+    ];
+    ways.push(`"${[...key].map((c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`).join("")}!"`);
+    for (const said of ways) {
+      const without = unsaid(said, key);
+      expect(without).toContain("…!");
+      expect(without).not.toContain("ab");
+      if (said.startsWith("{")) expect(JSON.parse(without)).toEqual({ error: "no such key: …!" });
+    }
+    // Another isn't one, whatever signs a key has.
+    expect(unsaid("a.c abc", "a.c")).toBe("… abc");
+    expect([unsaid("abc", undefined), unsaid("abc", "")]).toEqual(["abc", "abc"]);
   });
 
   it("gets Instabox's key in the variable its CLI reads", async () => {

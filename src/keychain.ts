@@ -48,7 +48,10 @@ export function keychain(dir: string, exec: Exec = execWith(undefined, TAKES_MS)
     if (code === NO_ITEM) return undefined;
     // What it said is never repeated: a key may be in it.
     if (code !== 0) throw new Error(`the Keychain didn't give it (\`security\` ended with ${code})`);
-    return out.replace(/\n$/, "");
+    const key = out.replace(/\n$/, "");
+    // Nothing is no key: with an empty one, a provider's CLI may go on with its own sign-in.
+    if (key === "") throw new Error("the Keychain gave nothing");
+    return key;
   };
 
   return {
