@@ -865,6 +865,11 @@ export class Queue {
     return this.#store.get(id);
   }
 
+  /** The id that this machine ran a job of its standby under (`Store`). */
+  ranFor(id: string): string | undefined {
+    return this.#store.ranFor(id);
+  }
+
   /** The jobs that ended at or after `since`, and those that run or wait now, in the order they came. */
   history(since: number): Job[] {
     return this.#store.history(since);

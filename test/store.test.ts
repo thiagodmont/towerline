@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JobRequest } from "../src/model.ts";
+import { ITS_STANDBY, type JobRequest } from "../src/model.ts";
 import { type Clock, MoveRefused, Store, tablesOf } from "../src/store.ts";
 
 const request: JobRequest = {
@@ -157,7 +157,7 @@ describe("the store", () => {
     expect(after.list()).toEqual([started]);
     after.close();
     const db = new Database(path);
-    expect(db.query("pragma user_version").get()).toEqual({ user_version: 23 });
+    expect(db.query("pragma user_version").get()).toEqual({ user_version: 24 });
     db.close();
   });
 
@@ -277,6 +277,55 @@ describe("the store", () => {
     expect(store.prune(2000)).toBe(1);
     expect(store.get(old.id)).toBeUndefined();
     expect(store.history(0).map((j) => j.id)).toEqual([recent.id, waiting.id]);
+  });
+
+  it("gives a job that it ran for its standby once: by that one's own word of it, once it is here", () => {
+    const of = { ...request, commit: "a".repeat(40) };
+    type Ends = "passed" | "failed" | "canceled" | "lost" | "running";
+    const here = (
+      ran: Partial<JobRequest>,
+      back: Partial<JobRequest> = {},
+      ends: [Ends, Ends] = ["passed", "passed"],
+    ) => {
+      const clock = fixedClock();
+      const store = new Store(":memory:", clock);
+      const runs = (more: Partial<JobRequest>, end: Ends) => {
+        clock.at += 1000;
+        const { id } = store.add({ ...of, ...more });
+        store.start(id, "local");
+        if (end !== "running") store.end(id, end, end === "passed" ? 0 : null);
+        return id;
+      };
+      // Their ids are the clock's: "z", then "c".
+      const said = () => {
+        const usual = [1, 2].findLast((least) => store.usualTimes([of], 0, least).size === 1);
+        const [all, last] = [store.history(0), store.recent(9)].map((jobs) => jobs.map(({ id }) => id).join(""));
+        return [all, last, usual, store.ranFor("c")];
+      };
+      const [first, before, second, after] = [runs(ran, ends[0]), said(), runs(back, ends[1]), said()];
+      expect([first, second, before[0]]).toEqual(["z", "c", "z"]);
+      // It is kept all the same: its log and its files are by its id.
+      expect(store.get("z")?.state).toBe(ends[0]);
+      store.close();
+      return after;
+    };
+    const given = { given: ITS_STANDBY, givenAs: "c" };
+    expect(here(given)).toEqual(["c", "c", 1, "z"]);
+    expect(here(given, {}, ["canceled", "canceled"])).toEqual(["c", "c", undefined, "z"]);
+    // The standby was gone in the middle of it: how it ended here is no less so, and it may run still.
+    expect(here(given, {}, ["passed", "lost"])).toEqual(["zc", "cz", 1, "z"]);
+    expect(here(given, {}, ["running", "lost"])).toEqual(["zc", "c", undefined, "z"]);
+    expect(here(given, {}, ["running", "running"])).toEqual(["zc", "", undefined, "z"]);
+    // What isn't the same job is another, whatever id the standby's account gave it; and so is one that was given, too.
+    const both = ["zc", "cz", 2, undefined];
+    expect(here(given, given)).toEqual(both);
+    expect(here(given, { commit: "b".repeat(40) })).toEqual(both);
+    for (const other of [{ name: "another" }, { project: "another" }]) {
+      expect(here(given, other)).toEqual(["zc", "cz", 1, undefined]);
+    }
+    // One of another router, which has an id of its own; and one that this machine was given by an older Towerline.
+    expect(here({ given: "mac", givenAs: "c" })).toEqual(both);
+    expect(here({ given: ITS_STANDBY })).toEqual(both);
   });
 
   it("gives the last jobs that ended of those a machine pushed", () => {

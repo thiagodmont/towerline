@@ -32,7 +32,9 @@ jobs:
       - run: |
           echo "it said \${{ needs.build.outputs.word }}, at $(git rev-parse HEAD), for $TOWERLINE_TARGET"
           until [ -e '${gate}' ]; do sleep 0.02; done
-          echo "over"
+          echo "over" | tee said.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: said, path: said.txt }
 `,
   ".towerline/towerline.yml": `
 defaults: { targets: [instabox] }
@@ -132,12 +134,21 @@ describe("a router whose standby routes for it", () => {
       { result: "passed", router: null },
       expect.any(String),
     ]);
-    // Here it is one of its own, as any that ran on this machine.
+    // Here it is one of its own, as any that ran on this machine: listed once, with the files that it left here.
     const its = mac.jobs().filter(({ name }) => name === "ci/there");
     expect(its.map(({ given, state, target, remote }) => [given ?? "", state, target, remote]).sort()).toEqual([
       ["", "passed", "local", undefined],
       ["its standby", "passed", "local", undefined],
     ]);
+    const { id } = its.find(({ given }) => given === undefined) as Job;
+    expect(
+      mac.agent.queue
+        .history(0)
+        .filter(({ name }) => name === "ci/there")
+        .map((job) => job.id),
+    ).toEqual([id]);
+    const { job, files } = JSON.parse(await towerline(mac, "files", "--json", id));
+    expect([job, files]).toEqual([id, [{ path: "said/said.txt", size: 5 }]]);
     // All of the commit is this machine's to say, though its standby gave it one of the jobs.
     expect(await towerline(mac, "wait", "--commit", commit, "--timeout", "30s")).toContain("passed: 3 jobs");
   }, 120_000);

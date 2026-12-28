@@ -240,6 +240,7 @@ export class Worker {
       targets: [LOCAL],
       ...(job.locks === undefined ? {} : { locks: [...job.locks] }),
       given: this.#o.from(),
+      givenAs: job.id,
     };
     const here = this.#o.queue.submit(request, listen);
     run.here = here.id;
