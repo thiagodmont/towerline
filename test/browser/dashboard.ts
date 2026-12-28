@@ -520,6 +520,16 @@ for (const hand of ["pointer", "keyboard"] as const) {
           "it to take over again",
           async () => (await ticked()) === true && !(await page.text(".standby")).includes("Paused"),
         );
+        // With no agent to ask, it is as it was.
+        await page.js(`(() => {
+          const real = fetch;
+          window.answers = () => { window.fetch = real; };
+          window.fetch = async () => { throw new Error("no agent"); };
+        })()`);
+        await page.choose(button);
+        await page.sees("The agent didn't answer: try again.", "#standby-said");
+        expect(await ticked()).toBe(true);
+        await page.js("answers()");
         // One that can't be says why, through a refresh.
         rmSync(file);
         await page.choose(button);
