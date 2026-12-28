@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inTailscale, onNetwork, ownAddress, tailscaleAddress } from "../src/address.ts";
-import { type Agent, startAgent } from "../src/agent.ts";
+import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
+import type { AgentInfo } from "../src/api.ts";
 import { type Certificate, keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
@@ -64,12 +65,18 @@ const asksNone = {
 
 const home = (name: string) => join(root, name);
 /** An agent of a machine called `name`, which asks and tries again quickly. */
-function machine(name: string, addresses: () => Promise<string[]> = async () => [], holdMs = 100): Agent {
+function machine(
+  name: string,
+  addresses: () => Promise<string[]> = async () => [],
+  holdMs = 100,
+  more: Pick<AgentOptions, "branches"> = {},
+): Agent {
   // With no cloud target, as its environment says: its settings never ask for a restart over them.
   const targets = { targets: [], clouds: new CloudSettings({ TOWERLINE_TARGETS: "" }, {}, "") };
   const agent = startAgent({
     dir: home(name),
     ...targets,
+    ...more,
     network: { name, addresses, holdMs, retryMs: 10, listenAgainMs: 20 },
   });
   agents.push(agent);
@@ -1984,8 +1991,13 @@ describe("towerline machines", () => {
     // Its agent starts again, and knows it before it hears it.
     await phone.stop();
     agents = agents.filter((agent) => agent !== phone);
-    machine("other");
+    // A standby that it had before it joined this queue is said to be its own by that name too.
+    const starter = { address: "http://127.0.0.1:9", key: "a".repeat(64) };
+    writeFileSync(paths(home("other")).starter, JSON.stringify(starter));
+    const again = machine("other", undefined, undefined, { branches: { self: ["false"], env: {} } });
     expect((await its("other"))[1]).toStartWith("pixel ");
+    const said = await (await new AgentClient(again.socket).request("GET", "/v1/agent")).json();
+    expect((said as AgentInfo).standby?.of).toBe("pixel");
     // This machine's own name is a setting, its machines hear it, and it goes on listening.
     expect(await rename("mac", "desk")).toMatchObject({ code: 0, err: "✓ mac is desk now\n" });
     expect(readConfig(paths(home("mac"))).name).toBe("desk");

@@ -335,6 +335,12 @@ export class Network {
     return name ?? (router === undefined ? this.#known().free(this.#ownName) : this.#ownName);
   }
 
+  /** The name that `machines` lists it by: the one that its router gave it, once it has one. */
+  get listedAs(): string {
+    const kept = this.#config.router === undefined ? undefined : readRouter(this.#p.router);
+    return kept?.name ?? this.name;
+  }
+
   /** The labels this machine has: as its settings give them, or as its router says. */
   get labels(): readonly string[] {
     return this.#config.router === undefined ? (this.#config.labels ?? []) : this.#said;
@@ -769,7 +775,7 @@ export class Network {
     const about = this.#about();
     const kept = router === undefined ? undefined : readRouter(this.#p.router);
     const here = viewOf(
-      kept?.name ?? this.name,
+      this.listedAs,
       roleOf(about.slots, router),
       { here: true, connected: true, seenAt: null },
       about,
