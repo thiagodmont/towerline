@@ -1,7 +1,7 @@
 import { type RouterView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { RIGHT } from "./byname.ts";
 import type { CloudflareView } from "./cloudflare/onpage.ts";
-import { buttonsThere, doingPart, keysThere, olderThere, SET_UP } from "./cloudflarepage.ts";
+import { askedThere, buttonsThere, keysThere, olderThere, SET_UP, workPanel } from "./cloudflarepage.ts";
 import { sizeText } from "./clouds.ts";
 import { isRelativePath } from "./codehost.ts";
 import { DEFAULT_PORT } from "./config.ts";
@@ -35,6 +35,7 @@ import {
   ROUTER,
   route,
   span,
+  systemName,
   TARGETS,
   THIS,
   targetName,
@@ -79,6 +80,8 @@ import {
   time as signalTime,
 } from "./signals.ts";
 import { bytes } from "./size.ts";
+import type { ChangeView } from "./standbychanges.ts";
+import { buttonsOf, changePanel, placeRows, REMOVE_THERE, removePanel, standbyHost } from "./standbyplaces.ts";
 import { VERSION } from "./version.ts";
 import {
   type BackJobs,
@@ -1240,6 +1243,8 @@ export interface RouterAsked {
   /** What there is of that one on Cloudflare, where this page may change it; and the cloud whose key there is asked about. */
   cloudflare?: CloudflareView;
   there?: string;
+  /** What is being changed of which standby there is, or was last (`/v1/router/standby`); none where this page can't change it. */
+  changing?: ChangeView | null;
   /** Whose what is pushed is, and how this machine's standby is; and whether this page may pause that one. */
   router?: RouterView;
   pauses?: boolean;
@@ -1293,14 +1298,36 @@ ${whoPart(view, ls, whoAsked(asked))}
 <p class="said" id="standby-said" role="status"></p></section>
 ${standbyPart(view, asked, now, clock)}
 ${
-  asked.cloudflare === undefined || asked.router === undefined || asked.router.standby?.machine != null
+  asked.cloudflare === undefined || asked.router === undefined
     ? ""
-    : html`${keysThere(asked.cloudflare, asked.router, asked, { now, clock })}
-${doingPart(asked.cloudflare, isOfMachine(asked) ? {} : asked, clock)}`
+    : keysThere(asked.cloudflare, asked.router, asked, { now, clock, isFree: isFree(asked) })
+}
+${
+  (asked.cloudflare ?? asked.changing) === undefined || asked.router === undefined
+    ? ""
+    : html`<div data-part="doing" class="standby doing">${doing(asked, clock)}</div>`
 }
 ${machinesPart(view, ls, now, asked)}
 ${cloudsPart(view, ls, now, clock, asked)}`;
 }
+
+/** What is being done with the standby, on a machine or on Cloudflare; or else what is asked; or else how the last of it ended. */
+function doing(asked: RouterAsked, clock: Clock): Part {
+  const { changing, router, cloudflare } = asked;
+  const work = cloudflare?.work ?? null;
+  if (changing?.ended === null) return changePanel(changing);
+  if (work?.ended === null) return workPanel(work, false);
+  const its = isOfMachine(asked) ? {} : asked;
+  const host = changing === undefined ? undefined : standbyHost(router);
+  if (its.change === REMOVE_THERE && host !== undefined) return removePanel(host);
+  const question = cloudflare === undefined ? "" : askedThere(cloudflare, its, clock);
+  if (question !== "") return question;
+  if (changing != null && changing.ended.at >= (work?.ended.at ?? 0)) return changePanel(changing);
+  return work === null ? "" : workPanel(work, false);
+}
+
+/** Whether nothing is being done with the standby now, by this page or in a terminal: only then another change can be asked for. */
+const isFree = ({ changing, cloudflare }: RouterAsked) => changing?.ended !== null && cloudflare?.work?.ended !== null;
 
 /** What the part that says who routes is told: what is asked of a machine or a cloud is no question of that one's. */
 function whoAsked(asked: RouterAsked): WhoAsked {
@@ -1501,8 +1528,10 @@ function machinesPart(view: MachinesView, ls: Pick<LsView, "targets">, now: numb
   const edited = changes ? view.machines.find((m) => machine !== undefined && m.name === machine) : undefined;
   const cell = (what: string, value: string, none: boolean) =>
     html`<td class="${what}${none ? " none" : ""}">${value}</td>`;
+  const host = standbyHost(asked.router);
   const row = (m: MachineView) => {
     const [status, does] = machineStatus(m, router, now);
+    const hosts = m.name === host ? html`<span class="sub">, hosts your standby</span>` : "";
     const labels = (m.labels ?? []).join(", ");
     const act = (what: string, to: Query = {}) =>
       html` <a class="act" href="${route(ROUTER, { machine: m.name, ...to })}" aria-label="${what} ${m.name}">${what}</a>`;
@@ -1519,11 +1548,11 @@ function machinesPart(view: MachinesView, ls: Pick<LsView, "targets">, now: numb
       m.connected && !m.paused ? " on" : ""
     }"></span><b>${m.name}</b> <span class="sub">${
       m.here ? "this machine" : m.system === null ? "" : `${systemName(m.system)} ${m.arch}`
-    }</span></td><td class="is">${machineIs(m, status, does)}</td><td class="used">${slotsInUse(m)}</td>${
+    }</span></td><td class="is">${machineIs(m, status, does)}${hosts}</td><td class="used">${slotsInUse(m)}</td>${
       changes ? cell("may", m.here ? "-" : mayRunWords(m), m.here) : ""
     }${cell("labels", labels || "-", labels === "")}${changes ? html`<td class="acts">${acts}</td>` : ""}</tr>${
       m === edited
-        ? html`<tr class="ask choose" data-key="${m.name} edit"><td colspan="6"><fieldset>${machinePanel(m, { change, runs, repositories, needing })}
+        ? html`<tr class="ask choose" data-key="${m.name} edit"><td colspan="6"><fieldset>${machinePanel(m, { change, runs, repositories, needing, hosts: m.name === host })}
 <p class="said" id="machine-said" role="status"></p></fieldset></td></tr>`
         : ""
     }`;
@@ -1567,10 +1596,12 @@ interface Given {
   runs: number;
   repositories: readonly string[];
   needing: readonly NeedsLabels[];
+  /** Whether it hosts this router's standby, or is to: it stays, and may run every project, for as long as it does. */
+  hosts: boolean;
 }
 
 /** Under a machine's row: all that can be changed of it, or what comes of pausing or removing it, once asked. */
-function machinePanel(m: MachineView, { change, runs: running, repositories, needing }: Given): Html {
+function machinePanel(m: MachineView, { change, runs: running, repositories, needing, hosts }: Given): Html {
   const cancel = (words: string) => html`<a class="b" href="${route(ROUTER)}">${words}</a>`;
   if (change === "pause" && !m.here) {
     const goes =
@@ -1585,6 +1616,10 @@ function machinePanel(m: MachineView, { change, runs: running, repositories, nee
       running === 0 ? "" : html`<button class="b" name="end">End its ${running === 1 ? "job" : "jobs"} too</button> `
     }${cancel("Cancel")}</p>`;
   }
+  if (change === "remove" && hosts)
+    return html`<legend>Remove ${m.name}?</legend>
+<p data-first tabindex="-1">It hosts your standby. Remove that one first: what it did is brought here then.</p>
+<p class="do"><a class="b" href="${route(ROUTER, { do: REMOVE_THERE })}">Remove the standby…</a> ${cancel("Keep it")}</p>`;
   if (change === "remove" && !m.here) {
     const lost = running === 0 ? "" : ` The ${running === 1 ? "job" : "jobs"} it runs now would be lost.`;
     return html`<legend>Remove ${m.name}?</legend>
@@ -1609,7 +1644,7 @@ ${
   m.here
     ? ""
     : html`<p class="what" id="machine-may">May run</p>
-<div role="group" aria-labelledby="machine-may">${choosing(m.projects, repositories)}</div>
+${hosts ? html`<p class="quiet">Every project, as it hosts your standby: that one hears them all.</p>` : html`<div role="group" aria-labelledby="machine-may">${choosing(m.projects, repositories)}</div>`}
 <p class="quiet">It receives the whole repository of each job it runs. One not ticked, or new, is never sent to it. What runs there now goes on.</p>
 ${
   m.mayPush === true
@@ -1671,6 +1706,12 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
           ],
     ],
     ["Its starter answered", heard === null ? [] : [`${ago(now - heard)} ago${at}`]],
+    ...placeRows(
+      router,
+      asked.changing !== undefined && isFree(asked),
+      asked.cloudflare,
+      isOfMachine(asked) ? undefined : asked.change,
+    ),
     [
       "Its GitHub token",
       tokenEnds === null || tokenEnds - now >= TOKEN_SOON_MS
@@ -1685,11 +1726,13 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
   const whyNot = isAsked ? whyNotLent(router) : undefined;
   // What is on Cloudflare is nothing of one on a machine.
   const theirs = standby.machine === null ? asked.cloudflare : undefined;
+  const isMine = standby.machine !== null && asked.changing !== undefined;
   const isRouter = routesThere(router, view);
   const buttons = [
     // Where that one routes for good, who does is chosen above.
     isRouter ? "" : lendButton(router, asked, isAsked),
     ...(theirs === undefined ? [] : buttonsThere(theirs, isOfMachine(asked) ? {} : asked)),
+    ...(isMine ? buttonsOf(isOfMachine(asked) ? undefined : asked.change, asked.cloudflare !== undefined) : []),
   ].filter((one) => one !== "");
   return html`<section class="routing standby" data-part="standby" aria-labelledby="standby-title"><div class="bar"><h2 id="standby-title">${its.on ?? "Standby"} <span>${[
     isRouter ? "your router" : its.on === null ? "" : "your standby",
@@ -1708,7 +1751,7 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
     .filter(([, values]) => values.length > 0)
     .map(
       ([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`,
-    )}</dl>${theirs === undefined ? "" : olderThere(theirs, VERSION)}</section>`;
+    )}</dl>${theirs === undefined || !isFree(asked) ? "" : olderThere(theirs, VERSION)}</section>`;
 }
 
 /** How a standby is, as its part of the page says it. */
@@ -2061,11 +2104,6 @@ ${
   )} more.</span></p>
 <p class="quiet">It connects over Tailscale or your home network, whichever it can reach. If you will push from it too, run <code>towerline machines add --may-push</code> in a terminal instead.</p></div>`);
 }
-
-/** The systems' names, in words. */
-const SYSTEM_NAMES: Readonly<Record<string, string>> = { macos: "macOS", linux: "Linux" };
-/** A system by its name, or as the machine says it. */
-const systemName = (system: string) => (Object.hasOwn(SYSTEM_NAMES, system) ? SYSTEM_NAMES[system] : system) as string;
 
 /** How many of this machine's slots are in use: with none, what still runs from when it had some. */
 function slotsUsed(used: number, slots: number): string {

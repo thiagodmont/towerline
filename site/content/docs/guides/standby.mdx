@@ -180,6 +180,12 @@ towerline router use cloudflare   # and back
 
 The one before ends its jobs first and gives back what it did. `towerline router remove mini` deletes the one there.
 
+**On the dashboard**, all of it is on the Router page (`towerline dashboard router`):
+
+- **Use another machine…** under **Who routes**, or the card **Another machine** when you have one on Cloudflare, lists your machines: which can host the standby, and why another can't. Choose **Set it up on mini**, and the page says how it goes.
+- With both, the card of the one that isn't in use changes over to it. The page says first what happens to each.
+- **Remove…** beside the standby's name deletes it from that machine, once what it did is on your computer.
+
 <Callout type="warn">
 Your computer believes the standby on that machine as it believes one on Cloudflare. So whoever can use that machine as you can have a commit say that its checks passed, and can have your computer run the jobs of a watched branch again once you [let the standby route](#let-the-standby-route-and-keep-working-here). Choose one that nobody else uses.
 </Callout>

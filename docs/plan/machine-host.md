@@ -106,5 +106,5 @@ It asks its own standby for jobs too, without `standby on`: that setting is for 
 
 1. A starter that is reached by a pinned certificate at several addresses, and the host with its server: tried on one computer, with real programs (#244).
 2. The machine asked over its link, and `towerline router add <machine>`, `use` and `remove <machine>`.
-3. The dashboard: a machine of the user's among those that can stand by and route (docs/plan/router-page.md).
+3. The dashboard: a machine of the user's among those that can stand by and route (docs/plan/router-page.md › The standby on a machine).
 4. A security review, the guide, and a trial with a real second machine, asked for first.

@@ -308,6 +308,8 @@ export interface BeatsOptions {
   takeBack: (given: GivenBack, since?: number) => Promise<void>;
   /** Hears that new pushes are this router's from now on. */
   onHolds: () => void;
+  /** Hears that what its machines are told of its standby (`there`) is another now. */
+  onThere?: () => void;
   /** Resolves once no push is being started that this router took. */
   settled: () => Promise<void>;
   say: (line: string) => void;
@@ -362,6 +364,8 @@ export class Beats {
   /** When a beat was said early last, as something given back was here. */
   #hurried = Number.NEGATIVE_INFINITY;
   #containers: { is: boolean; at: number } | undefined;
+  /** What its machines may have been told of its standby. */
+  #saidThere: There;
   /** What was said last of each thing: said once. */
   readonly #said = new Map<string, string>();
   #stopped = false;
@@ -405,12 +409,24 @@ export class Beats {
       this.#next = next;
       const waiting = this.#waiting.splice(0);
       const wait = await this.#beat();
+      this.#saysThere();
       for (const heard of waiting) heard();
       const timer = setTimeout(next.resolve, wait / (this.#o.pace ?? 1));
       timer.unref?.();
       await next.promise;
       clearTimeout(timer);
     }
+  }
+
+  /**
+   * This router may be away from the next moment on, and then nobody else can tell its machines: each hears at once what is
+   * another, and not with its next ask alone. While it isn't known, they keep what they heard.
+   */
+  #saysThere(): void {
+    const { there } = this;
+    if (there === "unknown" || Bun.deepEquals(there, this.#saidThere)) return;
+    this.#saidThere = there;
+    this.#o.onThere?.();
   }
 
   /** What it says changed: the next beat is now. */
@@ -682,6 +698,7 @@ export class Beats {
       if (this.#said.delete("pushes")) this.#o.say("the watched branches are this router's again");
       this.#said.delete("heads");
       this.#o.onHolds();
+      this.#saysThere();
     } catch (error) {
       this.#once("heads", `couldn't take on what its standby dealt with: ${printable((error as Error).message)}`);
     } finally {

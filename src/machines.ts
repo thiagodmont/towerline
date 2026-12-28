@@ -10,6 +10,7 @@ import { isLimit, mayRun, repositoryNames } from "./repositories.ts";
 import type { Role } from "./role.ts";
 import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
+import { VERSION } from "./version.ts";
 
 /*
  * The machines that share one queue (docs/plan/machines.md › The machines, in one list): those this router knows, each
@@ -725,4 +726,14 @@ export function machinesText(view: MachinesView, now: number): string {
           .trimEnd()}\n`,
     )
     .join("");
+}
+
+/** Why a machine can't host its router's standby now; nothing when it can. */
+export function whyNotHost({ name, connected, version, projects }: MachineView): string | undefined {
+  if (!connected) return `${name} isn't connected now`;
+  if (version !== VERSION)
+    return `${name} has Towerline ${version ?? "of another version"}, and this machine ${VERSION}: both are to have the same`;
+  if (projects != null)
+    return `${name} may run only some projects, and a standby hears of all: \`towerline machines limit ${name} --off\` first`;
+  return undefined;
 }

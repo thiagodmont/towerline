@@ -1340,6 +1340,9 @@ describe("a machine that may host its router's standby", () => {
       // It is the same one under another name, and can't be left without the standby knowing.
       network.change("phone", { name: "pixel" } as never);
       expect(network.nameOf(hosted.state?.machine ?? "")).toBe("pixel");
+      told.length = 0;
+      network.tells();
+      expect(told).toEqual(["pixel"]);
       const first = "`towerline router remove pixel` first";
       expect(() => network.remove("pixel")).toThrow(
         `pixel hosts this machine's standby, so it can't be removed: ${first}`,

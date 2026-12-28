@@ -99,7 +99,7 @@ async function setUp() {
   await its.token(TOKEN);
   await its.key("instabox", KEY);
   its.send();
-  expect((await ended()).ended).toEqual({ ok: true, why: null });
+  expect((await ended()).ended).toEqual({ ok: true, why: null, at: expect.any(Number) });
   its.seen();
 }
 /** Nothing of what was typed is in what the page is told, nor in this machine's folder. */
@@ -135,7 +135,7 @@ describe("a standby set up on the dashboard", () => {
     its.send();
     expect(its.view().work).toMatchObject({ what: "set-up", cloud: null, since: now, ended: null });
     const { ended: how, lines } = await ended();
-    expect(how).toEqual({ ok: true, why: null });
+    expect(how).toEqual({ ok: true, why: null, at: expect.any(Number) });
     expect(lines[0]).toBe("Sending it to Cloudflare…");
     expect(lines.join("\n")).toContain("✓ It is ready");
     expect(secrets()).toEqual({ GH_TOKEN: TOKEN, CI_INSTABOX_KEY: KEY, KEY_HASH: expect.any(String) });
@@ -370,11 +370,15 @@ describe("a standby set up on the dashboard", () => {
       expect((await ended()).ended).toEqual({
         ok: false,
         why: "the standby is being set up or changed already, in another terminal or on the dashboard",
+        at: expect.any(Number),
       });
     });
     // What was typed is there still: it can be sent again.
     expect(its.view()).toMatchObject({ isReady: true, given: { github: { ends: "9Qf2" } } });
-    its.seen();
+    const since = its.view().work?.since as number;
+    its.seen(since - 1);
+    expect(its.view().work?.since).toBe(since);
+    its.seen(since);
     expect(its.view().work).toBeNull();
     const go = Promise.withResolvers<void>();
     account.before = (args) => (args[0] === "deploy" ? go.promise : undefined);
@@ -401,7 +405,11 @@ describe("a standby set up on the dashboard", () => {
     await its.token(TOKEN);
     await its.key("instabox", KEY);
     its.send();
-    expect((await ended()).ended).toEqual({ ok: false, why: expect.stringContaining("no Workers Paid plan") });
+    expect((await ended()).ended).toEqual({
+      ok: false,
+      why: expect.stringContaining("no Workers Paid plan"),
+      at: expect.any(Number),
+    });
     expect(its.view().made).toEqual({ version: VERSION, isThis: true, starts: false });
     account.failures.clear();
     // The agent started again: nothing of the keys is left, and the account is looked at anew.
@@ -431,7 +439,7 @@ describe("a standby set up on the dashboard", () => {
     const { worker: name } = read(p().cloudflare);
     account.workers.set(name, { secrets: { CI_CELESTO_KEY: "old" }, files: {} });
     its.send();
-    expect((await ended()).ended).toEqual({ ok: true, why: null });
+    expect((await ended()).ended).toEqual({ ok: true, why: null, at: expect.any(Number) });
     expect(Object.keys(secrets()).sort()).toEqual(["CI_INSTABOX_KEY", "GH_TOKEN", "KEY_HASH"]);
   });
 
@@ -449,6 +457,7 @@ describe("a standby set up on the dashboard", () => {
     expect((await ended()).ended).toEqual({
       ok: false,
       why: "it was changed meanwhile, in another place: look at it again",
+      at: expect.any(Number),
     });
     expect(secrets().CI_INSTABOX_KEY).toBe(OTHER);
     await other.close();
@@ -463,8 +472,12 @@ describe("a standby set up on the dashboard", () => {
     await until("it waits for its container", () =>
       its.view().work?.lines.some((line) => line.startsWith("Installing")),
     );
-    await its.stop();
-    expect(its.view().work?.ended).toEqual({ ok: false, why: "stopped" });
+    // Not by whom it was asked of what went on before.
+    const since = its.view().work?.since as number;
+    await its.stop(since - 1);
+    expect(its.view().work?.ended).toBeNull();
+    await its.stop(since);
+    expect(its.view().work?.ended).toEqual({ ok: false, why: "stopped", at: expect.any(Number) });
     // It is there, though nobody waited until it was ready.
     expect(secrets()).toMatchObject({ GH_TOKEN: TOKEN });
     its.update();
@@ -492,7 +505,7 @@ describe("a standby changed on the dashboard", () => {
     targets = ["instabox", "boat"];
     await its.replace("instabox", OTHER);
     expect(its.view().work).toMatchObject({ what: "replace", cloud: "instabox" });
-    expect((await ended()).ended).toEqual({ ok: true, why: null });
+    expect((await ended()).ended).toEqual({ ok: true, why: null, at: expect.any(Number) });
     expect(secrets()).toMatchObject({ GH_TOKEN: TOKEN, CI_INSTABOX_KEY: OTHER });
     expect(sentKeys(p().cloudflare)).toMatchObject([{ ends: "9Qf2" }, { ends: "21cd" }]);
     nowhere(its.view());
@@ -525,7 +538,11 @@ describe("a standby changed on the dashboard", () => {
   it("loses the key of a cloud, but not the last one", async () => {
     await setUp();
     its.removeKey("instabox");
-    expect((await ended()).ended).toEqual({ ok: false, why: expect.stringContaining("the only key for a cloud") });
+    expect((await ended()).ended).toEqual({
+      ok: false,
+      why: expect.stringContaining("the only key for a cloud"),
+      at: expect.any(Number),
+    });
     await its.replace("boat", OTHER);
     await ended();
     its.removeKey("instabox");
@@ -535,7 +552,11 @@ describe("a standby changed on the dashboard", () => {
 
   it("is brought up to date with the keys that it has", async () => {
     its.update();
-    expect((await ended()).ended).toEqual({ ok: false, why: "this machine has set up no standby on Cloudflare" });
+    expect((await ended()).ended).toEqual({
+      ok: false,
+      why: "this machine has set up no standby on Cloudflare",
+      at: expect.any(Number),
+    });
     await setUp();
     writeFileSync(p().cloudflare, JSON.stringify({ ...read(p().cloudflare), version: "0.31.0" }), { mode: 0o600 });
     expect(its.view().made).toEqual({ version: "0.31.0", isThis: false, starts: false });
@@ -553,7 +574,7 @@ describe("a standby changed on the dashboard", () => {
     its.update();
     const { ended: how, lines } = await ended();
     expect([how, lines.join("\n")]).toEqual([
-      { ok: false, why: null },
+      { ok: false, why: null, at: expect.any(Number) },
       expect.stringContaining("It isn't ready: npm answers 500"),
     ]);
   });
@@ -569,7 +590,7 @@ describe("a standby changed on the dashboard", () => {
     });
     expect(account.workers.size).toBe(1);
     await its.remove(true);
-    expect((await ended()).ended).toEqual({ ok: true, why: null });
+    expect((await ended()).ended).toEqual({ ok: true, why: null, at: expect.any(Number) });
     expect([account.workers.size, existsSync(p().cloudflare), its.view().made]).toEqual([0, false, null]);
   });
 
@@ -577,7 +598,11 @@ describe("a standby changed on the dashboard", () => {
     await setUp();
     standby = { wrong: "it answers 500" };
     await its.remove(false);
-    expect((await ended()).ended).toEqual({ ok: false, why: expect.stringContaining("“Delete it anyway” deletes it") });
+    expect((await ended()).ended).toEqual({
+      ok: false,
+      why: expect.stringContaining("“Delete it anyway” deletes it"),
+      at: expect.any(Number),
+    });
     await its.remove(true);
     expect((await ended()).ended.ok).toBe(true);
     expect(account.workers.size).toBe(0);

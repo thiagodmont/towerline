@@ -55,8 +55,8 @@ export interface WorkView {
   cloud: string | null;
   since: number;
   lines: readonly string[];
-  /** How it ended, once it did: well, or why not. `null`: it isn't ready to take over, and its lines say why. */
-  ended: { ok: boolean; why: string | null } | null;
+  /** How it ended, and when, once it did: well, or why not. `null`: it isn't ready to take over, and its lines say why. */
+  ended: { ok: boolean; why: string | null; at: number } | null;
 }
 
 /** What the page is told: of a key never more than its end. */
@@ -205,9 +205,9 @@ export class OnPage {
       void this.look(this.#chosen);
   }
 
-  /** What was done last was read: it is shown no more. */
-  seen(): void {
-    if (!this.#goesOn) this.#work = undefined;
+  /** What was done last was read: it is shown no more. With `since`, only what had begun by then: whoever read it may be late. */
+  seen(since = Number.POSITIVE_INFINITY): void {
+    if (!this.#goesOn && this.#work !== undefined && this.#work.since <= since) this.#work = undefined;
   }
 
   /** Forgets what was typed, and what was found. What is being done goes on. */
@@ -376,8 +376,9 @@ export class OnPage {
     });
   }
 
-  /** Stops what is being done, as Ctrl-C does the command. */
-  async stop(): Promise<void> {
+  /** Stops what is being done, as Ctrl-C does the command. With `since`, only what began then: whoever asks may be late. */
+  async stop(since?: number): Promise<void> {
+    if (since !== undefined && since !== this.#work?.since) return;
     this.#work?.stopping.abort(new Error("stopped"));
     await this.#work?.over;
   }
@@ -412,12 +413,12 @@ export class OnPage {
     const here = this.#here(AbortSignal.any([stopping.signal, this.#stopped.signal]), (line) => void lines.push(line));
     work.over = alone(this.#o.p, () => does(here)).then(
       (ok) => {
-        work.ended = { ok, why: null };
+        work.ended = { ok, why: null, at: this.#now() };
         // What there is now is another than what was found.
         [this.#account, this.#found] = [undefined, undefined];
       },
       (error: Error) => {
-        work.ended = { ok: false, why: keys.reduce(unsaid, error.message) };
+        work.ended = { ok: false, why: keys.reduce(unsaid, error.message), at: this.#now() };
       },
     );
     this.#work = work;

@@ -46,8 +46,8 @@ a question (`?do=route-there`, `?do=route-here`) that says what each thing becom
 - **The box and "Hand over now…" are this machine's as the router**: neither is there once the standby routes for good.
 - **Not as in the mockup**: this machine is called by its name, as it may be any system's, and no cost is given, as that is an
   account's own: the question says what is charged for, with a link to the prices. What waits in this machine's queue doesn't go along:
-  it runs from here. Another machine asks the standby for jobs once its user has it do so there, with no number to type here. There
-  is no third card, for another machine as the router (TOW-129).
+  it runs from here. Another machine asks the standby for jobs once its user has it do so there, with no number to type here. A
+  third card is what could stand by, and so route, in place of the standby in use: below.
 - **Whoever has the dashboard's key can choose it too**, and so have this machine run what its standby gives it: what is trusted then is
   in docs/plan/cloud-router.md › What whoever has the Cloudflare account could do. The question says it, with a link to the guide. They could
   hand the pushes over before, and run a job here again; neither gives them a command of their own to run.
@@ -71,6 +71,28 @@ standby's part has its log and "Remove…", and under it are its keys. What each
   under who routes. The account's plan isn't said, as it isn't known.
 - **What was sent isn't what would be now** once Towerline was upgraded, or GitHub's machines were turned on: the page says so, with the
   button that sends it again.
+
+## The standby on a machine (TOW-129)
+
+`src/standbyplaces.ts`, for what docs/plan/machine-host.md says. Each thing that is asked there is what the commands do, in the same words: the page asks the
+agent (`POST /api/standby/add`, `use`, `remove`), which does it by itself, and reads a line at a time how it goes. `stop` is Ctrl-C.
+
+- **The third card** is the other standby that is set up, and leads to "Change over to …?" (`?do=change-over`); with one on
+  Cloudflare alone it is "Another machine", which leads to the machines that could (`?do=standby-there`); with one on a machine alone it is Cloudflare,
+  which leads to its set-up: that one is put aside, and the machine's stays in use until its user changes over. None is there with nothing to choose, nor
+  while something is being changed. With no standby at all,
+  "Use another machine…" is beside "Set up Cloudflare…".
+- **Every other machine is listed**, each with its button or with why it can't: it isn't connected, has another version, or is limited to some
+  projects, with the way to its panel where that is changed.
+- **How it goes is one panel** under the standby, in the place of the question, until it is closed: a change on Cloudflare is shown there too, and
+  only one of the two goes on at a time. How one ended gives way to a question, and the older of two is put away with the later. "Remove it anyway" is there
+  only once a removal went wrong, as `--force` loses what wasn't given back.
+- **The standby's part** says which other one is set up, with "Change over…" and "Remove…", and what an `add` or a removal on Cloudflare
+  that was cut short left there. One on a machine has no keys to list: it uses that machine's own sign-ins.
+- **That machine's row** says that it hosts the standby. It can't be limited to some projects or removed before the standby is, and its panels say so.
+- **Whoever has the dashboard's key can do all of it**: have one of the machines host the standby, change over, or remove it with what it didn't give
+  back. They could hand the pushes over and remove a machine before. No new machine joins by it, and no key is read or sent.
+- **Not as in the mockup**: a machine is no router without being the standby first, as Cloudflare isn't. A phone can host it like any other.
 
 ## A machine's row (TOW-126)
 

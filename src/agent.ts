@@ -1003,6 +1003,7 @@ export function startAgent({
           },
           router: () => standbyPage(),
           cloudflare: () => onPage,
+          standby: () => changes,
           back: backNow,
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
@@ -1353,6 +1354,7 @@ export function startAgent({
           },
           takeBack,
           onHolds: () => lookAtBranches(),
+          onThere: () => network.tells(),
           settled: () => its.settled(),
           nameOf: (id) => network.nameOf(id),
         });

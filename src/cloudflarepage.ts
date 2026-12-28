@@ -45,7 +45,7 @@ const keyOf = (cloud: string): string => (cloud === GITHUB ? "GitHub token" : `$
 
 /** What is being done there, or was last, until it is closed: its lines are the command's. */
 export function workPanel(work: WorkView, isSetUp: boolean): Html {
-  const { what, cloud, lines, ended } = work;
+  const { what, cloud, since, lines, ended } = work;
   const [goes, well, not] = WORDS[what].map((words) =>
     words.replace("$ key", cloud === null ? "key" : keyOf(cloud)),
   ) as [string, string, string];
@@ -64,7 +64,7 @@ export function workPanel(work: WorkView, isSetUp: boolean): Html {
             isSetUp ? (ended.ok ? "To the Router page" : "Back to the keys") : "Close"
           }</button>`,
         ];
-  return html`<form class="panel work" data-cloudflare aria-labelledby="work-title"><h2 id="work-title" data-first tabindex="-1">${title}</h2>
+  return html`<form class="panel work" data-cloudflare data-since="${since}" aria-labelledby="work-title"><h2 id="work-title" data-first tabindex="-1">${title}</h2>
 ${said}${ended?.why == null ? "" : html`<p class="why bad">${quoted(capital(ended.why))}</p>`}${
   force === "" ? "" : html`<p class="quiet">Deleted anyway, what it did last and didn't give back yet is lost.</p>`
 }
@@ -154,7 +154,7 @@ function keyStep(cloud: string, view: CloudflareView, isTyped: boolean, attribut
 }
 
 /** The last: what is made, what is paid for and who can get at the keys, before the yes. */
-function madeStep(view: CloudflareView, attributes: Html): Html {
+function madeStep(view: CloudflareView, host: string | undefined, attributes: Html): Html {
   const { heard, isReady, account } = view;
   const hears = heard?.hears.map(({ project }) => project) ?? [];
   const lacks: string[] = [
@@ -167,6 +167,7 @@ function madeStep(view: CloudflareView, attributes: Html): Html {
   return html`<section data-part="made"${attributes}><h2>What will be made</h2>
 <p>In your Cloudflare account, one small program that is always on (a Worker), and one computer that is there only while this machine is away (its container). It needs their Workers Paid plan. Beyond what that includes, Cloudflare charges for the time that the container is there: <a href="${PRICES}" target="_blank" rel="noreferrer">their prices</a>.</p>
 ${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${heard?.missing.length ? ` Not of ${listed(heard.missing.map(({ project }) => project))}: those wait for this machine.` : ""}</p>`}
+${host === undefined ? "" : html`<p>${host} is your standby still, until you change over on the Router page.</p>`}
 <p class="quiet">${KEPT}.</p>
 <form data-cloudflare${account?.is === "found" ? html` data-account="${account.id}"` : ""}><p class="do"><button class="b solid" name="send"${isReady ? "" : html` aria-disabled="true"`}>Set it up</button> <button class="b" name="close" data-go="/router">Cancel</button></p>${
     lacks.length === 0 ? "" : html`<p class="quiet">It needs ${listed(lacks)} first.</p>`
@@ -177,19 +178,20 @@ ${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${he
 export function setUpPage(view: CloudflareView, router: RouterView, typed?: string): Html {
   const { account, work, given, there, clouds } = view;
   const isDone = (cloud: string) => cloud in given || there.includes(cloud);
-  // One that is there already is changed on the Router page.
-  const isThere = router.standby !== null && work === null;
+  // One that is there already is changed on the Router page. One on a machine is no such one: both may be set up.
+  const isThere = router.places.some(({ machine }) => machine === null) && work === null;
+  const host = router.standby?.machine ?? undefined;
   const isHidden = work !== null || isThere;
   const step = (isOver: boolean, more = "") =>
     html` class="step${isOver ? " over" : ""}${more}"${isHidden ? html` hidden` : ""}`;
   const isFound = account?.is === "found";
   return html`<div class="bar top"><h1 tabindex="-1">Set up Cloudflare</h1></div>
-<p class="quiet lead">It takes over while this machine is away, in your own Cloudflare account. This page is only on this machine. A key goes straight to where it is needed: the browser keeps nothing of it.</p>
+<p class="quiet lead">${host === undefined ? "It takes over while this machine is away" : `It can take over while this machine is away in place of ${host}`}, in your own Cloudflare account. This page is only on this machine. A key goes straight to where it is needed: the browser keeps nothing of it.</p>
 <div data-part="work">${
     work !== null
       ? workPanel(work, true)
       : isThere
-        ? html`<p>This machine has a standby already. <a href="${route(ROUTER)}">To the Router page</a></p>`
+        ? html`<p>This machine has a standby there already. <a href="${route(ROUTER)}">To the Router page</a></p>`
         : ""
   }</div>
 <div class="steps">
@@ -202,7 +204,7 @@ ${tokenStep(view, typed === GITHUB, step(isFound && isDone(GITHUB)))}
       : html`Of its own, so that you can end them alone. Leave one empty, and its jobs wait for this machine. <a href="${KEYS_GUIDE}" target="_blank" rel="noreferrer">Where do I get these keys?</a>`
   }</p></section>
 ${clouds.map((cloud) => keyStep(cloud, view, typed === cloud, step(false, " more")))}
-${madeStep(view, step(false))}
+${madeStep(view, host, step(false))}
 </div>`;
 }
 
@@ -212,28 +214,25 @@ export interface AskedThere {
   change?: string | undefined;
 }
 
-/** What is asked or being done on Cloudflare, under the standby: nothing at most times. */
-export function doingPart(view: CloudflareView, { change }: AskedThere, clock: Clock): Html {
-  const asks = (): Part => {
-    if (view.work !== null) return workPanel(view.work, false);
-    if (change === "log")
-      return html`<div class="panel"><h2 data-first tabindex="-1">What was said of it</h2>${
-        view.said.length === 0
-          ? html`<p>Nothing, since the agent started.</p>`
-          : html`<ul class="lines">${view.said.map(({ at, line }) => html`<li><time>${clock(at, true)}</time> ${quoted(line)}</li>`)}</ul>`
-      }<p class="do"><a class="b" href="${route(ROUTER)}">Close</a></p></div>`;
-    if (change === "remove" && view.made !== null)
-      return html`<form class="panel" data-cloudflare aria-labelledby="remove-title"><h2 id="remove-title" data-first tabindex="-1">Remove Cloudflare?</h2>
+/** What is asked of the one on Cloudflare, under the standby: nothing at most times. */
+export function askedThere(view: CloudflareView, { change }: AskedThere, clock: Clock): Html | "" {
+  if (change === "log")
+    return html`<div class="panel"><h2 data-first tabindex="-1">What was said of it</h2>${
+      view.said.length === 0
+        ? html`<p>Nothing, since the agent started.</p>`
+        : html`<ul class="lines">${view.said.map(({ at, line }) => html`<li><time>${clock(at, true)}</time> ${quoted(line)}</li>`)}</ul>`
+    }<p class="do"><a class="b" href="${route(ROUTER)}">Close</a></p></div>`;
+  if (change === "remove" && view.made !== null)
+    return html`<form class="panel" data-cloudflare aria-labelledby="remove-title"><h2 id="remove-title" data-first tabindex="-1">Remove Cloudflare?</h2>
 <p>What it did is brought here first, once its jobs ended. Then its program, its computer and its keys there are deleted. The keys themselves go on working until you end them at GitHub and at each cloud.</p>
 <p class="do"><button class="b red" name="remove" data-go="/router">Remove it</button> <a class="b" href="${route(ROUTER)}">Keep it</a></p><p class="said" id="remove-said" role="status"></p></form>`;
-    return "";
-  };
-  return html`<div data-part="doing" class="standby doing">${asks()}</div>`;
+  return "";
 }
 
 /** What is at the right of its name, beside handing the pushes over: each but what is open. */
 export function buttonsThere({ made, work }: CloudflareView, { change }: AskedThere): Html[] {
-  const open = work === null ? change : undefined;
+  // What goes on is shown in the place of what is asked.
+  const open = work?.ended === null ? undefined : change;
   return [
     ...(open === "log" ? [] : [html`<a class="b" href="${route(ROUTER, { do: "log" })}">Show its log</a>`]),
     ...(open === "remove" || made === null
@@ -251,29 +250,34 @@ export function olderThere({ made, work, starts }: CloudflareView, version: stri
   return html`<form data-cloudflare class="older"><p>${why} <button class="b solid" name="update">${words}</button></p><p class="said" id="older-said" role="status"></p></form>`;
 }
 
-/** The keys that it has there, a row each, with the panel of the one being replaced or removed. */
+/**
+ * The keys that it has there, a row each, with the panel of the one being replaced or removed. `isFree`: whether nothing else is
+ * being changed, so that they can be.
+ */
 export function keysThere(
   view: CloudflareView,
   router: RouterView,
   { there, change }: AskedThere,
-  { now, clock }: { now: number; clock: Clock },
+  { now, clock, isFree }: { now: number; clock: Clock; isFree: boolean },
 ): Html {
   const { keys, standby, hears, missing } = router;
-  if (standby === null || view.made === null) return html`<div data-part="there" hidden></div>`;
+  // One on a machine has that one's own sign-ins, whatever is set up on Cloudflare too.
+  if (standby === null || standby.machine !== null || view.made === null)
+    return html`<div data-part="there" hidden></div>`;
   if (keys == null)
     return html`<div data-part="there" class="keys"><p class="quiet">Which keys it has isn't known: a Towerline before 0.33.0 sent them. Once it is brought up to date, they are listed here.</p></div>`;
   const on = [GITHUB, ...view.clouds];
   const all = CLOUD_NAMES.filter((cloud) => on.includes(cloud) || keys.some((key) => key.cloud === cloud));
-  const asked = all.find(
-    (cloud) => cloud === there && view.work?.ended !== null && (change !== "replace" || on.includes(cloud)),
-  );
+  const asked = all.find((cloud) => cloud === there && isFree && (change !== "replace" || on.includes(cloud)));
   const kept = (cloud: string) => keys.find((key) => key.cloud === cloud);
   const act = (words: string, cloud: string, what: string) =>
     html`<a class="act" href="${route(ROUTER, { there: cloud, do: what })}" aria-label="${words} the ${keyOf(cloud)} there">${words}</a>`;
   const acts = (cloud: string, isThere: boolean): Part =>
-    !isThere
-      ? act("Add", cloud, "replace")
-      : html`${on.includes(cloud) ? html`${act("Replace", cloud, "replace")} ` : ""}${cloud === GITHUB ? "" : act("Remove", cloud, "remove")}`;
+    !isFree
+      ? ""
+      : !isThere
+        ? act("Add", cloud, "replace")
+        : html`${on.includes(cloud) ? html`${act("Replace", cloud, "replace")} ` : ""}${cloud === GITHUB ? "" : act("Remove", cloud, "remove")}`;
   const how = (cloud: string): Part => {
     const its = kept(cloud);
     if (its === undefined)

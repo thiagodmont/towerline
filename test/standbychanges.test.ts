@@ -103,7 +103,12 @@ describe("a standby on one of a router's machines", () => {
     expect(() => its.begin({ what: "use", on: null })).toThrow("something is being changed already");
     await ended();
     expect(its.view()).toEqual({
-      ...{ what: "add", on: "phone", since: expect.any(Number), ended: { ok: true, why: null } },
+      ...{
+        what: "add",
+        on: "phone",
+        since: expect.any(Number),
+        ended: { ok: true, why: null, at: expect.any(Number) },
+      },
       lines: [
         "Waiting for phone to begin…",
         `✓ phone hosts it, at ${AT}`,
@@ -112,8 +117,13 @@ describe("a standby on one of a router's machines", () => {
         "`towerline router` says how it is. `router pause` has it take over no more, and `router remove phone` deletes it",
       ],
     });
-    its.seen();
+    // Whoever read of one before that is late: this one is shown still.
+    const since = its.view()?.since as number;
+    its.seen(since - 1);
+    expect(its.view()?.since).toBe(since);
+    its.seen(since);
     expect(its.view()).toBeNull();
+    its.seen(since);
   });
 
   it("isn't asked for when it would hear no push, or another machine hosts one", async () => {
@@ -202,7 +212,7 @@ describe("a standby on one of a router's machines", () => {
   it("isn't there yet while that machine says nothing, or why it can't: it goes on trying", async () => {
     begins = false;
     expect(await does("add", "phone")).toEqual({
-      ...{ ok: false, why: null },
+      ...{ ok: false, why: null, at: expect.any(Number) },
       lines: [
         "Waiting for phone to begin…",
         "It isn't there yet: it wasn't heard yet",
@@ -219,7 +229,7 @@ describe("a standby on one of a router's machines", () => {
     const [web, api] = [routed.hears[0] as (typeof routed.hears)[0], { project: "api", repo: "x", why: "not enough" }];
     view = { hears: [], missing: [{ ...api, project: "web" }, api] };
     expect(await does("add", "phone")).toEqual({
-      ...{ ok: false, why: null },
+      ...{ ok: false, why: null, at: expect.any(Number) },
       lines: [
         ...["Waiting for phone to begin…", `✓ phone hosts it, at ${AT}`, "Trying its sign-ins…"],
         "It hears no push, so it takes over nothing: phone's sign-in to GitHub isn't enough for it (`gh auth login` there)",
@@ -285,7 +295,7 @@ describe("changing over between two standbys", () => {
     its.begin({ what: "use", on: "phone" });
     await until("it to wait", () => asked > 5);
     await its.stop();
-    expect(its.view()?.ended).toEqual({ ok: false, why: "stopped" });
+    expect(its.view()?.ended).toEqual({ ok: false, why: "stopped", at: expect.any(Number) });
     const same = { ...CLOUDFLARE, paused: false };
     expect(readStarter(p.starter)).toMatchObject(same);
 
@@ -470,7 +480,7 @@ describe("a change that goes on in the agent", () => {
     its.begin({ what: "add", on: "phone" });
     await until("it to wait", () => (its.view()?.lines.length ?? 0) > 0);
     await its.close();
-    expect(its.view()?.ended).toEqual({ ok: false, why: "the agent stopped" });
+    expect(its.view()?.ended).toEqual({ ok: false, why: "the agent stopped", at: expect.any(Number) });
     // The next one goes on with it.
     expect(hosted.state?.machine).toBe(PHONE);
     expect(() => its.begin({ what: "add", on: "phone" })).toThrow("the agent stopped");

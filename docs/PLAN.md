@@ -125,7 +125,7 @@ here, in the code or on a card, is the section of that name: this list says whic
   › On the dashboard
 - [router-page](plan/router-page.md): before you change the dashboard's Router page.
   › What it has · › Handing the pushes over · › Choosing who routes · › The standby on Cloudflare, on its page ·
-  › A machine's row · › A cloud's row · › A cloud's key
+  › The standby on a machine · › A machine's row · › A cloud's row · › A cloud's key
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
   `menubar/`.
   › The command line · › The dashboard · › The menu bar · › The standby

@@ -45,7 +45,7 @@ export class Clock {
 }
 
 /** With what it hosts one at `port`, in that place. */
-export function hostsWith(place: Place, { now }: Clock, port: number) {
+export function hostsWith(place: Pick<Place, "root" | "gitconfig">, { now }: Clock, port: number) {
   const bin = join(place.root, "bin");
   mkdirSync(bin, { recursive: true });
   // No cloud's program is there, but one that fails.

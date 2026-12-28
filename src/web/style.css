@@ -1885,6 +1885,52 @@ details ul {
   font-weight: 400;
 }
 
+/* The machines that could host the standby, a line each. */
+.hosts {
+  margin: 16px 0 18px;
+}
+
+.hosts li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  min-height: 60px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+
+.hosts li:last-child {
+  border-bottom: 1px solid var(--rule);
+}
+
+.hosts form,
+.hosts li > .quiet {
+  margin-left: auto;
+}
+
+.hosts form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.hosts form .said {
+  order: -1;
+}
+
+.panel.changes > p {
+  max-width: 80ch;
+  margin-top: 10px;
+}
+
+.standby > dl .act {
+  margin-left: 14px;
+}
+
 [data-part="who"] .quiet {
   font-weight: 400;
 }
@@ -2378,6 +2424,7 @@ fieldset {
   margin-top: 8px;
 }
 
+[data-part="who"] > .do,
 .standby .panel > .do,
 .panel.changes > .do {
   display: flex;

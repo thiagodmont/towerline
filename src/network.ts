@@ -31,7 +31,15 @@ import {
   saidIn,
 } from "./link.ts";
 import type { Ask, GivenJob, RunnersWork } from "./machine.ts";
-import { type About, type MachineChange, Machines, type MachinesView, type MachineView, viewOf } from "./machines.ts";
+import {
+  type About,
+  type MachineChange,
+  Machines,
+  type MachinesView,
+  type MachineView,
+  viewOf,
+  whyNotHost,
+} from "./machines.ts";
 import type { Job } from "./model.ts";
 import type { Paths } from "./paths.ts";
 import { type PushedCommit, type PushedJobs, type PushedList, readPushedCommit, readPushedList } from "./pushed.ts";
@@ -44,7 +52,6 @@ import type { StandbyLink, StandbyLinkOptions, StandbyState } from "./standbylin
 import { Strangers } from "./strangers.ts";
 import { tailscaleName } from "./tailnames.ts";
 import { type There, toldTo } from "./toldstandby.ts";
-import { VERSION } from "./version.ts";
 
 const GONE = "this machine doesn't have that address now (`towerline config set listen` finds those it has)";
 
@@ -608,6 +615,11 @@ export class Network {
     if (its !== undefined) this.#work.told(its.name);
   }
 
+  /** What this router says to all of its machines changed: each hears it at once. */
+  tells(): void {
+    for (const { name } of this.machines()) this.#work.told(name);
+  }
+
   /** Throws when that machine hosts this router's standby: what it is asked to be would leave it none, unsaid. */
   #isNoHost(name: string, what: string): void {
     const { machine } = this.#hosted?.state ?? {};
@@ -1081,16 +1093,6 @@ export class Network {
   async stop(): Promise<void> {
     await Promise.all([this.#unlisten(), this.#unlink(), this.#hosting?.stop()]);
   }
-}
-
-/** Why a machine can't host its router's standby now; nothing when it can. */
-export function whyNotHost({ name, connected, version, projects }: MachineView): string | undefined {
-  if (!connected) return `${name} isn't connected now`;
-  if (version !== VERSION)
-    return `${name} has Towerline ${version ?? "of another version"}, and this machine ${VERSION}: both are to have the same`;
-  if (projects != null)
-    return `${name} may run only some projects, and a standby hears of all: \`towerline machines limit ${name} --off\` first`;
-  return undefined;
 }
 
 /** How this machine is with the others, a line each. */

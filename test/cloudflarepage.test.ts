@@ -70,6 +70,29 @@ describe("the page that sets a standby up on Cloudflare", () => {
     }
   });
 
+  it("is there beside a standby on a machine, which stays the one in use", () => {
+    const its = routed.standby as NonNullable<RouterView["standby"]>;
+    const place = (machine: string | null, inUse: boolean) => ({ machine, inUse, isThere: true, why: null });
+    const onMini: RouterView = { ...routed, standby: { ...its, machine: "mini" }, places: [place("mini", true)] };
+    const text = page({ ...found, isReady: true }, undefined, onMini);
+    expect(text).not.toContain(" hidden");
+    expect(words(text)).toContain(
+      "It can take over while this machine is away in place of mini, in your own Cloudflare",
+    );
+    const made = part(text, "made");
+    expect(words(made)).toContain("mini is your standby still, until you change over on the Router page.");
+    expect(made).toContain('<button class="b solid" name="send">Set it up</button>');
+    const first = page({ ...found, isReady: true });
+    expect(words(first)).toContain("It takes over while this machine is away, in your own Cloudflare account.");
+    expect(words(first)).not.toContain("standby still");
+    // One that is set up there is changed on the Router page, in use or not.
+    for (const there of [routed, { ...onMini, places: [place("mini", true), place(null, false)] }]) {
+      const done = page(found, undefined, there);
+      expect(words(part(done, "work"))).toBe("This machine has a standby there already. To the Router page");
+      expect(done.match(/class="step[^"]*" hidden/g)).toHaveLength(6);
+    }
+  });
+
   it("says what is to be done to sign in, and which account it goes to", () => {
     const says = (account: AccountView | null) => part(page({ account }), "account");
     for (const account of [null, { is: "asking" } as const])
@@ -179,16 +202,19 @@ describe("the page that sets a standby up on Cloudflare", () => {
     expect(goes.match(/<(section|form)[^>]* hidden>/g)?.length).toBe(6);
     expect(words(part(goes, "work"))).toContain("Setting it up… Sending it… it says &lt;script&gt;");
     expect(goes).toContain('<button class="b" name="stop" data-soon>Stop</button>');
-    const well = part(page({ ...found, ...work("set-up", { ended: { ok: true, why: null } }) }), "work");
+    const well = part(page({ ...found, ...work("set-up", { ended: { ok: true, why: null, at: now } }) }), "work");
     expect(words(well)).toContain("It is ready");
     expect(well).toContain('<button class="b solid" name="seen" data-go="/router">To the Router page</button>');
-    const not = part(page({ ...found, ...work("set-up", { ended: { ok: false, why: "`npm` says <no>" } }) }), "work");
+    const not = part(
+      page({ ...found, ...work("set-up", { ended: { ok: false, why: "`npm` says <no>", at: now } }) }),
+      "work",
+    );
     expect(words(not)).toContain("It isn't set up yet");
     expect(not).toContain('<p class="why bad"><code>npm</code> says &lt;no&gt;</p>');
     expect(not).toContain('<button class="b" name="seen">Back to the keys</button>');
     // One that is there already is changed on the Router page.
     const there = page({}, undefined, routed);
-    expect(words(part(there, "work"))).toContain("This machine has a standby already. To the Router page");
+    expect(words(part(there, "work"))).toContain("This machine has a standby there already. To the Router page");
     expect(there.match(/<(section|form)[^>]* hidden>/g)?.length).toBe(6);
   });
 });
@@ -219,7 +245,7 @@ describe("a standby on Cloudflare, on the Router page", () => {
     expect(who({})).toContain('<a class="b" href="#/router?do=remove">Remove…</a>');
     // Not while one is being made, or deleted.
     expect(words(who(work("set-up")))).toEndWith("Nothing takes over while it is away now.");
-    expect(who(work("set-up", { ended: { ok: false, why: "no" } }))).toContain("Go on</a>");
+    expect(who(work("set-up", { ended: { ok: false, why: "no", at: now } }))).toContain("Go on</a>");
     // Its keys are asked for where it is set up.
     expect(page({}, {}, { standby: null })).toContain('<div data-part="there" hidden></div>');
     // On a page that changes nothing, the terminal does.
@@ -332,7 +358,7 @@ describe("a standby on Cloudflare, on the Router page", () => {
   it("says how it goes, with what each key is called", () => {
     const title = (what: Doing, more: Partial<WorkView> = {}) =>
       words(/<h2 id="work-title".*?<\/h2>/.exec(doing(work(what, more)))?.[0] ?? "");
-    const ended = (ok: boolean) => ({ ended: { ok, why: null } });
+    const ended = (ok: boolean) => ({ ended: { ok, why: null, at: now } });
     expect(title("replace", { cloud: "instabox" })).toBe("Putting the Instabox key there…");
     expect(title("replace", { cloud: "github", ...ended(true) })).toBe("The GitHub token is there");
     expect(title("remove-key", { cloud: "boat", ...ended(false) })).toBe("The Boat key is there still");
@@ -418,8 +444,8 @@ describe("the standby on Cloudflare, as the dashboard is asked to change it", ()
       ["remove-key", { cloud: "boat" }, ["removeKey", "boat"]],
       ["remove", {}, ["remove", false]],
       ["remove", { force: true }, ["remove", true]],
-      ["stop", {}, ["stop"]],
-      ["seen", {}, ["seen"]],
+      ["stop", { since: 5 }, ["stop", 5]],
+      ["seen", { since: 5 }, ["seen", 5]],
       ["close", {}, ["forget"]],
     ] as [string, unknown, unknown[]][]) {
       expect(await post(what, body)).toEqual([200, "{}"]);
@@ -448,6 +474,8 @@ describe("the standby on Cloudflare, as the dashboard is asked to change it", ()
       ["look", { account: "../a" }],
       ["send", { account: "acme" }],
       ["remove", { force: "yes" }],
+      ["stop", {}],
+      ["seen", { since: "5" }],
       ["token", { key: { [SECRET]: 1 } }],
     ] as [string, unknown][]) {
       const [status, text] = await post(what, given);

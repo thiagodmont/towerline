@@ -944,6 +944,59 @@ describe("a router's beats", () => {
     await Promise.all([all[1], other].map(({ server }) => server.stop(true)));
   });
 
+  it("say at once that what its machines hear of its standby is another, once each time it is known", async () => {
+    at();
+    const heard: string[] = [];
+    let repositories: object[] = [{ project: "web", repo: REPO, watch: {}, heads: {} }];
+    const its = starts({
+      standsFor: async () => ({ repositories }) as unknown as StandsFor,
+      onThere: () => {
+        const { there } = its;
+        heard.push(typeof there === "object" ? `${there.repositories.length}${there.lent ? " lent" : ""}` : `${there}`);
+      },
+    });
+    // Its user may have this machine away from the moment on that it is said to be ready.
+    await its.asks();
+    expect(heard).toEqual(["1"]);
+    await its.asks();
+    await its.asks();
+    expect(heard).toEqual(["1"]);
+    repositories = [...repositories, { project: "api", repo: OTHER, watch: {}, heads: {} }];
+    await its.asks();
+    at({ lent: 5 });
+    await its.asks();
+    at({ paused: true });
+    await its.asks();
+    expect(heard).toEqual(["1", "2", "2 lent", "undefined"]);
+    // One that can't be asked isn't known, and nobody hears that.
+    at({ address: "http://127.0.0.1:1" });
+    await its.asks();
+    expect([its.there, heard.length]).toEqual(["unknown", 4]);
+  });
+
+  it("say so too once the pushes are this router's again, which is when all that the standby dealt with is known", async () => {
+    at();
+    const heard: (boolean | string)[] = [];
+    let knows = () => {};
+    told.answers = [{ yours: false, round: 1, standby: { since: 5, jobs: { running: 1, waiting: 0 } } }];
+    const repositories = [{ project: "web", repo: REPO, watch: {}, heads: {} }];
+    const its = starts({
+      standsFor: async () => ({ repositories }) as unknown as StandsFor,
+      // A beat of its own would say so as well, later.
+      pace: 1,
+      adopt: () => new Promise<void>((resolve) => void (knows = resolve)),
+      onThere: () => void heard.push(typeof its.there === "object" ? its.there.lent : `${its.there}`),
+    });
+    await its.asks();
+    expect(heard).toEqual([true]);
+    told.answers = [{ round: 2 }];
+    await its.asks();
+    expect(heard).toEqual([true]);
+    knows();
+    await until("that to be said", () => heard.length > 1);
+    expect([heard, told.beats.length]).toEqual([[true, false], 3]);
+  });
+
   it("don't say to another starter that they have what the one before gave", async () => {
     at();
     told.parcels = { w1: "{}" };

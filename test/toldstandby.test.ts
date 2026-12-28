@@ -317,10 +317,17 @@ describe("a machine that asks its router", () => {
     let standby: { told: ToldStandby; lent: boolean } | "unknown" | undefined;
     let meanwhile = () => {};
     const names: string[] = [];
+    const looked: string[] = [];
+    let wakes = () => {};
+    let job: object | undefined;
     const next = async (name: string, _ask: Ask, over: AbortSignal | undefined) => {
       names.push(name);
-      if (over !== undefined) await new Promise((resolve) => over.addEventListener("abort", resolve));
-      return undefined;
+      if (over === undefined) return undefined;
+      await new Promise<unknown>((resolve) => {
+        over.addEventListener("abort", resolve);
+        wakes = () => resolve(undefined);
+      });
+      return job;
     };
     const certificate = makeCertificate();
     const server = serveRunners({
@@ -328,7 +335,8 @@ describe("a machine that asks its router", () => {
       ...{ work: { next } as unknown as RunnersWork, push: () => true, pushed: {} as PushedJobs, say: () => {} },
       ...{ own: () => "mac", router: () => ({ name: "mac", about }), strangers: new Strangers(() => {}) },
       ...{ byName: new ByName(() => ""), codeFor: async () => undefined },
-      standby: async () => {
+      standby: async (name) => {
+        looked.push(name);
         meanwhile();
         return standby;
       },
@@ -358,6 +366,30 @@ describe("a machine that asks its router", () => {
       standby = { told, lent: true };
       expect(await asks({ standby: told.id, lent: false })).toEqual({ standby: undefined, lent: true });
       expect(await asks({ standby: told.id, lent: true })).toBe("waits");
+      // Another by the time that the wait ended: it hears of that one with this answer, and not only once it asks again.
+      const other = { ...told, id: "f".repeat(told.id.length) };
+      const woken = async (has: object, becomes: typeof standby, more = () => {}) => {
+        const [asked, before] = [asks(has), names.length];
+        await until("it to wait", () => names.length > before);
+        standby = becomes;
+        more();
+        wakes();
+        return asked;
+      };
+      expect(await woken({ standby: told.id, lent: true }, { told: other, lent: true })).toEqual({
+        standby: other,
+        lent: true,
+      });
+      expect(await woken({ standby: other.id, lent: true }, { told: other, lent: false })).toEqual({
+        standby: undefined,
+        lent: undefined,
+      });
+      expect(await woken({ standby: other.id, lent: false }, undefined)).toEqual({ standby: null, lent: undefined });
+      // With a job it is answered at once.
+      job = { id: "j1" };
+      expect(await woken({ standby: "" }, { told, lent: false })).toEqual({ standby: undefined, lent: undefined });
+      job = undefined;
+      standby = { told, lent: true };
       // One that doesn't ask it, or is from before this, hears nothing of it.
       expect([await asks({}), await asks({ standby: true })]).toEqual(["waits", "waits"]);
       // Nothing is known of it yet: what the machine has holds.
@@ -372,6 +404,15 @@ describe("a machine that asks its router", () => {
       meanwhile = () => void machines.change("phone", { name: "pixel" });
       expect(await asks({ standby: told.id })).toBe("waits");
       expect(names).toEqual(["pixel"]);
+      meanwhile = () => {};
+      // And while it waited: which standby it has is looked up by the name that it has by then.
+      await woken({ standby: told.id, lent: true }, { told, lent: true }, () =>
+        machines.change("pixel", { name: "tab" }),
+      );
+      expect(looked.at(-1)).toBe("tab");
+      machines.change("tab", { name: "pixel" });
+      names.length = 0;
+      expect(await asks({ standby: told.id, lent: true })).toBe("waits");
       meanwhile = () => void machines.remove("pixel");
       expect(await asks({ standby: told.id })).toEqual({ standby: undefined, lent: undefined });
       expect(names).toEqual(["pixel"]);

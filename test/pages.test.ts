@@ -1138,15 +1138,21 @@ describe("the Router page", () => {
     expect(page([mac], bare)).toContain('<h2 id="standby-title">Standby <span></span></h2>');
     expect(page([mac], bare)).toContain("<dl></dl>");
     expect(part({ address: null }).at(-1)).toBe("12 s ago");
-    // On another machine, its sign-in to GitHub is that machine's own, and nothing of what is on Cloudflare is said.
+    // On another machine, its sign-in to GitHub is that machine's own, and the one on Cloudflare is only there too.
     const there = { machine: "phone", address: "https://192.168.1.10:7433", tokenEnds: now + 6 * 24 * H };
-    const cloudflare = { can: true, made: { version: "0.1.0", isThis: false, starts: true } } as unknown as never;
-    const onPhone = page([mac], standby(there, {}, { cloudflare }));
+    const made = { version: "0.1.0", isThis: false, starts: true };
+    const cloudflare = { made, work: null, said: [] } as unknown as never;
+    const places = [
+      { machine: "phone", inUse: true, isThere: true, why: null },
+      { machine: null, inUse: false, isThere: true, why: null },
+    ];
+    const onPhone = page([mac], standby(there, { places }, { cloudflare }));
     expect(read(onPhone, '<section class="routing standby"').slice(0, 2)).toEqual([
       ...["phone", "your standby, ready with Towerline 0.32.0"],
     ]);
     expect(part(there).slice(-2)).toEqual(["Its GitHub token", "ends in 6 d: renew it on phone"]);
-    for (const its of ["towerline router add cloudflare", "Cloudflare", "Update"])
+    expect(onPhone).toContain("<dd>Cloudflare, which takes over nothing</dd>");
+    for (const its of ["towerline router add cloudflare", "Update"])
       expect([its, onPhone.includes(its)]).toEqual([its, false]);
     expect(part({ tokenEnds: now + 6 * 24 * H }).slice(-4)).toEqual([
       ...["Its GitHub token", "ends in 6 d: make another, and", "towerline router add cloudflare", "takes it"],
