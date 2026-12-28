@@ -46,7 +46,8 @@ export interface Heard {
 
 /** What a standby knows of the router it stands in for: `standby.json` in its folder makes its agent one. */
 export interface StandsFor extends Pick<Config, "most" | "size"> {
-  router: Machine;
+  /** `asks`: as one of the others', while the router has it route for it and runs jobs itself (docs/plan/cloud-router.md). */
+  router: Machine & Pick<OtherMachine, "asks">;
   machines: OtherMachine[];
   /** The router's cloud targets: `most` and `size` are how it limits them, when it does. */
   targets: string[];
@@ -143,14 +144,17 @@ function each<T>(name: string, said: unknown, most: number, parse: (one: unknown
   return all;
 }
 
+/** What a starter knows a machine by, when it says one. */
+const isAsks = (value: unknown): value is string | undefined =>
+  value === undefined || (typeof value === "string" && /^[0-9a-f]{32}$/.test(value));
+
 function parseOther(value: unknown): OtherMachine | string {
   const machine = parseMachine(value);
   if (typeof machine === "string") return machine;
   const { projects = null, asks, paused, most } = value as Record<string, unknown>;
   if (projects !== null && !(Array.isArray(projects) && projects.every((repo) => typeof repo === "string")))
     return `\`${machine.name}\`: \`projects\` is a list of repositories' addresses`;
-  if (asks !== undefined && !(typeof asks === "string" && /^[0-9a-f]{32}$/.test(asks)))
-    return `\`${machine.name}\`: \`asks\` is what its starter knows it by`;
+  if (!isAsks(asks)) return `\`${machine.name}\`: \`asks\` is what its starter knows it by`;
   if (paused !== undefined && paused !== true) return `\`${machine.name}\`: \`paused\` is true, or not there`;
   if (most !== undefined && !(Number.isSafeInteger(most) && (most as number) >= 1))
     return `\`${machine.name}\`: \`most\` is a number of slots`;
@@ -167,6 +171,8 @@ export function parseStandsFor(value: unknown): StandsFor | string {
   if (!isObject(value)) return "it isn't an object";
   const router = parseMachine(value.router);
   if (typeof router === "string") return `\`router\`: ${router}`;
+  const { asks } = value.router as Record<string, unknown>;
+  if (!isAsks(asks)) return "`router`: `asks` is what its starter knows it by";
   const machines = each("machines", value.machines, MOST_MACHINES, parseOther);
   if (typeof machines === "string") return machines;
   const repositories = each("repositories", value.repositories, MOST_REPOSITORIES, parseHeard);
@@ -175,7 +181,13 @@ export function parseStandsFor(value: unknown): StandsFor | string {
   const isTarget = (name: unknown) => typeof name === "string" && /^[a-z0-9-]{1,32}$/.test(name);
   if (!Array.isArray(targets) || targets.length > MOST_TARGETS || !targets.every(isTarget))
     return "`targets` is a list of cloud targets' names";
-  return { router, machines, targets: [...new Set(targets as string[])], ...limitsOf(value), repositories };
+  return {
+    router: { ...router, ...(asks === undefined ? {} : { asks }) },
+    machines,
+    targets: [...new Set(targets as string[])],
+    ...limitsOf(value),
+    repositories,
+  };
 }
 
 /** Whom the agent of this folder stands in for (`Paths.standby`): no one, unless the file is there. Throws when it can't be read. */
@@ -197,8 +209,8 @@ export function readStandsFor(file: string): StandsFor | undefined {
   return said;
 }
 
-/** The router's other machines as its own list has them, none of them there. */
-export function machinesAway({ machines }: StandsFor, version: string): MachineView[] {
+/** Machines of a router's as its own list has them, none of them there. */
+export function machinesAway(machines: readonly OtherMachine[], version: string): MachineView[] {
   return machines.map(({ name, system, arch, slots, containers, labels, projects, paused = false, most = null }) => ({
     ...{ name, system, arch, slots, containers, labels, projects, version },
     role: { router: false, runner: true },

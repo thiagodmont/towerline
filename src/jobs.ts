@@ -283,12 +283,15 @@ export function platformOf(key: string, settings: Settings, options: Options, sy
   return containerOf(options, jobRouting(settings.routing, key), sys) === undefined ? sys.platform : "linux";
 }
 
+const localAway = (known: readonly KnownTarget[] | undefined) => known?.find((k) => k.name === LOCAL)?.away;
+const isLocalAway = (known: readonly KnownTarget[] | undefined): boolean => localAway(known) !== undefined;
+
 /**
  * The machine that `local` is, for the jobs of a run: this one, or on a standby the router's own, whose system and
  * processor say which jobs it may run (docs/plan/standby.md › What it runs).
  */
 export function localAs(sys: System, known: readonly KnownTarget[] | undefined): System {
-  const away = known?.find((k) => k.name === LOCAL)?.away;
+  const away = localAway(known);
   if (away === undefined) return sys;
   return { ...sys, platform: away.system === "macos" ? "darwin" : away.system, arch: away.arch };
 }
@@ -318,7 +321,7 @@ async function containerPlaces(
 
 /** Why `local` can make no container for a job, or nothing when it can: a router that is away, as it said last. */
 async function noContainersOn(sys: System, known: readonly KnownTarget[] | undefined): Promise<string | undefined> {
-  const away = known?.find((k) => k.name === LOCAL)?.away;
+  const away = localAway(known);
   if (away === undefined) return noContainers(sys);
   return away.containers ? undefined : `${away.name}, which it would wait for, can't make one`;
 }
@@ -1390,6 +1393,7 @@ async function queueJob(
     {
       ...placed(run.options, routing, run.sys),
       ...options,
+      ...(isLocalAway(run.known) ? { localAway: true } : {}),
       stopped,
       siblings: run.siblings,
       ...(run.id === undefined ? {} : { run: run.id }),
@@ -1482,12 +1486,12 @@ async function runCommandJob(
         : contained(container, { command: key }, routing, file, run)),
       targets: places,
       // For another machine, where `towerline steps` reads the command from the commit's settings.
-      ...(places.includes(MACHINE)
+      ...(places.includes(MACHINE) || isLocalAway(run.known)
         ? {
             steps: {
               request: {
                 spec: { command: key },
-                runsOn: runsOn as string[],
+                runsOn: runsOn === undefined ? [] : [...runsOn],
                 command: true,
                 ...(container === undefined ? {} : { container }),
                 ...(pushed ? { pushed: true } : {}),

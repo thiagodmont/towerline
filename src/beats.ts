@@ -11,7 +11,7 @@ import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./s
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
-import type { There } from "./toldstandby.ts";
+import { ownId, type There } from "./toldstandby.ts";
 import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.ts";
 
 /*
@@ -28,6 +28,8 @@ export interface StarterAt {
   paused: boolean;
   /** Since when this router lends it its pushes though it is there (ms since 1970), until it takes them back. */
   lent?: number;
+  /** Whether this router goes on running jobs meanwhile, which its standby gives it (docs/plan/cloud-router.md). */
+  works?: true;
   /** Which keys of Celesto's the standby was given (`hashOfKey`): what it says it asked for with another isn't its own. */
   celesto?: readonly string[];
 }
@@ -76,15 +78,18 @@ export function readStarter(file: string): StarterAt | undefined {
 
 /** Keeps in `file` whether its standby is to take over: said to the starter with the next beat. A paused one is lent nothing. */
 export function pauses(file: string, paused: boolean): void {
-  const { lent, ...at } = starterIn(file);
-  writeSecret(file, `${JSON.stringify({ ...at, paused, ...(paused ? {} : { lent }) })}\n`);
+  const { lent, works, ...at } = starterIn(file);
+  writeSecret(file, `${JSON.stringify({ ...at, paused, ...(paused ? {} : { lent, works }) })}\n`);
 }
 
-/** Keeps in `file` that the pushes are lent to its standby since then, or are this router's again: said with the next beat. */
-export function lends(file: string, since: number | undefined): void {
-  const at = starterIn(file);
+/**
+ * Keeps in `file` that the pushes are lent to its standby since then, or are this router's again: said with the next beat. `works`:
+ * whether that one gives this router jobs meanwhile.
+ */
+export function lends(file: string, since: number | undefined, works = false): void {
+  const { works: _, ...at } = starterIn(file);
   if (since !== undefined && at.paused) throw new Error(PAUSED);
-  writeSecret(file, `${JSON.stringify({ ...at, lent: since })}\n`);
+  writeSecret(file, `${JSON.stringify({ ...at, lent: since, ...(works ? { works } : {}) })}\n`);
 }
 
 function starterIn(file: string): StarterAt {
@@ -103,7 +108,7 @@ function parseStarter(text: string): StarterAt | string {
   } catch {
     return "it isn't JSON";
   }
-  const { address, key, paused = false, lent, celesto } = Object(value) as Record<string, unknown>;
+  const { address, key, paused = false, lent, works, celesto } = Object(value) as Record<string, unknown>;
   const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : undefined;
   // Its key goes with each request: over nothing that others can read.
   const here = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
@@ -112,11 +117,12 @@ function parseStarter(text: string): StarterAt | string {
   if (typeof key !== "string" || !/^[\w-]{32,200}$/.test(key)) return "`key` is what the starter knows this router by";
   if (typeof paused !== "boolean") return "`paused` is true or false";
   if (lent !== undefined && !Number.isSafeInteger(lent)) return "`lent` says since when the pushes are its standby's";
+  if (works !== undefined && works !== true) return "`works` is true, or not there";
   if (celesto !== undefined && !(Array.isArray(celesto) && celesto.every((hash) => typeof hash === "string")))
     return "`celesto` says which keys its standby was given";
   return {
     ...{ address: url.origin, key, paused },
-    ...(lent === undefined ? {} : { lent: lent as number }),
+    ...(lent === undefined ? {} : { lent: lent as number, ...(works === true ? { works } : {}) }),
     ...(celesto === undefined ? {} : { celesto }),
   };
 }
@@ -134,13 +140,15 @@ export interface AboutRouter {
   seen: Readonly<Record<string, string>>;
   /** What the starter knows one of the others by, when it asks a standby for jobs too (`Machines.standbyId`). */
   asks?: (name: string) => string | undefined;
+  /** The same for this machine itself, while it has jobs of its standby's, or is to have some. */
+  own?: string | undefined;
   /** Hears what no standby can stand in for, and why. */
   left?: (what: string) => void;
 }
 
 /** What a standby would need to know of this router. What it couldn't read is left out, so that the rest goes on. */
 export function standsForOf(about: AboutRouter): StandsFor {
-  const { machines, containers, targets, limits, watched, seen, asks = () => undefined, left = () => {} } = about;
+  const { machines, containers, targets, limits, watched, seen, own, asks = () => undefined, left = () => {} } = about;
   const [router, ...others] = machines.map((its) => ({
     its,
     machine: parseMachine({
@@ -159,7 +167,7 @@ export function standsForOf(about: AboutRouter): StandsFor {
     else repositories.push(heard);
   }
   return {
-    router: router.machine,
+    router: { ...router.machine, ...(own === undefined ? {} : { asks: own }) },
     // One that never said what it is runs nothing.
     machines: others.flatMap(({ machine, its }) => {
       if (typeof machine === "string") return [];
@@ -325,6 +333,8 @@ export interface StandbyView {
   /** Since when this machine lends it its pushes, as its user asked, or null; and whether its starter knows of that at all. */
   lent: number | null;
   lends: boolean;
+  /** Whether this machine goes on running jobs while they are lent, which that one gives it. */
+  works: boolean;
   /** When the starter answered last (ms since 1970), or null: not since this agent started. */
   heard: number | null;
   /** Why the last beat wasn't answered, or null when it was. */
@@ -483,6 +493,16 @@ export class Beats {
     return { address: at.address, key: at.key, repositories: told, lent: !this.takes };
   }
 
+  /** Whether its standby gives this router jobs while it has the pushes, as its user asked. */
+  get works(): boolean {
+    return this.#lent !== undefined && this.#at?.works === true;
+  }
+
+  /** What its starter knows this router by as one of its machines: none, with no starter. */
+  get own(): string | undefined {
+    return this.#at === undefined ? undefined : ownId(this.#at.key);
+  }
+
   /** What there is to say of its standby: none, when none was set up. */
   view(): StandbyView | null {
     if (this.#holding === undefined) return null;
@@ -492,6 +512,7 @@ export class Beats {
       paused: this.#at?.paused === true,
       lent: this.#lent ?? null,
       lends: this.#last?.turn !== undefined,
+      works: this.works,
       heard: this.#heard ?? null,
       wrong: this.#wrong ?? null,
       stands:

@@ -5,9 +5,9 @@ import { dispatchInputs, githubOf, labelsOf, statusOf, strategyOf } from "./cont
 import { condition, ExpressionFailure, evaluate, type Scope, truthy, type Value, valueOf } from "./expressions.ts";
 import { labelsNamed, lacking } from "./labels.ts";
 import type { GivenJob } from "./machine.ts";
-import { weightAway } from "./model.ts";
+import { badLock, lockList, MAX_LOCKS, weightAway } from "./model.ts";
 import { printable } from "./printable.ts";
-import { commandSystems, jobRouting, MACHINE, queueTargets } from "./routing.ts";
+import { commandSystems, jobRouting, LOCAL, MACHINE, queueTargets } from "./routing.ts";
 import { commitFiles, readSettings, type Settings, watchedBy } from "./settings.ts";
 import type { Heard } from "./standby.ts";
 import type { StepsSpec } from "./steps.ts";
@@ -16,6 +16,7 @@ import { isJobId, Refusal, type RouterSide } from "./worker.ts";
 import {
   blockersOn,
   type Entry,
+  entriesHere,
   entryName,
   field,
   keysOf,
@@ -40,6 +41,8 @@ export interface AskedJob extends Pick<GivenJob, "id" | "name" | "weight" | "com
   branch: string;
   /** How the jobs that it needs ended, and what they gave: the one thing that is believed. */
   needs: Needs;
+  /** On the router itself, the locks that it holds there: this machine's own jobs wait for them too. */
+  locks?: readonly string[];
 }
 
 /** A repository of its router's, as that one told this machine of it: what a standby may ask for is of these. */
@@ -50,6 +53,8 @@ export interface ThisMachine {
   system: string;
   arch: string;
   labels: readonly string[];
+  /** It is the router itself, whose pushes that standby has (docs/plan/cloud-router.md): it runs what goes to `local` there. */
+  isRouter?: boolean;
 }
 
 /** What a machine works with. */
@@ -130,7 +135,7 @@ const isName = (value: unknown): value is string =>
 /** What a standby gave, checked as far as it says itself, or what is wrong with it. */
 export function parseAsked(value: unknown): AskedJob | string {
   if (!isObject(value)) return "a job is said as an object";
-  const { id, name, weight, commit, branch, repo, needs } = value;
+  const { id, name, weight, commit, branch, repo, needs, locks } = value;
   if (typeof id !== "string" || !isJobId(id)) return "a job's `id` is small letters, digits and `-`";
   if (!isName(name)) return "a job's `name` is one of its commit's";
   if (!Number.isSafeInteger(weight) || (weight as number) < 0) return "`weight` is a number of slots";
@@ -138,9 +143,15 @@ export function parseAsked(value: unknown): AskedJob | string {
   if (!isName(branch)) return "`branch` is a branch's name";
   if (typeof repo !== "string") return "`repo` is a repository's address";
   if (!isNeeds(needs)) return "`needs` says how each job that it needs ended";
+  const isLock = (lock: unknown) => typeof lock === "string" && badLock(lock) === undefined;
+  if (locks !== undefined && !(Array.isArray(locks) && locks.length <= MAX_LOCKS && locks.every(isLock)))
+    return `\`locks\` is a list of ${MAX_LOCKS} locks' names at most`;
   // Of each no more than that: a script may have all of them in it (`toJSON(needs)`).
   const its = Object.entries(needs).map(([job, { result, outputs }]) => [job, { result, outputs }]);
-  return { id, name, weight: weight as number, commit, branch, repo, needs: Object.fromEntries(its) as Needs };
+  return {
+    ...{ id, name, weight: weight as number, commit, branch, repo, needs: Object.fromEntries(its) as Needs },
+    ...(locks === undefined ? {} : { locks: lockList(locks as string[]) }),
+  };
 }
 
 /** What its router told this machine of a job's repository, whose branch it watches. Throws when it told it of none. */
@@ -195,10 +206,12 @@ export async function recipeOf(
   if (key === undefined)
     throw new Refusal(`it isn't in \`${set}\`, the set that its commit's settings run for \`${branch}\``);
   const job = all.find((one) => one.key === key)?.job;
-  const routing = jobRouting(settings.routing, key, MACHINE);
-  if (!queueTargets(routing.targets, true).includes(MACHINE))
-    throw new Refusal("its commit's settings keep it from this machine (`targets:`)");
   const its = here();
+  // What `local` is on the standby, for the router itself: where a job may go is asked of it as of itself.
+  const place = its.isRouter === true ? LOCAL : MACHINE;
+  const routing = jobRouting(settings.routing, key, place);
+  if (!queueTargets(routing.targets, true).includes(place))
+    throw new Refusal("its commit's settings keep it from this machine (`targets:`)");
   const lacks = lacking(routing.labels, its.labels);
   if (lacks.length > 0) throw new Refusal(`this machine doesn't have ${labelsNamed(lacks)}, which it needs`);
   if (weight !== weightAway(routing))
@@ -209,15 +222,20 @@ export async function recipeOf(
   if (job === undefined) {
     if (name !== key) throw new Refusal("a command has no matrix");
     const runsOn = commandSystems(routing);
-    if (runsOn === undefined)
+    if (runsOn === undefined && place === MACHINE)
       throw new Refusal("it doesn't say what it runs on (`runs-on`), so it stays on its router's own machine");
-    if (!suits({ runsOn, command: true }, machine)) throw new Refusal(otherSystem(runsOn));
+    if (runsOn !== undefined && !suits({ runsOn, command: true }, machine)) throw new Refusal(otherSystem(runsOn));
     return { spec: { command: key }, ...container };
   }
-  const barred = blockersOn(job, settings, MACHINE);
+  const barred = blockersOn(job, settings, place);
   if (barred.length > 0) throw new Refusal(`a machine can't run it: ${printable(barred.join("; "))}`);
   try {
-    return { spec: specOf(job, name, needs, { repo, branch, commit }, machine), ...container };
+    const inContainer = routing.container !== undefined;
+    const runs = (all: Entry[], runsOnFor: (entry: Entry) => Value, entry: Entry) =>
+      place === MACHINE || inContainer
+        ? suits({ runsOn: labelsOf(runsOnFor(entry)) }, machine)
+        : entriesHere(all, runsOnFor, its.system === "macos" ? "darwin" : its.system).includes(entry);
+    return { spec: specOf(job, name, needs, { repo, branch, commit }, runs), ...container };
   } catch (error) {
     if (error instanceof ExpressionFailure || error instanceof MatrixFailure)
       throw new Refusal(`it can't be worked out from its commit: ${error.message}`);
@@ -242,7 +260,7 @@ function specOf(
   name: string,
   needs: Needs,
   made: Pick<AskedJob, "repo" | "branch" | "commit">,
-  machine: Pick<ThisMachine, "system" | "arch">,
+  runs: (all: Entry[], runsOnFor: (entry: Entry) => Value, entry: Entry) => boolean,
 ): Omit<StepsSpec, "result"> & Record<string, unknown> {
   checkNeeds(job, needs);
   const { workflow } = job;
@@ -256,8 +274,9 @@ function specOf(
   const index = all.findIndex((entry: Entry) => `${job.key}${entryName(entry)}` === name);
   if (index < 0) throw new Refusal(`its matrix has no \`${name}\``);
   const entry = all[index] as Entry;
-  const runsOn = labelsOf(valueOf(field(job.token, "runs-on"), { ...scope, contexts: { ...contexts, matrix: entry } }));
-  if (!suits({ runsOn }, machine)) throw new Refusal(otherSystem(runsOn));
+  const runsOnFor = (entry: Entry) =>
+    valueOf(field(job.token, "runs-on"), { ...scope, contexts: { ...contexts, matrix: entry } });
+  if (!runs(all, runsOnFor, entry)) throw new Refusal(otherSystem(labelsOf(runsOnFor(entry))));
   const { failFast, maxParallel } = strategyOf(job, scope, all.length);
   return {
     file: workflow.file,

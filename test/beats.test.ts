@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -68,6 +68,22 @@ describe("where a starter is", () => {
     lends(file, 7);
     lends(file, undefined);
     expect(readStarter(file)).toEqual(its);
+    // That this router goes on running jobs is so for as long as they are lent, and no longer.
+    lends(file, 8, true);
+    pauses(file, false);
+    expect(readStarter(file)).toEqual({ ...its, lent: 8, works: true });
+    lends(file, 8);
+    expect(readStarter(file)).toEqual({ ...its, lent: 8 });
+    lends(file, 9, true);
+    lends(file, undefined);
+    expect(readFileSync(file, "utf8")).not.toContain("works");
+    lends(file, 9, true);
+    pauses(file, true);
+    expect(readFileSync(file, "utf8")).not.toContain("works");
+    pauses(file, false);
+    expect(readStarter(file)).toEqual(its);
+    written(JSON.stringify({ ...its, works: true }));
+    expect(readStarter(file)).toEqual(its);
   });
 
   it("is over https, with a key, or refused", () => {
@@ -80,6 +96,7 @@ describe("where a starter is", () => {
       [{ key: `${KEY}\n` }, "`key`"],
       [{ paused: "yes" }, "`paused`"],
       [{ lent: true }, "`lent`"],
+      [{ lent: 5, works: false }, "`works`"],
       [{ celesto: 5 }, "`celesto`"],
       [{ celesto: [5] }, "`celesto`"],
     ] as const)
@@ -309,6 +326,7 @@ describe("a router's beats", () => {
       paused: false,
       lent: null,
       lends: false,
+      works: false,
       heard: null,
       wrong: null,
       stands: null,

@@ -100,6 +100,13 @@ describe("a job's status", () => {
     // Its target is still asked to start it, and may refuse to: said as it was, the status never goes back.
     const asked = { targets: ["github"], target: "github", startedAt: 1 };
     expect(statusOf(job({ state: "running", ...asked }))).toEqual(statusOf(job({ targets: ["github"] })));
+    // On a standby this machine is another too: `local` runs once that one has the job.
+    const own = job({ state: "running", target: "local", startedAt: 1 });
+    expect(statusOf(own)).toMatchObject({ description: "running on local" });
+    expect(statusOf(own, false, [], true)).toMatchObject({ description: "waiting for a slot on local" });
+    expect(statusOf({ ...own, remote: { id: "mac" } }, false, [], true)).toMatchObject({
+      description: "running on mac",
+    });
     // One its provider has no machine for yet, with its page there; and one it gave none, with why.
     const page_ = "https://github.com/acme/web/actions/runs/7";
     const waits = { target: "github", remote: { id: "7", url: page_, waits: true as const } };

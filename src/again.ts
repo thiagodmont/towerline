@@ -1,5 +1,5 @@
 import { keyOf } from "./jobs.ts";
-import { FINAL, type Job } from "./model.ts";
+import { FINAL, ITS_STANDBY, type Job } from "./model.ts";
 import { printable } from "./run.ts";
 
 /*
@@ -15,6 +15,8 @@ const shell = (words: readonly string[]) =>
 export function cannot(job: Job): string | undefined {
   const { again } = job;
   const name = ["--name", job.name];
+  if (job.given === ITS_STANDBY)
+    return `the standby gave it to this machine, and this is the copy of it here: once the standby's work is back, as after \`towerline router take-back\`, \`towerline rerun --failed --commit ${printable(`${job.commit}`)}\` runs it again`;
   if (job.given !== undefined) return `the router ${printable(job.given)} gave it to this machine: run it again there`;
   if (again === undefined) {
     // A command in a terminal, or what a Towerline from before this ran: neither kept what it takes. A workflow's job

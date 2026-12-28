@@ -30,6 +30,9 @@ export function mayMove(from: JobState, to: JobState): boolean {
   return NEXT[from].includes(to);
 }
 
+/** What gave a job to this machine when that was its own standby (`JobRequest.given`): no machine can be called so. */
+export const ITS_STANDBY = "its standby";
+
 /** What a project asks to run: the part of a job its submitter decides. */
 export interface JobRequest {
   /** The project it belongs to, in the submitter's words (a repository's name, a folder). */
@@ -522,6 +525,32 @@ export class LocalTarget implements Target {
   async cancel(job: Job): Promise<void> {
     if (this.#runs.get(job.id)?.state === "running") await this.#hooks.onCancel?.(job);
   }
+}
+
+/**
+ * This machine on a standby whose router asks it for jobs itself (docs/plan/cloud-router.md): what `local` is there, and `by` hands
+ * its jobs to that one. Which it may run is known already, as on the router, where nothing asks whether `local` has the system of a job.
+ */
+export function handedBy(local: LocalTarget, by: Target): Target {
+  const bare = <T extends Placed>(job: T): T => ({ ...job, steps: { spec: job.steps?.spec ?? {}, runsOn: [] } });
+  return {
+    ...{ name: local.name, systems: local.systems, runsJobs: true, runsCommands: true, liveLog: true },
+    // One that it can't be given from here waits for the router itself, and holds up none that it can.
+    severalMachines: true,
+    refuses: (job) => local.refuses(job),
+    unavailable: () => local.unavailable(),
+    fits: (job) => local.fits(job),
+    labelsFor: (job) => local.labelsFor(job),
+    awaits: (job) => (by.awaits?.(bare(job)).length === 0 ? [] : local.awaits(job)),
+    hasRoom: (job, running, ahead) => local.fits(job) && by.hasRoom(bare(job), running.map(bare), ahead?.map(bare)),
+    start: (job, turn) => by.start(bare(job), turn),
+    ...(by.follow === undefined ? {} : { follow: (job) => by.follow?.(job) }),
+    status: (job) => by.status(job),
+    logs: (job) => by.logs(job),
+    cancel: (job) => by.cancel(job),
+    abandon: async (job) => by.abandon?.(job),
+    kept: (job) => by.kept?.(job),
+  };
 }
 
 /** The systems a workflow's `runs-on` names, as Towerline says them. */

@@ -145,6 +145,8 @@ export interface Options {
   locksOn?: Record<string, string[]>;
   /** What the user's machine that runs it must have, as its settings say (`labels:`). */
   labels?: string[];
+  /** `local` isn't this machine, as on a standby: what runs it there is told its `steps` too. */
+  localAway?: boolean;
   /** A job of the project's workflows to run, `<workflow>/<job>` (then no command): `towerline run --job`. */
   job?: string;
   /** The jobs to run with it, each once, when `--job` is given more than once. */
@@ -841,7 +843,7 @@ export async function runHere(
     ...(options.pushedBy === undefined ? {} : { pushedBy: options.pushedBy }),
     ...(options.run === undefined ? {} : { run: options.run }),
     // Only for a target that may run it itself: on this machine, its run runs it.
-    ...(options.steps === undefined || targetsAsked(options).every((t) => t === LOCAL)
+    ...(options.steps === undefined || (targetsAsked(options).every((t) => t === LOCAL) && options.localAway !== true)
       ? {}
       : { steps: options.steps.request }),
     ...(options.again !== undefined

@@ -53,6 +53,8 @@ export interface GivenJob {
   spec: Record<string, unknown>;
   /** The container its steps run in there: never without it. */
   container?: Container;
+  /** The locks that it holds, when that machine's own jobs are to wait for them too. */
+  locks?: readonly string[];
 }
 
 /** What a runner says as it asks for a job, besides what it is. */
@@ -188,6 +190,8 @@ export interface Away {
   router: string;
   /** Whether a machine that is there can be given a job from here: it has no commit of it, and takes not all that one says. */
   gives: (name: string, job: Placed) => boolean;
+  /** Which locks a job holds on this machine, when it is the router itself: its own jobs wait for them too. */
+  locks?: (job: Job) => readonly string[];
 }
 
 export class MachineTarget implements Target, RunnersWork {
@@ -447,7 +451,9 @@ export class MachineTarget implements Target, RunnersWork {
   /** The job a runner was given and hasn't said it has. */
   #due(name: string): GivenJob | undefined {
     for (const { job, runner, taken, ended } of this.#handed.values()) {
-      if (runner === name && !taken && ended === undefined) return given(job);
+      if (runner !== name || taken || ended !== undefined) continue;
+      const locks = this.#options.away?.locks?.(job) ?? [];
+      return { ...given(job), ...(locks.length === 0 ? {} : { locks }) };
     }
     return undefined;
   }

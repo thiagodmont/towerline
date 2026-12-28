@@ -150,6 +150,27 @@ describe("the router's side", () => {
     await expect(of.start(job({ id: "j2" }))).rejects.toThrow(NotNow);
   });
 
+  it("tells the router itself which locks a job holds there, and any other machine nothing of them", async () => {
+    const locked = job({ locks: ["db", "sim"] });
+    for (const [locks, said] of [
+      [undefined, undefined],
+      [() => [], undefined],
+      [({ locks = [] }: Job) => locks, ["db", "sim"]],
+    ] as const) {
+      const of = target({ away: { router: "mac", gives: () => true, ...(locks && { locks }) } });
+      const phone = asks(of, "phone", 1);
+      const started = of.start(locked);
+      const given = await phone.given;
+      expect([given?.id, given?.locks, given !== undefined && "locks" in given]).toEqual([
+        "j1",
+        said,
+        said !== undefined,
+      ] as never);
+      of.report("phone", "j1", { at: 0, log: nothing });
+      await started;
+    }
+  });
+
   it.each([
     ["with none of its log", false],
     ["with a part of its log", true],
@@ -2288,6 +2309,24 @@ describe("a runner's job", () => {
     expect(end).toEqual({ exitCode: null, state: "lost" });
     // There may be no time for the next turn.
     expect(Date.now() - at).toBeLessThan(900);
+    // One that never takes the end is told it, and not waited for.
+    const says: unknown[] = [];
+    const other = worker({
+      router: {
+        report: async (_, { at, ended }) => {
+          says.push(ended);
+          return { received: at, stop: false, ended: false };
+        },
+        bundle: (_id, _to, signal) =>
+          new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")))),
+      },
+      reportMs: 1000,
+    });
+    other.made.take(given);
+    const then = Date.now();
+    await other.made.stop();
+    expect(says.at(-1)).toEqual({ exitCode: null, state: "lost" });
+    expect(Date.now() - then).toBeLessThan(900);
   });
 
   it("stops while its commit comes, even when its queue can't be told", async () => {

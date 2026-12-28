@@ -8,6 +8,7 @@ import { logOf, pruneLogs } from "./logs.ts";
 import {
   type Ended,
   type EndThere,
+  handedBy,
   invalid,
   type Job,
   type JobRequest,
@@ -156,9 +157,12 @@ export class Queue {
       refusals,
       saved,
       away,
+      hands,
     }: {
       slots?: number;
       away?: Machine | undefined;
+      /** What hands the jobs of `local` to that machine, when it asks for them itself. */
+      hands?: Target | undefined;
       onError?: (error: unknown) => void;
       retryMs?: number;
       logs?: string;
@@ -206,7 +210,7 @@ export class Queue {
       if (target.name === this.local.name || targets.filter((t) => t.name === target.name).length > 1)
         throw new Error(`two targets are called \`${target.name}\``);
     }
-    this.#targets = [this.local, ...targets];
+    this.#targets = [hands === undefined ? this.local : handedBy(this.local, hands), ...targets];
     // Whether each can run jobs, checked again now and then (its login may come or go): checked first by whoever
     // made it, before the queue takes jobs.
     if (targets.some((t) => t.check !== undefined)) {
@@ -456,14 +460,15 @@ export class Queue {
       const its = repo === undefined ? undefined : t.forRepository?.(repo);
       const { systems, mostSlots, containers, machines } = its ?? t;
       const unavailable = its === undefined ? t.unavailable?.() : its.unavailable;
-      const slots = t instanceof LocalTarget ? t.slots : mostSlots;
+      const local = t.name === this.local.name ? this.local : undefined;
+      const slots = local?.slots ?? mostSlots;
       const full = this.#refusals.allFull(t.name);
       return {
         name: t.name,
         ...(slots === undefined ? {} : { slots }),
         ...(systems === undefined ? {} : { systems: [...systems] }),
         ...(containers === true ? { containers } : {}),
-        ...(t instanceof LocalTarget ? { labels: [...t.labels], ...awayAs(t.away) } : {}),
+        ...(local === undefined ? {} : { labels: [...local.labels], ...awayAs(local.away) }),
         ...(machines === undefined ? {} : { machines: [...machines] }),
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(full.length === 0 ? {} : { full }),
@@ -482,7 +487,7 @@ export class Queue {
    * they list. Such a job is refused when it is queued, so the slots don't go under it while it waits.
    */
   stranded(slots: number): Job[] {
-    const others = this.#on().filter((t) => t !== this.local);
+    const others = this.#on().filter((t) => t.name !== this.local.name);
     return this.#store
       .list("queued")
       .filter(
