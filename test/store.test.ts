@@ -286,11 +286,12 @@ describe("the store", () => {
       ran: Partial<JobRequest>,
       back: Partial<JobRequest> = {},
       ends: [Ends, Ends] = ["passed", "passed"],
+      // The times of one that ran here are said of it too, as it comes in (`takeIn`).
+      later = 0,
     ) => {
       const clock = fixedClock();
       const store = new Store(":memory:", clock);
       const runs = (more: Partial<JobRequest>, end: Ends) => {
-        clock.at += 1000;
         const { id } = store.add({ ...of, ...more });
         store.start(id, "local");
         if (end !== "running") store.end(id, end, end === "passed" ? 0 : null);
@@ -302,7 +303,9 @@ describe("the store", () => {
         const [all, last] = [store.history(0), store.recent(9)].map((jobs) => jobs.map(({ id }) => id).join(""));
         return [all, last, usual, store.ranFor("c")];
       };
-      const [first, before, second, after] = [runs(ran, ends[0]), said(), runs(back, ends[1]), said()];
+      const [first, before] = [runs(ran, ends[0]), said()];
+      clock.at += later;
+      const [second, after] = [runs(back, ends[1]), said()];
       expect([first, second, before[0]]).toEqual(["z", "c", "z"]);
       // It is kept all the same: its log and its files are by its id.
       expect(store.get("z")?.state).toBe(ends[0]);
@@ -316,6 +319,8 @@ describe("the store", () => {
     expect(here(given, {}, ["passed", "lost"])).toEqual(["zc", "cz", 1, "z"]);
     expect(here(given, {}, ["running", "lost"])).toEqual(["zc", "c", undefined, "z"]);
     expect(here(given, {}, ["running", "running"])).toEqual(["zc", "", undefined, "z"]);
+    // Another time is another run: the standby may have had the same one run again, by the same name.
+    expect(here(given, {}, ["passed", "passed"], 1)).toEqual(["zc", "cz", 2, "z"]);
     // What isn't the same job is another, whatever id the standby's account gave it; and so is one that was given, too.
     const both = ["zc", "cz", 2, undefined];
     expect(here(given, given)).toEqual(both);
@@ -326,6 +331,38 @@ describe("the store", () => {
     // One of another router, which has an id of its own; and one that this machine was given by an older Towerline.
     expect(here({ given: "mac", givenAs: "c" })).toEqual(both);
     expect(here({ given: ITS_STANDBY })).toEqual(both);
+  });
+
+  it("lists each run of a job that its standby has it run again and again by one name", () => {
+    const clock = fixedClock();
+    const store = new Store(":memory:", clock);
+    const of = { ...request, commit: "a".repeat(40) };
+    const runs = (more: Partial<JobRequest> = {}) => {
+      clock.at += 1000;
+      const { id } = store.add({ ...of, ...more });
+      store.start(id, "local");
+      store.end(id, "passed", 0);
+      return id;
+    };
+    const given = { given: ITS_STANDBY, givenAs: "c" };
+    const first = runs(given);
+    const file = join(dir, "its.db");
+    const there = fixedClock();
+    there.id();
+    const its = new Store(file, there);
+    its.add(of);
+    its.start("c", "local");
+    its.end("c", "passed", 0);
+    its.close();
+    expect([first, store.takeIn(file).jobs]).toEqual(["z", ["c"]]);
+    expect(store.history(0).map(({ id }) => id)).toEqual(["c"]);
+    clock.id();
+    const again = [runs(given), runs(given)];
+    expect(store.history(0).map(({ id }) => id)).toEqual(["c", ...again]);
+    expect(store.recent(9)).toHaveLength(3);
+    // What it kept is found by the run that is said, not by the last.
+    expect(store.ranFor("c")).toBe("z");
+    store.close();
   });
 
   it("says how long a job that it ran for its standby ran and waited as it was here, once that one's word of it is here", () => {

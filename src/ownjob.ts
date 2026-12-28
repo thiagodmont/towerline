@@ -5,7 +5,7 @@ import { dispatchInputs, githubOf, labelsOf, statusOf, strategyOf } from "./cont
 import { condition, ExpressionFailure, evaluate, type Scope, truthy, type Value, valueOf } from "./expressions.ts";
 import { labelsNamed, lacking } from "./labels.ts";
 import type { GivenJob } from "./machine.ts";
-import { badLock, lockList, MAX_LOCKS, weightAway } from "./model.ts";
+import { badLock, lockList, locksAt, MAX_LOCKS, weightAway } from "./model.ts";
 import { printable } from "./printable.ts";
 import { commandSystems, jobRouting, LOCAL, MACHINE, queueTargets } from "./routing.ts";
 import { commitFiles, readSettings, type Settings, watchedBy } from "./settings.ts";
@@ -190,7 +190,7 @@ export async function bringCommit(
  * `Refusal` when it isn't.
  */
 export async function recipeOf(
-  { name, repo, branch, commit, weight, needs }: AskedJob,
+  { name, repo, branch, commit, weight, needs, locks = [] }: AskedJob,
   work: string,
   { env, here }: Pick<OwnWork, "env" | "here">,
 ): Promise<Pick<GivenJob, "spec" | "container">> {
@@ -216,6 +216,12 @@ export async function recipeOf(
   if (lacks.length > 0) throw new Refusal(`this machine doesn't have ${labelsNamed(lacks)}, which it needs`);
   if (weight !== weightAway(routing))
     throw new Refusal(`its commit's settings give it a weight of ${routing.weight}, not ${weight}`);
+  // It waited its turn here by those that were said: with one left out it would run beside what it never may.
+  const holds = place === LOCAL ? lockList(locksAt(routing, LOCAL)) : [];
+  if (!Bun.deepEquals(lockList(locks), holds)) {
+    const said = (all: readonly string[]) => (all.length === 0 ? "none" : all.map((lock) => `\`${lock}\``).join(", "));
+    throw new Refusal(`its commit's settings give it these locks: ${said(holds)}, not ${said(locks)}`);
+  }
   const container = routing.container === undefined ? {} : { container: routing.container };
   // In a container it has Linux, on whatever makes one.
   const machine = { system: routing.container === undefined ? its.system : "linux", arch: its.arch };

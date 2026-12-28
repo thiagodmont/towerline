@@ -21,6 +21,11 @@ const NOTE_ROOM = 256;
 /** Logs older than this are removed; and of the others, enough for those of jobs that ended to take `LOGS_CAP` at most. */
 export const LOG_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 export const LOGS_CAP = 1024 ** 3;
+/**
+ * What those of jobs that a standby gave back take of that at most, as they come from elsewhere: the rest is this machine's own
+ * always. Within it they are as any other, or a machine that is at its cap would keep none of them.
+ */
+export const LOGS_BACK_CAP = LOGS_CAP / 4;
 /** The same for the files jobs keep (`pruneFiles`), apart from their logs. */
 export const FILES_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 export const FILES_CAP = 1024 ** 3;
@@ -165,14 +170,21 @@ export function goFirst<T extends { id: string; mtime: number }>(kept: readonly 
 
 /**
  * Removes the logs older than `maxAgeMs`, then, while the others take more than `cap` bytes in all, those that go first
- * (`goFirst`). Never one of `inUse` (a job's that runs still), which isn't counted either. `failures` is asked only when
- * something has to go. What can't be read or removed is left.
+ * (`goFirst`). Never one of `inUse` (a job's that runs still), which isn't counted either. Of those of the jobs that `back` says,
+ * so many go first that they take no more than `capBack`. `failures` and `back` are asked only when something may have to go. What
+ * can't be read or removed is left.
  */
 export function pruneLogs(
   logs: string,
   inUse: ReadonlySet<string>,
   failures: () => Iterable<string>,
-  { now = Date.now(), maxAgeMs = LOG_MAX_AGE_MS, cap = LOGS_CAP } = {},
+  {
+    back = (): Iterable<string> => [],
+    now = Date.now(),
+    maxAgeMs = LOG_MAX_AGE_MS,
+    cap = LOGS_CAP,
+    capBack = LOGS_BACK_CAP,
+  } = {},
 ): void {
   let names: string[];
   try {
@@ -203,8 +215,17 @@ export function pruneLogs(
       // Gone meanwhile.
     }
   }
-  if (total <= cap) return;
-  for (const { path, size } of goFirst(kept, failures())) {
+  if (total <= Math.min(cap, capBack)) return;
+  const theirs = new Set(back());
+  const first = goFirst(kept, failures());
+  let backs = kept.reduce((sum, { id, size }) => (theirs.has(id) ? sum + size : sum), 0);
+  const left = first.filter(({ id, path, size }) => {
+    if (backs <= capBack || !theirs.has(id) || !remove(path)) return true;
+    backs -= size;
+    total -= size;
+    return false;
+  });
+  for (const { path, size } of left) {
     if (total <= cap) return;
     if (remove(path)) total -= size;
   }

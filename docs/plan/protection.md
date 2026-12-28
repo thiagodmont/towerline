@@ -32,7 +32,7 @@ their code.
   SQLite takes another of two keys of one name, and a text's length up to its first NUL. It is of a repository that this router told its standby of
   (`told.json`), or left out: no status is posted for another. There are bounds, by what is here already: 1,000 jobs of a commit,
   50,000 in all, 500 of them running still, 512 MB (`MOST_HERE`). Copies come one after the other, so bounds on each alone would
-  hold nothing.
+  hold nothing. Their logs take a quarter at most of what all logs may (`LOGS_BACK_CAP`), so three quarters are always this machine's own.
 - **A run given back is one that this router's own watcher would have begun**, or it is left. The router makes its command itself.
   The branch is one that the settings of a folder here watch, as anyone who may push a branch writes that one's settings. The commit is
   its head, asked of the remote by its name: the middle of a merged pull request is on the branch too, and nobody looked at that

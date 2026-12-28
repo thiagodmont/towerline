@@ -35,7 +35,9 @@ Decided on 2026-12-28, by the agent that built it, as its user asked it to:
 - Its jobs from there are in its one queue, and in its lists as any other, so its slots are counted once with what a hook or a terminal here
   starts.
 - Changing `works` while the pushes are lent is the computer's own matter: it asks for jobs from then on, or no more, and the standby gives
-  them to whoever asks. What it has runs to its end, once the pushes are taken back too.
+  them to whoever asks. What it has runs to its end once the pushes are taken back too, also what only waits for its turn here: no one
+  else has it, and a canceled job would be a failed one on the commit. A machine whose user turns `standby` off trusts that one
+  no more, so there it is canceled.
 
 ## What differs from the computer's own queue
 
@@ -100,9 +102,10 @@ user's word.
 
 **A job that this machine ran for its standby is one job.** While the standby has it, it is in this machine's own list, and once the
 standby's word of it is here that one is listed in its place (`ONCE` in `src/store.ts`, by `given_as`: what the standby calls it), so no history, usual time
-or busy hour counts it twice. Not when the two say another end, as when the standby was gone in the middle of it: both are true then. The machine's own row stays, with its log and the files that it kept, which `towerline files` finds
-by either id: what comes back is another account's word, and must be able to hide nothing for good. It takes the place of one of the
-same project, name and commit alone. It ran and waited as long as it did here: the standby counts from when it gave it, so a wait for a lock here
+or busy hour counts it twice. Not when the two say another end, as when the standby was gone in the middle of it: both are true then. The machine's own row stays, with the files that it kept, which `towerline files` finds
+by either id; its log is the one that comes back. What comes back is another account's word, and must hide nothing: it takes the place of
+one run alone, of the same project, name and commit, whose times it is given as it comes in (`#timedHere`), so a job that is run
+again by the same id is listed each time. It ran and waited as long as it did here: the standby counts from when it gave it, so a wait for a lock here
 would be a part of how long it ran.
 
 Not kept: how things were between two breaks. An agent that starts again in the middle of one lends the pushes at once, and the work
@@ -113,11 +116,13 @@ that wasn't taken in is what the next standby goes on from, or comes with the ne
 As for a machine that asks (docs/plan/standby-machines.md › What the machine checks), and two things more, because `local` is the machine
 that its user works on: a job for `here`, and a command that doesn't say what it runs on, are run too. Such a one may be a
 deploy with the user's own sign-ins. What is run is still made here from the head of a watched branch, asked of the code host with the
-computer's own sign-in. So that person can have what is there now run again, out of its order, and say of a job before it that it
-passed when it didn't; not run anything that isn't in the branch. The guide says it where it says how to turn it on.
+computer's own sign-in, with the weight and the locks that this commit's settings give it. So that person can have what is there now run
+again, out of its order, and say of a job before it that it passed when it didn't; not run anything that isn't in the branch, nor
+beside a job that its locks keep it from, nor without the history here saying so. The guide says it where it says how to turn it on.
 
 What the computer shows of the jobs there is that person's word too. It is read as what any router says is: checked field by field
-(`readPushedList`), printed with nothing that a terminal would follow, and a log's address is a link only when it is a web page's.
+(`readPushedList`), printed with nothing that a terminal would follow, and a log's address is a link only when it is a web page's. A
+log is the exception, there as here: `towerline logs` prints what a job printed, as it is.
 
 ## In order
 

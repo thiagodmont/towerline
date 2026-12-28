@@ -119,6 +119,7 @@ describe("a commit's jobs", () => {
     const gone = job("a", { state: "canceled", startedAt: null, exitCode: null });
     expect(line(gone)).toBe("canceled  web › a  j-a: it kept no log");
     expect(line({ ...gone, replacedBy: "j9" })).toBe("canceled  web › a  j-a: replaced by a newer run, j9");
+    expect(line({ ...gone, replacedBy: "j9\u001b]52;c;eA==\u0007" })).not.toMatch(/[\u001b\u0007]/);
   });
 
   it("are in --json as docs/samples shows: scripts and agents read it", () => {
