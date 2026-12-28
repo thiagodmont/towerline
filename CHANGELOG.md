@@ -15,6 +15,7 @@ Each release's notes are its section here; the release workflow publishes them.
   fails. A job that kept files in `/insta_volume` has to keep them elsewhere, such as with `actions/upload-artifact`.
 - The dashboard's Router page no longer goes on saying why the standby couldn't be handed your pushes ("The standby is paused…") once that
   is over.
+- While your standby is removed or changed over, the box that has it take over is not there: ticking it could end that half-way.
 
 ## 0.33.0
 

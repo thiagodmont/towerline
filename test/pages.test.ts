@@ -1109,6 +1109,16 @@ describe("the Router page", () => {
     expect(who([mac], standby({ paused: true }, {}, { pauses: false }))[2]).toBe(
       "Cloudflare is paused: it takes over no more.",
     );
+    // Nor while it is removed or changed over, for which it rests: going on would end that.
+    const what = { what: "remove", on: null, since: now, lines: [] };
+    for (const ended of [null, { ok: false, why: null, at: now }]) {
+      const work = { ...what, ended };
+      for (const its of [{ changing: work }, { cloudflare: { made: null, work, said: [] } }]) {
+        const text = page([mac], standby({ paused: true }, {}, its as unknown as Asked));
+        expect(text.includes('data-machines="standby"')).toBe(ended !== null);
+        expect(text.includes("<p>Cloudflare is paused: it takes over no more.</p>")).toBe(ended === null);
+      }
+    }
     for (const none of [{}, { router: { ...routed, standby: null } }])
       expect(who([mac], none).slice(2)).toEqual([
         ...["Nothing takes over while it is away: jobs wait for it. In a terminal,", "towerline router add cloudflare"],

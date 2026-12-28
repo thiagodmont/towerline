@@ -92,7 +92,9 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
   const does = "has the queue, and says where each job goes";
   const standby = its?.standby ?? null;
   const isThere = routesThere(its, view);
-  const turn = isThere ? "" : takesOver(standby, pauses, name);
+  // While one is being changed, nothing else is asked of which there is, nor of whether it takes over: it rests for that.
+  const isBusy = cloudflare?.work?.ended === null || changing?.ended === null;
+  const turn = isThere ? "" : takesOver(standby, pauses && !isBusy, name);
   if (router !== undefined && !router.here) {
     // One that had a standby before it joined another machine's queue has it still, for its own.
     return html`<div data-part="who"><p><b>${router.name}</b> ${does}. This machine runs jobs for it, and what you start here.</p>${
@@ -113,8 +115,6 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
       }${turn}</div>`;
     const wants = asked.change === TO_THERE ? !isThere : asked.change === TO_HERE ? isThere : false;
     const said = standby.lent !== null && !isThere ? " Its new pushes are handed over for now." : "";
-    // While one is being changed, nothing else is asked of which there is.
-    const isBusy = cloudflare?.work?.ended === null || changing?.ended === null;
     const other = changing === undefined || isBusy ? undefined : otherPlace(view, its, cloudflare);
     const over =
       other?.to === undefined || asked.change !== other.to
