@@ -74,7 +74,10 @@ standby's part has its log and "Remove…", and under it are its keys. What each
   Cloudflare gives back to no one. That of a cloud which is off here can only be removed: it would be deleted as another is sent.
 - **Its log is what this machine's agent said of it** since it started: that it took over, what it gave back, why it can't start. What
   it said there is in its jobs' logs.
-- **Not as in the mockup**: "This month: 38 hours, about $1.90" isn't there yet, as nobody counts these hours (TOW-130). The account's plan isn't said, as it isn't known.
+- **"This month" says for how long it stood in**, and the last month beside it (TOW-130): the starter counts it, by UTC's calendar, from when a
+  standby begins until it gave back what it did. What it costs isn't said, as in the mockup: that is of each person's account (the owner,
+  2026-12-28). The minutes in which Cloudflare prepares one after an upgrade aren't in it. One with an older starter says nothing.
+- **Not as in the mockup**: the account's plan isn't said, as it isn't known.
 - **What was sent isn't what would be now** once Towerline was upgraded, or GitHub's machines were turned on: the page says so, with the
   button that sends it again.
 

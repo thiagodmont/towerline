@@ -1132,6 +1132,13 @@ describe("the Router page", () => {
     expect(part({}, {}, { back: { ...back, jobs: passed } }).slice(14, 16)).toEqual(["5 jobs", ", all passed"]);
     // Of those that did nothing there, nothing is said.
     expect(part({}, {}, { back: { ...back, jobs: [] } })).not.toContain("Stood in last");
+    // For how long it stood in this month, by its starter's count.
+    const stood = { month: new Date(now).toISOString().slice(0, 7), ms: 38 * H, before: 12 * H, since: 0 };
+    const [on, off] = [part({ stood }), part({ stood: { ...stood, month: "2001-01" } })];
+    expect(on.slice(on.indexOf("This month"), -2)).toEqual([
+      ...["This month", "It stood in for 38 h 0 min; 12 h 0 min last month"],
+    ]);
+    expect(off).not.toContain("This month");
     // Nothing with none set up, but the place for one.
     expect(part({}, { standby: null })).toEqual([]);
     expect(page([mac], standby({}, { standby: null }))).toContain('<section data-part="standby" hidden></section>');

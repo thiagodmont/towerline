@@ -61,6 +61,12 @@ export class Time {
     }
     this.now = until;
   }
+
+  /** It is that time, and nothing was done meanwhile: what waits does so for as long as before. Weeks pass at once. */
+  leap(to: number): void {
+    for (const waiting of this.#waiting) waiting.at += to - this.now;
+    this.now = to;
+  }
 }
 
 /** How a push's one job is: it is `starting` until that is kept, as the standby does nothing outside before. */

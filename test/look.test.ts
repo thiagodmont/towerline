@@ -52,6 +52,14 @@ describe("a standby", () => {
     rmSync(container.p.dir, { recursive: true, force: true });
   }
 
+  /** The same once where that job runs was kept: with a copy from before, it may have run, and isn't run again. */
+  async function crashWith({ id }: { id: string }): Promise<void> {
+    await until("where it runs to be known", () => container.agent.queue.get(id)?.remote !== undefined);
+    await keeper.stop();
+    await keeper.once();
+    await crash();
+  }
+
   it("runs what is pushed while its router is away, and has what only that one may run wait", async () => {
     const before = push();
     boot(standsFor({ main: before }));
@@ -115,16 +123,14 @@ describe("a standby", () => {
     keeper.start();
     const commit = push();
     const build = await start("ci/build");
-    await until("where it runs to be kept", () => container.agent.queue.get(build.id)?.remote !== undefined);
-    await Bun.sleep(300);
-    await crash();
+    await crashWith(build);
     // It ends while nothing is there, and another push comes.
     place.cloud.end(build.id, passed({ word: "yes" }), "built\n");
     boot(standsFor({ main: "0".repeat(40) }));
     keeper.start();
     const test = await start("ci/test");
     expect(container.agent.queue.get(build.id)?.log).toBe(join(container.p.logs, `${build.id}.log`));
-    await crash();
+    await crashWith(test);
     place.cloud.end(test.id, passed(), "tested\n");
     boot(standsFor({ main: "0".repeat(40) }));
     keeper.start();
