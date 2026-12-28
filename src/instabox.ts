@@ -45,6 +45,8 @@ const REFUSED: Readonly<Record<string, boolean>> = {
   quota_exceeded: true,
   credit_exhausted: false,
   spend_limit_reached: false,
+  // Its plan had the size when it was last looked at.
+  spec_not_allowed: false,
 };
 
 /** How long one `instabox` command may take: a push of a large repository's commit included. */

@@ -128,7 +128,7 @@ towerline config set most.instabox 5
 
 On `github` the number is 20 until you set another, higher or lower, as Towerline doesn't know your GitHub plan. `towerline config unset most.instabox` goes back. A project can lower the number for its own jobs, with [`max_jobs`](/docs/reference/towerline-yml).
 
-An Instabox box has 4 processors and 8 GB. Your plan may have others: `towerline config set size.instabox 8x16` makes the next ones with 8 processors and 16 GB. A size your plan hasn't is refused, with those it has.
+An Instabox box has 4 processors and 8 GB. Your plan may have others: `towerline config set size.instabox 8x16` makes the next ones with 8 processors and 16 GB. With the cloud on, a size your plan hasn't is refused, with those it has. With it off, that is said once you turn it on.
 
 Both count at once, and are in the cloud's **Edit** panel on the dashboard too.
 

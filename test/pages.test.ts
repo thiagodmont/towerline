@@ -1208,7 +1208,11 @@ describe("the Router page", () => {
       return [value, placeholder, /<option value="([^"]*)" selected>([^<]*)/.exec(html)?.slice(1).join(": ")];
     };
     expect(fields(null, null)).toEqual(["", "100", ": 4 processors, 8 GB"]);
-    expect(fields(12, "4x8")).toEqual(["12", "100", ": 4 processors, 8 GB"]);
+    expect(fields(12, "4x8")).toEqual(["12", "100", "4x8: 4 processors, 8 GB"]);
+    // The same size now, and yet not the same choice: the plan's own may change, and this one can be taken back.
+    expect(under({ cloud: "instabox", clouds: clouds(12, "4x8") }).slice(3, 7)).toEqual([
+      ...["Instabox's own", "2 processors, 4 GB", "8 processors, 16 GB", "4 processors, 8 GB"],
+    ]);
     expect(fields(12, "8x16")).toEqual(["12", "100", "8x16: 8 processors, 16 GB"]);
     // One that its plan hasn't, or whose plan isn't known, as it is off; and none to choose from.
     expect(fields(null, "16x32")).toEqual(["", "100", "16x32: 16 processors, 32 GB, which its plan hasn&#39;t"]);

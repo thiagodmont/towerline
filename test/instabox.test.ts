@@ -201,6 +201,7 @@ describe("the instabox CLI", () => {
     expect(await refusal(1, { code: "no_capacity", retryable: false })).toEqual([why, false, undefined]);
     expect(await refusal(5, { code: "credit_exhausted" })).toEqual([why, false, undefined]);
     expect(await refusal(5, { code: "spend_limit_reached" })).toEqual([why, false, undefined]);
+    expect(await refusal(5, { code: "spec_not_allowed" })).toEqual([why, false, undefined]);
     // It may have made one: an answer that was lost, or that says nothing of it, whatever the exit code.
     expect(await refusal(75, { code: "internal", retryable: true })).toBe(why);
     expect(await refusal(75, { code: "host_unavailable", retryable: true })).toBe(why);

@@ -1785,20 +1785,19 @@ function cloudFields(name: string, { config, its }: Edited, isFirst: boolean): H
   const plan = name === GITHUB ? GITHUB_ROOM : its?.plan;
   const [own, ...others] = its?.sizes ?? [];
   const choices = [
-    // Its provider's own is what there is with none chosen.
-    ["", own === undefined ? `${targetName(name)}'s own` : sizeText(own)],
+    // Its provider's own is what there is with none chosen; and one chosen may be the same, now.
+    ["", own === undefined || size === own ? `${targetName(name)}'s own` : sizeText(own)],
     ...others.map((one) => [one, sizeText(one)]),
-    ...(size === null || size === own || others.includes(size)
+    ...(size === null || others.includes(size)
       ? []
-      : [[size, `${sizeText(size)}${own === undefined ? "" : ", which its plan hasn't"}`]]),
+      : [[size, `${sizeText(size)}${own === undefined || size === own ? "" : ", which its plan hasn't"}`]]),
   ] as [string, string][];
-  const chosen = size === null || size === own ? "" : size;
   return html`<div class="fields"><p><label for="cloud-most">At most, at once</label><input id="cloud-most" name="most" class="name" type="text" value="${most ?? ""}" placeholder="${plan ?? ""}" inputmode="numeric" pattern="[1-9][0-9]{0,2}|1000" title="A whole number, 1 to 1000, or nothing" autocomplete="off" aria-describedby="cloud-most-what cloud-said"${isFirst ? html` data-first` : ""}></p>${
     choices.length === 1
       ? ""
       : html`<p><label for="cloud-size">Size of a box</label><select id="cloud-size" name="size" class="name" aria-describedby="cloud-said">${choices.map(
           ([value, words]) =>
-            html`<option value="${value}"${value === chosen ? html` selected` : ""}>${words}</option>`,
+            html`<option value="${value}"${value === (size ?? "") ? html` selected` : ""}>${words}</option>`,
         )}</select></p>`
   }</div>
 <p class="quiet" id="cloud-most-what">With no number: ${

@@ -692,17 +692,17 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.fill(MOST, "2");
       await page.press("Enter");
       await until("it to be saved", () => file().most?.boat === 2);
-      // Another cloud turned on meanwhile is said, and the list waits.
+      // Another cloud turned on meanwhile is said in its row, and what is typed stays.
       await page.use("a[aria-label='Edit Boat']");
       await until("its panel", () => page.shown(MOST));
       await page.fill(MOST, "1");
       await page.use("button[data-on='instabox']");
-      await page.sees("Instabox is on.", "#clouds-said");
-      expect(file().targets).toEqual(["boat", "instabox"]);
-      expect([await page.value(MOST), await page.text("button[data-on='instabox']")]).toEqual(["1", "On"]);
-      await page.use("button[data-on='instabox']");
-      await page.use(SAVE);
       await page.sees("Ready 0 100 -", "tr:has([aria-label='Edit Instabox'])");
+      expect(file().targets).toEqual(["boat", "instabox"]);
+      expect(await page.js("document.activeElement.getAttribute('aria-label')")).toBe("Turn off Instabox");
+      expect(await page.value(MOST)).toBe("1");
+      await page.use(SAVE);
+      await until("its panel to be closed", async () => !(await page.shown(MOST)));
       expect(file()).toEqual({ targets: ["boat", "instabox"], most: { boat: 1 } });
     });
 
@@ -729,7 +729,17 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.use("form[data-cloud='boat'] [name='off']");
       await page.sees("Off - -", row("Boat"));
       expect([file().targets, await at()]).toEqual([["instabox"], "Edit Boat"]);
-      // One that lacks its key opens its panel, at that field.
+      // One that lacks its key says so in its row, while another is being changed.
+      await page.use("a[aria-label='Edit Instabox']");
+      await until("its panel", () => page.shown(MOST));
+      await page.fill(MOST, "1");
+      await page.use("button[data-on='boat']");
+      await page.sees("Can't run jobs now: it isn't signed in", row("Boat"));
+      expect([await page.address(), await page.value(MOST)]).toEqual(["/#/router?cloud=instabox", "1"]);
+      await page.use("a[aria-label='Turn off Boat']");
+      await page.use("form[data-cloud='boat'] [name='off']");
+      await page.sees("Off - -", row("Boat"));
+      // Else it opens its panel, at that field.
       await page.use("button[data-on='boat']");
       await page.sees("Can't run jobs now: it isn't signed in", row("Boat"));
       await until("its panel", () => page.shown("form[data-cloud='boat'] input[name='key']"));

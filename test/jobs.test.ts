@@ -1450,7 +1450,7 @@ jobs:
     mkdirSync(home, { recursive: true, mode: 0o700 });
     const mute = Bun.serve({
       unix: paths(home).socket,
-      idleTimeout: 0,
+      ...({ idleTimeout: 0 } as object),
       fetch: (req) => {
         asked.push(new URL(req.url).pathname);
         if (asked.length === 1) {

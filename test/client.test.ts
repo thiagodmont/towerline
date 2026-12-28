@@ -173,7 +173,7 @@ describe("the client", () => {
       asked.abort(new Error("told to stop"));
       return new Promise<Response>(() => {});
     };
-    const mute = Bun.serve({ unix: paths(dir).socket, idleTimeout: 0, fetch });
+    const mute = Bun.serve({ unix: paths(dir).socket, ...({ idleTimeout: 0 } as object), fetch });
     try {
       // Its own time is longer than a test may take: only the signal can end it.
       await expect(ensureAgent(dir, { signal: asked.signal, waitMs: 600_000 })).rejects.toThrow("told to stop");

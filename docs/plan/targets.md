@@ -77,10 +77,10 @@ targets had room: with `targets: [instabox, boat]`, a box made by hand on the In
 - **By what the provider says, never by an exit code.** `instabox create` exits 75 for `no_capacity`, and for a server
   that failed halfway too. The codes that count:
 
-  | Provider | Ends by itself                                                                                        | Doesn't                                                                      |
-  | -------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-  | Instabox | `no_capacity`, `rate_limited`, `concurrency_limit`, `quota_exceeded` (a plan's boxes, all there)      | `credit_exhausted`, `spend_limit_reached`, `no_capacity` not `retryable`     |
-  | Boat     | `rate_limited`, `limit_reached`, `member_limit_reached`, `IP_RATE_LIMIT_EXCEEDED`, `no_ready_machine` | `billing_required`, `trial_compute_limit_reached`, `team_member_cap_reached` |
+  | Provider | Ends by itself                                                                                        | Doesn't                                                                                      |
+  | -------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+  | Instabox | `no_capacity`, `rate_limited`, `concurrency_limit`, `quota_exceeded` (a plan's boxes, all there)      | `credit_exhausted`, `spend_limit_reached`, `spec_not_allowed`, `no_capacity` not `retryable` |
+  | Boat     | `rate_limited`, `limit_reached`, `member_limit_reached`, `IP_RATE_LIMIT_EXCEEDED`, `no_ready_machine` | `billing_required`, `trial_compute_limit_reached`, `team_member_cap_reached`                 |
 
   Celesto's are by status: a 429 ends by itself, and a 402, or a 403 with `trial_micro_only` or
   `promotional_size_not_allowed`, doesn't. Of these, `trial_retained_sandbox_limit_reached` (429) was seen for real on
@@ -183,7 +183,8 @@ machine's, in `config.json`. Until 0.33.0 the agent read the first as it started
   machine isn't. The dashboard asks whether to end them.
 - **At most**: the lower of the user's number and the plan's. A project's `max_jobs` is a third, for its own jobs.
 - **A size** is written as processors and GB (`8x16`), one of those that the account says it may have (Instabox's
-  `allowedSpecs`). Another is refused as it is set, and a plan that loses it makes the cloud say so before any job is sent there.
+  `allowedSpecs`). Another is refused as it is set while the cloud is on: what was known of the plan of one that is off may be
+  old, and it is looked at as it is turned on. A plan that loses the size makes the cloud say so before any job is sent there.
   Instabox alone has it: Celesto has one size, and Boat's sizes couldn't be tried without a paid plan.
 - **A standby goes by the same**: its router says which are on with each beat, and how it limits them, as such a limit is often there
   to spend less. A standby leaves out what its own version can't go by. In the minutes when both still have jobs running, each

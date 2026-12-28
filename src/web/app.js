@@ -122,8 +122,16 @@ function putSettings(body) {
       after?.tagName === part.tagName && after.dataset.n === part.dataset.n && after.dataset.from === part.dataset.from;
     // The clouds while something is asked of one: its button says so, and isn't there to press again.
     const asking = part.dataset.part === "clouds" && part.dataset.saving === "1";
-    if (same && (asking || (part.matches("form") && (changing(part) || typing)))) all = false;
-    else part.replaceWith(after ?? part);
+    if (!(same && (asking || (part.matches("form") && (changing(part) || typing))))) {
+      part.replaceWith(after ?? part);
+      continue;
+    }
+    all = false;
+    // Around the panel of the cloud being changed, the list goes on saying how each is.
+    if (part.dataset.part === "clouds" && !asking) {
+      const [rows, news] = [part, after].map((list) => list.querySelectorAll("tbody > tr:not(.ask)"));
+      for (const [i, row] of rows.entries()) row.replaceWith(news[i]);
+    }
   }
   again()?.focus({ preventScroll: true });
   showCode();
@@ -794,7 +802,7 @@ async function changeCloud(form, submitter) {
       field.value = "";
     }
     if (Object.keys(limits).length > 0) {
-      const more = key === "" ? " Nothing was changed." : " The key was saved.";
+      const more = key === "" ? " Nothing was changed." : " The key was saved, and nothing else.";
       if ((await change(`clouds/${cloud}`, limits, said, { more })) === undefined) {
         // With the key saved, this form is another's by the next refresh.
         if (key !== "") keepTried(said, hash);
@@ -838,18 +846,11 @@ async function turnOn(button) {
   button.textContent = "Turning on…";
   const done = await change(`clouds/${cloud}`, { on: true }, said);
   delete part.dataset.saving;
-  if (done !== undefined && part.matches("form") && changing(part) && part.isConnected) {
-    // The list stays as it is while another cloud is changed in it: what came of this is said above it.
-    const name = button.closest("tr").querySelector("b").textContent;
-    button.textContent = "On";
-    said.replaceChildren(
-      ...quoted(`${name} is on${done.why === null ? "" : `, and can't run jobs now: ${done.why}`}.`),
-    );
-    return;
-  }
   button.setAttribute("aria-disabled", "false");
   button.textContent = words;
-  if (done !== undefined && done.why !== null && location.hash === hash) {
+  // While another cloud is being changed, its panel stays: this one's row says what it lacks.
+  const isLeft = location.hash !== hash || (part.matches("form") && part.isConnected && changing(part));
+  if (done !== undefined && done.why !== null && !isLeft) {
     location.hash = `/router?cloud=${cloud}`;
     return;
   }
