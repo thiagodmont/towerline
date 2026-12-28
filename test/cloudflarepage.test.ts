@@ -111,6 +111,9 @@ describe("the page that sets a standby up on Cloudflare", () => {
       "Commit statuses (read and write) and Actions (read and write), and lives for 366 days.",
     );
     expect(words(asks)).toContain("the pushes of labs/site wait for this machine.");
+    // What it costs is each one's own: where that is said, and no amount.
+    expect(words(page())).toMatch(/Cloudflare charges for the time that the container is there: their prices/);
+    expect(words(page())).not.toContain("$");
     expect(words(part(page({ ...found, starts: false }), "token"))).not.toContain("Actions");
     // Its field is no password's, which a browser would offer to keep.
     expect(asks).toMatch(/<input id="token-key" name="key" class="name secret" type="text"[^>]*autocomplete="off"/);

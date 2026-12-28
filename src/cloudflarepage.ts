@@ -1,6 +1,6 @@
 import type { RouterView } from "./beats.ts";
 import type { AccountView, CloudflareView, Doing, WorkView } from "./cloudflare/onpage.ts";
-import { KEPT, TOKEN_DAYS } from "./cloudflare/setup.ts";
+import { KEPT, PRICES, TOKEN_DAYS } from "./cloudflare/setup.ts";
 import { ago } from "./history.ts";
 import { type Clock, capital, type Html, html, listed, type Part, quoted, ROUTER, route, targetName } from "./html.ts";
 import { CLOUD_NAMES, GITHUB } from "./routing.ts";
@@ -153,7 +153,7 @@ function keyStep(cloud: string, view: CloudflareView, isTyped: boolean, attribut
   }</p><p class="said" id="${part}-said" role="status"></p></form>`;
 }
 
-/** The last: what is made, what it costs and who can get at the keys, before the yes. */
+/** The last: what is made, what is paid for and who can get at the keys, before the yes. */
 function madeStep(view: CloudflareView, attributes: Html): Html {
   const { heard, isReady, account } = view;
   const hears = heard?.hears.map(({ project }) => project) ?? [];
@@ -165,7 +165,7 @@ function madeStep(view: CloudflareView, attributes: Html): Html {
       : ["the key of one cloud"]),
   ];
   return html`<section data-part="made"${attributes}><h2>What will be made</h2>
-<p>In your Cloudflare account, one small program that is always on (a Worker), and one computer that is there only while this machine is away (its container). About $4 a month at 12 hours a day, by their price list, over their Workers Paid plan, which it needs ($5 a month).</p>
+<p>In your Cloudflare account, one small program that is always on (a Worker), and one computer that is there only while this machine is away (its container). It needs their Workers Paid plan. Beyond what that includes, Cloudflare charges for the time that the container is there: <a href="${PRICES}" target="_blank" rel="noreferrer">their prices</a>.</p>
 ${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${heard?.missing.length ? ` Not of ${listed(heard.missing.map(({ project }) => project))}: those wait for this machine.` : ""}</p>`}
 <p class="quiet">${KEPT}.</p>
 <form data-cloudflare${account?.is === "found" ? html` data-account="${account.id}"` : ""}><p class="do"><button class="b solid" name="send"${isReady ? "" : html` aria-disabled="true"`}>Set it up</button> <button class="b" name="close" data-go="/router">Cancel</button></p>${

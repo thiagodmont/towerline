@@ -28,8 +28,8 @@ What it doesn't do:
 
 You pay Cloudflare, nobody else:
 
-- the **Workers Paid plan**, $5 a month;
-- about **$4 a month more** when your computer is away 12 hours a day, by Cloudflare's price list. No container runs while your computer is there. Only once a week one starts for a minute, to have the newest programs ready.
+- the **Workers Paid plan** ([prices](https://developers.cloudflare.com/workers/platform/pricing/));
+- **the time that the standby's container is there**, once that is more than the plan includes ([prices](https://developers.cloudflare.com/containers/platform/pricing/)). How much that is depends on how long your computer is away. No container runs while your computer is there. Only once a week one starts for a minute, to have the newest programs ready.
 
 The jobs themselves cost what they always do on your cloud targets.
 
@@ -87,7 +87,7 @@ Next it asks for each cloud's key. Press only Enter to leave that cloud out.
 
 A key that your terminal has set already, such as `CI_BOAT_KEY`, is taken without a question: it says so. To be asked for it all the same, start with `env -u CI_BOAT_KEY towerline router add cloudflare`.
 
-Then it says what it will make, which keys go with it, what that costs and which projects it hears, and asks `Go on? [y/N]`. Type `y`. A minute or so later:
+Then it says what it will make, which keys go with it, what is paid for and which projects it hears, and asks `Go on? [y/N]`. Type `y`. A minute or so later:
 
 ```text
 ✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns
@@ -121,7 +121,7 @@ Since 0.33.0, `towerline dashboard router` has **Set up Cloudflare…** under **
 1. **Sign in to Cloudflare.** The page finds the sign-in of `wrangler` by itself. When there is none it says what to run in a terminal; then choose **Check again**. With several accounts, choose one.
 2. **A GitHub token of its own.** The link opens GitHub's page with all filled in but the repositories. Paste the token and choose **Save**: the page says for which projects it works, and for which not.
 3. **Keys for your clouds.** Paste one for each cloud. It is tried before it is kept. Leave one empty, and that cloud's jobs wait for your computer.
-4. **What will be made** says what that is and what it costs. **Set it up** makes it, and the page says how far it is. You can leave it meanwhile.
+4. **What will be made** says what that is and what Cloudflare charges for. **Set it up** makes it, and the page says how far it is. You can leave it meanwhile.
 
 A key goes to your computer's agent, and from there to Cloudflare. The browser keeps nothing of it, and the page shows its last 4 characters. The agent forgets a key that you typed and didn't send after 15 minutes without the page.
 
