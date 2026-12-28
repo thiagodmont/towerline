@@ -31,6 +31,7 @@ import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
 import { selfCommand } from "./client.ts";
 import { sentKeys } from "./cloudflare/made.ts";
+import { OnPage, type OnPageOptions } from "./cloudflare/onpage.ts";
 import { removeLeft } from "./cloudflare/wrangler.ts";
 import { CHECK_MS, type CloudChange, type CloudSettings, sizeText, TARGETS_VAR } from "./clouds.ts";
 import { type CodeHost, hostOf as codeHostOf, PullRequests } from "./codehost.ts";
@@ -99,6 +100,9 @@ import {
   type WatcherOptions,
 } from "./watch.ts";
 import { clearRuns, Worker, type WorkerOptions } from "./worker.ts";
+
+/** How many lines of what was said of its standby are kept for the page. */
+const SAID_MOST = 50;
 
 /** How long a stopping agent waits for the pull request lookups still going. */
 const LOOKUP_GRACE_MS = 2000;
@@ -180,6 +184,8 @@ export interface AgentOptions {
   env?: Readonly<Record<string, string | undefined>>;
   /** The times of the jobs on other machines, for tests: as their router gives them, and as their runner runs them. */
   machineTimes?: Pick<MachineTargetOptions, "pushWaitMs" | "pushPollMs" | "takeMs" | "noTakerMs" | "lostMs">;
+  /** How the dashboard's set-up of a standby on Cloudflare runs its programs, and what it asks, for tests. */
+  cloudflare?: { exec?: OnPageOptions["sys"]["exec"] } & Pick<OnPageOptions, "options">;
   /** The clock by which a router says that it is there, for tests. */
   starterTimes?: Pick<BeatsOptions, "now" | "pace">;
   /** How long a push's commit is waited for, and how often it is looked for. */
@@ -298,6 +304,7 @@ export function startAgent({
   workerTimes = {},
   pushTimes = {},
   starterTimes = {},
+  cloudflare = {},
   sweepContainers = sweepHere,
   canContain = noContainersHere,
   sweepMs = SWEEP_MS,
@@ -411,6 +418,15 @@ export function startAgent({
     let routerView = async (_ask: boolean): Promise<RouterView> => ({
       ...{ schema: 1, takes: standing?.takes !== false, standby: null, keys: null, hears: [], missing: [] },
     });
+    /** What was said of its standby lately, for its page. */
+    const saidOfStandby: { at: number; line: string }[] = [];
+    const sayOfStandby = (line: string) => {
+      say(line);
+      saidOfStandby.push({ at: Date.now(), line });
+      if (saidOfStandby.length > SAID_MOST) saidOfStandby.shift();
+    };
+    /** Its standby on Cloudflare, as the dashboard sets it up and changes it. */
+    let onPage: OnPage | undefined;
     /** The same for a page, which asks each few seconds: the projects as they were last read. */
     let standbyPage = async (): Promise<RouterView | undefined> => undefined;
     const standing =
@@ -861,6 +877,8 @@ export function startAgent({
     const theirKeys = keys === undefined ? undefined : keysHere(keys, queue, say);
     // The dashboard, started when first asked for: an agent nobody opens it for listens on no port.
     let dashboard: Dashboard | undefined;
+    /** The clouds that are on, by their names. */
+    const cloudsOn = () => (targets ?? []).filter((its) => its.off?.() !== true).map(({ name }) => name);
     const openDashboard = (page?: string): { url: string; open: string } => {
       dashboard ??= startDashboard(
         {
@@ -874,6 +892,7 @@ export function startAgent({
             return lsView(info(), live, { usual: usualOf(queue, live, now), ...said, coming: toCome() }, now);
           },
           router: () => standbyPage(),
+          cloudflare: () => onPage,
           back: backNow,
           pushed: () => network.pushedLately(),
           ofPushed: (id, what, from) => ofPushed(network, id, what, from),
@@ -1177,12 +1196,12 @@ export function startAgent({
       watcher = its;
       if (standsFor === undefined) {
         const said = new Beats({
-          ...{ file: p.starter, version: VERSION, say, ...starterTimes },
+          ...{ file: p.starter, version: VERSION, say: sayOfStandby, ...starterTimes },
           standsFor: async (containers) => {
             const said = standsForOf({
               ...{ containers, watched: await its.list(), seen: readSeen(p.watched) },
               machines: network.view().machines,
-              targets: (targets ?? []).filter((its) => its.off?.() !== true).map(({ name }) => name),
+              targets: cloudsOn(),
               limits: clouds?.limits ?? {},
               left: (what) => {
                 if (!unsaid.has(what)) say(`its standby can't stand in for all: ${what}`);
@@ -1216,6 +1235,14 @@ export function startAgent({
           return viewOf(await its.list());
         };
         standbyPage = async () => viewOf(await its.lately());
+        if (keys !== undefined)
+          onPage = new OnPage({
+            ...{ p, sys: { env, exec: cloudflare.exec ?? realSystem().exec }, options: cloudflare.options ?? {} },
+            router: (ask) => routerView(ask),
+            targets: cloudsOn,
+            tries: (name, key) => keys.tries(name, key),
+            said: () => saidOfStandby,
+          });
       }
       const look = () => {
         if (!takesNow()) return;
@@ -1255,6 +1282,7 @@ export function startAgent({
         clearInterval(looksAtRouter);
         await upgrader?.stop(here);
         tidier.stop();
+        await onPage?.close();
         beats?.stop();
         watcher?.stop();
         load.stop();

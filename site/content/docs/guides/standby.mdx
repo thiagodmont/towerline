@@ -49,6 +49,8 @@ wrangler login
 
 ## Set it up
 
+Since 0.33.0 the dashboard does it too, without a terminal: see [On the dashboard](#on-the-dashboard).
+
 <Steps>
 <Step>
 ### Look at what it would hear
@@ -112,6 +114,19 @@ To see it work, put your computer to sleep, wait two minutes, and merge a pull r
 </Step>
 </Steps>
 
+## On the dashboard
+
+Since 0.33.0, `towerline dashboard router` has **Set up Cloudflare…** under **Who routes**. It has the same steps as above:
+
+1. **Sign in to Cloudflare.** The page finds the sign-in of `wrangler` by itself. When there is none it says what to run in a terminal; then choose **Check again**. With several accounts, choose one.
+2. **A GitHub token of its own.** The link opens GitHub's page with all filled in but the repositories. Paste the token and choose **Save**: the page says for which projects it works, and for which not.
+3. **Keys for your clouds.** Paste one for each cloud. It is tried before it is kept. Leave one empty, and that cloud's jobs wait for your computer.
+4. **What will be made** says what that is and what it costs. **Set it up** makes it, and the page says how far it is. You can leave it meanwhile.
+
+A key goes to your computer's agent, and from there to Cloudflare. The browser keeps nothing of it, and the page shows its last 4 characters. The agent forgets a key that you typed and didn't send after 15 minutes without the page.
+
+Later, the same page lists the standby's keys: **Replace** puts another in the place of one, once that was tried, and **Remove** deletes one there. **Show its log** has what your computer said of the standby lately, and **Remove…** deletes the standby. After an upgrade, **Bring it up to date** sends the new starter with the keys that are there.
+
 ## The keys
 
 Each key is kept as a secret of the Worker in your Cloudflare account. Give each no more than this:
@@ -167,11 +182,11 @@ To delete all that `add` made (the Worker, its container and their snapshots):
 towerline router remove cloudflare
 ```
 
-It waits until the standby has ended its jobs and given back what it did. Afterwards, delete the GitHub token and the API keys that you made for it. The Workers Paid plan goes on: cancel it at Cloudflare if nothing else of yours needs it.
+Or choose **Remove…** on the dashboard's Router page (since 0.33.0). It waits until the standby has ended its jobs and given back what it did. Afterwards, delete the GitHub token and the API keys that you made for it. The Workers Paid plan goes on: cancel it at Cloudflare if nothing else of yours needs it.
 
 ## After an upgrade
 
-Once your computer has a new version of Towerline, the next standby gets the same one by itself. The starter stays as it was, and `towerline router` says so. It goes on working. To bring it up to date, run `towerline router add cloudflare` again: Enter at each key keeps the one that is there, then `y`.
+Once your computer has a new version of Towerline, the next standby gets the same one by itself. The starter stays as it was, and `towerline router` says so. It goes on working. To bring it up to date, run `towerline router add cloudflare` again: Enter at each key keeps the one that is there, then `y`. Or choose **Bring it up to date** on the dashboard's Router page (since 0.33.0).
 
 ## When it doesn't work
 
@@ -190,7 +205,7 @@ Once your computer has a new version of Towerline, the next standby gets the sam
 | `ready, …, but it hears no push` | The lines under it say why, for each project. |
 | ``doesn't hear: those of web: its `towerline.yml` watches no branch (`watch:`)`` | Add [`watch:`](/docs/guides/watched-branches). |
 | `doesn't hear: those of web: the standby's GitHub token isn't enough: …` | Give the token that repository or right on GitHub. The standby sees it within an hour. For repositories of several owners, see [the standby's GitHub token](/docs/reference/cli#the-standbys-github-token). |
-| `its GitHub token ends in 6 d: …` | Make another, and run `add cloudflare` with it. |
+| `its GitHub token ends in 6 d: …` | Make another, and run `add cloudflare` with it, or choose **Replace** beside it on the dashboard's Router page. |
 
 A job that failed there has its log in `towerline logs`, once the standby has given it back. Until then its status on GitHub says how it ended.
 

@@ -63,6 +63,16 @@ export interface WranglerOptions {
   path?: string;
 }
 
+/** It can't be used as it is on this machine: what a person has to do first. */
+export class Unready extends Error {
+  constructor(
+    readonly needs: "install" | "update" | "login",
+    why: string,
+  ) {
+    super(why);
+  }
+}
+
 export class Wrangler {
   readonly #o: WranglerOptions;
   /** A folder of its own: what it is sent from, with the keys, and what it writes. Nobody else reads it, and it is removed. */
@@ -89,13 +99,14 @@ export class Wrangler {
     const its = version?.slice(1, 4).map(Number) ?? [];
     const older = its.findIndex((n, i) => n !== OLDEST[i]);
     if (version === null || (older >= 0 && (its[older] as number) < (OLDEST[older] as number)))
-      throw new Error(
+      throw new Unready(
+        "update",
         `wrangler ${version?.[0] ?? ""} is too old: \`npm install --global wrangler@latest\` (${OLDEST.join(".")} or later)`,
       );
     const said = await this.#run(["whoami", "--json"], true);
     const who = jsonOf(said.out);
     if (!isObject(who) || who.loggedIn !== true)
-      throw new Error("wrangler isn't signed in to Cloudflare: run `wrangler login`, then this again");
+      throw new Unready("login", "wrangler isn't signed in to Cloudflare: run `wrangler login`, then this again");
     const accounts = Array.isArray(who.accounts) ? who.accounts : [];
     return accounts.flatMap(({ id, name }) => (isId(id) ? [{ id, name: String(name) }] : []));
   }
@@ -184,7 +195,8 @@ export class Wrangler {
     const { sys, signal } = this.#o;
     const program = Bun.which("wrangler", { PATH: this.#path });
     if (program === null)
-      throw new Error(
+      throw new Unready(
+        "install",
         "Cloudflare's command line isn't installed: `npm install --global wrangler`, then `wrangler login`",
       );
     // It is there still, however long a person thought about an answer (`removeLeft`).

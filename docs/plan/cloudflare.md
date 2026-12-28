@@ -135,3 +135,28 @@ towerline router remove cloudflare
   was made meanwhile. A snapshot is found by its application, so none of another Worker's is touched.
 - **For a Towerline that isn't released**, `TOWERLINE_NPM` says what npm is to install there in place of the released one. An
   address can have another the next time, so what a container starts from is then made again for each sending.
+
+### On the dashboard
+
+The Router page sets a standby up, changes its keys and deletes it (TOW-128): what `towerline router add`, `keys` and `remove` do,
+without their terminal. `src/cloudflare/onpage.ts` does it in the agent, `src/cloudflarepage.ts` draws it, and the page is
+docs/plan/router-page.md › The standby on Cloudflare, on its page.
+
+- **The same work as the command's** (`setup.ts`), with the agent's own answers in the place of its socket's. Signing in stays with
+  `wrangler login`, in a terminal: the page says which commands to run there, and looks again when it is asked to. When its user has several
+  accounts, it asks which.
+- **A key that is typed is in the agent's memory alone**, until it is sent, given up, or nobody was at the page for 15 minutes. It is
+  tried first: the GitHub token by what GitHub says of each repository, a cloud's key as `towerline keys set` does. What the page is told of
+  one is its last 4 characters, and an answer never repeats what was asked. The agent stopped, they are typed again.
+- **Nothing is taken from the agent's environment**, nor from the keys that are saved here: the command takes a variable without a
+  question, and says so to who started it, but nobody sees what a service has. The standby's keys are its own, so that each can be ended alone.
+- **One piece of work at a time**, which goes on when the page is left: its lines are the command's, and how it ended stays until somebody
+  read it. "Stop" is the terminal's Ctrl-C, and the agent that stops ends it so too: `cloudflare.json` has it go on from there. The command
+  and the page wait for each other by the same lock.
+- **What is sent goes to the account that was looked at**, and only while what is there is what was seen: set up in a terminal
+  meanwhile, it says to look again.
+- **Whoever has the dashboard's key can do all this.** They can put a key of their own there, so that the standby's jobs run in their
+  account, or delete the standby. They can't read a key, nor choose what the Worker runs, nor name another address for it. The same
+  key could already put another cloud's key here (docs/plan/router-page.md › A cloud's key).
+- **What it can't say**: whether the account has the plan that it needs, as wrangler doesn't. The page says that it needs one, and what
+  Cloudflare answers without it.

@@ -31,6 +31,24 @@ doesn't ask. What it does: docs/plan/hand-over.md.
 - **One that is refused says why, and the question stays**, through a refresh, also once the page knows that it can't be: it says why
   itself then, for as long as that is so. The keyboard goes to what took the button's place.
 
+## The standby on Cloudflare, on its page (TOW-128)
+
+With no standby, "Set up Cloudflare…" is under who routes. It opens a page of its own (`?do=cloudflare`) with the four steps of the mockup:
+sign in, the GitHub token, a key for each cloud, and what will be made and what that costs, with the one button that makes it. With one, the
+standby's part has its log and "Remove…", and under it are its keys. What each does: docs/plan/cloudflare.md › On the dashboard.
+
+- **Each step is a part of its own**, so that a key half typed stays as the account is found. What is being done takes the place of the
+  steps, a line at a time, asked for each second.
+- **The keys are a table**: whose each is, its end, how it is, and "Replace" and "Remove", whose panel opens under its row. The token's row
+  says for which projects it works and when it ends, as its starter says. A cloud's says when it was sent: nobody can try a key that
+  Cloudflare gives back to no one.
+- **Its log is what this machine's agent said of it** since it started: that it took over, what it gave back, why it can't start. What
+  it said there is in its jobs' logs.
+- **Not as in the mockup**: "This month: 38 hours, about $1.90" isn't there yet, as nobody counts these hours (TOW-130). "Pause" is the box
+  under who routes. The account's plan isn't said, as it isn't known.
+- **What was sent isn't what would be now** once Towerline was upgraded, or GitHub's machines were turned on: the page says so, with the
+  button that sends it again.
+
 ## A machine's row (TOW-126)
 
 Its row says how it is and what it runs, how much of it is in use, what it may run and its labels. On a router it opens a panel

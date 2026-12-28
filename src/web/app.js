@@ -3,9 +3,9 @@
 // `#` (or a ticket for it, good once: what `towerline dashboard` opens), and is kept by the browser for this address
 // only: it goes in a header, never in an address. It only reads, but for the settings, which it sends when one is saved,
 // the machines: it adds one, sends the number typed for one that asks by name, edits, pauses and removes them; their router's
-// standby, which it pauses; the clouds' API keys, which it saves, tries and removes; and a job that didn't pass, which it asks
-// to run again. The code that adds a machine is only in this page's memory: never kept, nor in an address. A cloud's key is
-// only in its field, until it is saved: no answer has one.
+// standby, which it pauses, and sets up, changes and removes on Cloudflare; the clouds' API keys, which it saves, tries and
+// removes; and a job that didn't pass, which it asks to run again. The code that adds a machine is only in this page's memory:
+// never kept, nor in an address. A key is only in its field, until it is saved: no answer has one.
 "use strict";
 
 const KEY = "towerline-key";
@@ -24,7 +24,10 @@ const PAGES = {
 const LOG_MS = 1000;
 /** The most of a log that one answer has (`LOG_CHUNK`). */
 const LOG_PART = 256 * 1024;
-/** How often the Router page asks while it waits for a machine: the wait by name stays open only while it asks. */
+/**
+ * How often the Router page asks while it waits for a machine, or for Cloudflare: the wait by name stays open only while it
+ * asks.
+ */
 const JOIN_MS = 1000;
 
 const view = document.getElementById("view");
@@ -57,7 +60,7 @@ function sameAs(el) {
     el.tagName,
     el.name ?? null,
     el.getAttribute("href"),
-    el.dataset.push ?? el.dataset.machines ?? el.dataset.on ?? el.dataset.resume ?? null,
+    el.dataset.push ?? el.dataset.machines ?? el.dataset.on ?? el.dataset.resume ?? el.form?.dataset.of ?? null,
     el.parentElement?.dataset.key ?? null,
   ]);
 }
@@ -227,7 +230,9 @@ async function show(force = false) {
     unanswered();
   }
   follow(run === null ? null : api);
-  refresh = setTimeout(show, page === "router" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
+  // What it waits for, or watches being done, is asked for more often.
+  const isSoon = page === "router" && (/(^|&)join=/.test(query) || view.querySelector("[data-soon]") !== null);
+  refresh = setTimeout(show, isSoon ? JOIN_MS : REFRESH_MS);
 }
 
 /** Asks for what was dropped while something was changed: a refresh, or the page that the reader went to meanwhile. */
@@ -273,7 +278,8 @@ history.scrollRestoration = "manual";
 
 /** A route's page is in place, asked for by a link, a filter or the browser's back and forward. */
 function arrived(hash) {
-  const path = (h) => h?.split("?")[0];
+  // Where a standby is set up is a page of its own.
+  const path = (h) => (/[?&]do=cloudflare(&|$)/.test(h ?? "") ? "cloudflare" : h?.split("?")[0]);
   // The same page with another filter stays where it is, and keeps its focus.
   if (from !== undefined && path(from) !== path(hash)) {
     scrollTo(0, linked ? 0 : (scrolls.get(hash) ?? 0));
@@ -453,6 +459,8 @@ view.addEventListener("input", (event) => {
   if (form !== null) edited(form);
   const cloud = event.target.closest("form[data-cloud]");
   if (cloud !== null) editedCloud(cloud);
+  const there = event.target.closest("form[data-cloudflare]");
+  if (there !== null) typedThere(there);
   const machine = event.target.closest("form[data-machines='edit']");
   if (machine !== null) {
     const said = document.getElementById("machine-said");
@@ -498,6 +506,7 @@ view.addEventListener("submit", (event) => {
   else if (event.target.matches("form[data-machines='number']")) typedNumber(event.target, event.submitter);
   else if (event.target.matches("form[data-machines='lend']")) lend(event.submitter, true);
   else if (event.target.matches("form[data-cloud]")) changeCloud(event.target, event.submitter);
+  else if (event.target.matches("form[data-cloudflare]")) changeThere(event.target, event.submitter);
   else filter(event.target);
 });
 view.addEventListener("keydown", (event) => {
@@ -944,6 +953,74 @@ async function changeCloud(form, submitter) {
     hold(form, false);
     if (!left) showDropped();
   }
+}
+
+/** A key's form as it is typed in: what was said of it before is over, and Save is there once something is. */
+function typedThere(form) {
+  const said = form.querySelector(".said");
+  said.replaceChildren();
+  said.classList.remove("refused");
+  form.elements.key.removeAttribute("aria-invalid");
+  const save = form.querySelector("[data-types]");
+  save.setAttribute("aria-disabled", String(form.elements.key.value.trim() === ""));
+}
+
+/**
+ * Asks something of the standby on Cloudflare: what, by its button's name. A key is tried first, for as long as its page is
+ * there, and nothing of it stays. What is begun there goes on without the page, which says how it goes.
+ */
+async function changeThere(form, submitter) {
+  const button = submitter ?? form.querySelector("button[name]");
+  if (form.dataset.saving === "1" || button.getAttribute("aria-disabled") === "true") return;
+  form.dataset.saving = "1";
+  const { hash } = location;
+  const { name, value } = button;
+  const said = form.querySelector(".said");
+  const field = button.dataset.types === undefined ? undefined : form.elements.key;
+  const words = button.textContent;
+  const isTrying = field !== undefined || name === "token";
+  let left = false;
+  said.replaceChildren();
+  said.classList.remove("refused");
+  button.setAttribute("aria-disabled", "true");
+  hold(form, true);
+  if (isTrying) button.textContent = "Testing…";
+  saving = field === undefined ? undefined : new AbortController();
+  try {
+    const asked = {
+      ...(form.dataset.of === undefined ? {} : { cloud: form.dataset.of }),
+      ...(field === undefined ? {} : { key: field.value.trim() }),
+      ...(name === "look" && value !== "" ? { account: value } : {}),
+      ...(name === "remove" && value === "force" ? { force: true } : {}),
+    };
+    const otherwise =
+      field === undefined
+        ? {}
+        : { signal: saving.signal, silent: "The agent didn't answer: it may have it still. Look again in a moment." };
+    const done = await change(`cloudflare/${name}`, asked, said, otherwise);
+    if (done === undefined) {
+      if (location.hash === hash) field?.setAttribute("aria-invalid", "true");
+      else if (field !== undefined) field.value = "";
+      return;
+    }
+    if (field !== undefined) field.value = "";
+    left = button.dataset.go !== undefined && location.hash === hash && location.hash !== `#${button.dataset.go}`;
+    if (left) location.hash = button.dataset.go;
+  } finally {
+    saving = undefined;
+    delete form.dataset.saving;
+    button.textContent = words;
+    button.setAttribute("aria-disabled", String(field !== undefined && field.value.trim() === ""));
+    hold(form, false);
+    if (!left) await showDropped();
+  }
+  // What had the focus is gone, with what was asked: it goes to what is next there.
+  if (left || document.activeElement !== document.body) return;
+  const next = ["[data-first]", ".steps .step:not([hidden]) input", ".steps [name='send']", "h1"];
+  const found = next
+    .map((one) => view.querySelector(one))
+    .find((one) => one !== null && one.closest("[hidden]") === null);
+  found?.focus({ preventScroll: true });
 }
 
 /** Turns a cloud on, by its row's button. One that can't run jobs yet opens its panel, which has what it lacks. */

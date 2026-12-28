@@ -5,6 +5,8 @@ import { byClick } from "./again.ts";
 import type { MachineChanged, Paused } from "./agent.ts";
 import type { CommitHere } from "./api.ts";
 import type { RouterView } from "./beats.ts";
+import type { OnPage } from "./cloudflare/onpage.ts";
+import { SET_UP, setUpPage } from "./cloudflarepage.ts";
 import { type CloudChange, MOST, SIZE } from "./clouds.ts";
 import { changeStatus } from "./config.ts";
 import type { ConfigChanged, ConfigView } from "./configure.ts";
@@ -23,6 +25,7 @@ import {
   USUAL_MS,
   usualTimes,
 } from "./history.ts";
+import { type Clock, itself } from "./html.ts";
 import { keyOf } from "./jobs.ts";
 import { labelsProblem } from "./labels.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
@@ -31,7 +34,6 @@ import { FINAL, type Job } from "./model.ts";
 import type { Adding, Joining, NetworkStatus, PushedThere } from "./network.ts";
 import {
   type Again,
-  type Clock,
   type Clouds,
   type JobTimes,
   type NeedsLabels,
@@ -69,10 +71,11 @@ import style from "./web/style.css" with { type: "text" };
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It only reads, but for this machine's settings (`POST /api/settings`), the machines
  * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, edit, pause,
- * remove), its standby there, which it pauses, its clouds' API keys (`POST /api/keys/…`: save, test, remove; none is ever given
- * back), and a job that didn't pass, which it runs again (`POST /api/runs/<id>/again`): each with its key and from its own page.
- * With the key, one can do what `towerline machines` does, but give a machine the permission to push; and start again
- * what ran here already, for the same commit, never a command of one's own.
+ * remove), its standby there, which it pauses, and sets up, changes and deletes on Cloudflare (`POST /api/cloudflare/…`), its
+ * clouds' API keys (`POST /api/keys/…`: save, test, remove; none is ever given back), and a job that didn't pass, which it runs
+ * again (`POST /api/runs/<id>/again`): each with its key and from its own page. With the key, one can do what `towerline
+ * machines` and `towerline router` do, but give a machine the permission to push; and start again what ran here already, for the
+ * same commit, never a command of one's own.
  */
 
 /** What the dashboard reads: the agent's queue, what runs and waits as `ls` says it, and where logs are. */
@@ -100,6 +103,8 @@ export interface DashboardSource {
   commit?(commit: string): Pick<CommitHere, "runs">;
   /** Runs a job again, by its id, or throws why it can't (`towerline rerun`). */
   again?(id: string): Promise<void>;
+  /** The standby on Cloudflare (`towerline router add cloudflare`); none where there can be no standby, or that only shows. */
+  cloudflare?(): OnPage | undefined;
   /** Turns a cloud on or off, or changes its limit or its machines' size, or throws why it can't. */
   changeCloud?(name: string, change: CloudChange): Promise<Pick<ConfigChanged, "waiting">>;
   /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
@@ -287,6 +292,8 @@ const RUN = /^\/api\/runs\/([^/]+)$/;
 const MACHINE_CHANGE = /^\/api\/machines\/(add|edit|pause|remove|standby|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
 const KEY_CHANGE = new RegExp(`^/api/keys/(${KEY_NAMES.join("|")})(?:/(test|remove))?$`);
 const CLOUD_CHANGE = new RegExp(`^/api/clouds/(${CLOUD_NAMES.join("|")})$`);
+const CLOUDFLARE_CHANGE =
+  /^\/api\/cloudflare\/(look|token|cloud-key|forget|send|update|replace|remove-key|remove|stop|seen|close)$/;
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 const AGAIN = /^\/api\/runs\/([^/]+)\/again$/;
 const PUSHED = /^\/api\/pushed\/([A-Za-z0-9-]{1,64})(?:\/(log))?$/;
@@ -302,13 +309,14 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   const again = AGAIN.exec(url.pathname)?.[1];
   const keys = KEY_CHANGE.test(url.pathname);
   const cloud = CLOUD_CHANGE.exec(url.pathname)?.[1];
+  const cloudflare = CLOUDFLARE_CHANGE.exec(url.pathname)?.[1];
   // A change that is never a page: only a settings' address is both.
-  const only = machines || keys || cloud !== undefined || again !== undefined;
+  const only = machines || keys || [cloud, cloudflare, again].some((its) => its !== undefined);
   const changes = (settings || only) && req.method === "POST";
   if (req.method !== "GET" && req.method !== "HEAD" && !changes)
     return text(
       405,
-      "the dashboard only reads, but for its settings, its machines, its clouds and a job run again",
+      "the dashboard only reads, but for its settings, its machines, its clouds, its standby and a job run again",
       undefined,
       {
         allow: settings ? "GET, POST" : only ? "POST" : "GET",
@@ -336,6 +344,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
     if (req.headers.get("origin") !== `http://${host}`) return text(403, "not from this page");
     if (again !== undefined) return runAgain(decoded(again), source);
     if (keys) return changeKey(url.pathname, await req.text(), source, req.signal);
+    if (cloudflare !== undefined) return changeCloudflare(cloudflare, await req.text(), source, req.signal);
     if (cloud !== undefined) return changeCloud(cloud, await req.text(), source);
     return machines ? changeMachines(url.pathname, await req.text(), source) : change(await req.text(), source, now);
   }
@@ -600,9 +609,16 @@ function settingsOf(source: DashboardSource, now: number): string {
 
 /** The Router page, with what its query asks for: the machine being added, or one of them, or a cloud, being changed. */
 function routerOf(query: URLSearchParams, source: DashboardSource, now: number, router?: RouterView): string {
-  const [id, machine, cloud, change] = ["join", "machine", "cloud", "do"].map((name) => query.get(name) ?? undefined);
+  const [id, machine, cloud, there, change] = ["join", "machine", "cloud", "there", "do"].map(
+    (name) => query.get(name) ?? undefined,
+  );
   const changes = source.changeMachines;
   const view = source.machines();
+  const cloudflare = source.cloudflare?.();
+  if (cloudflare !== undefined && router !== undefined && change === SET_UP) {
+    cloudflare.opened();
+    return setUpPage(cloudflare.view(), router, itself(view.machines.find((m) => m.here)), cloud).text;
+  }
   const edited = machine === undefined ? undefined : view.machines.find((m) => m.name === machine);
   // Asked for again and again while the page waits: the wait by name stays open while it is.
   const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
@@ -610,6 +626,8 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
   return routerPage(view, source.ls(now), now, clockOf(now, source.timeZone), {
     ...(router === undefined ? {} : { router, pauses: changes !== undefined }),
     ...(back === undefined ? {} : { back }),
+    ...(cloudflare === undefined ? {} : { cloudflare: cloudflare.view() }),
+    ...(there === undefined ? {} : { there }),
     clouds: cloudsOf(source),
     edits: source.changeCloud !== undefined,
     ...(source.keys === undefined ? {} : { keys: source.keys.view() }),
@@ -666,6 +684,52 @@ async function changeKey(
     if (wrong !== undefined) return text(400, wrong);
     await keys.set(name, key as string, signal);
     return said({});
+  } catch (error) {
+    return text(409, (error as Error).message);
+  }
+}
+
+/** Changes the standby on Cloudflare as the page asks: JSON with nothing of it, or why nothing was begun, in words. */
+async function changeCloudflare(
+  what: string,
+  body: string,
+  source: DashboardSource,
+  signal: AbortSignal,
+): Promise<Response> {
+  const its = source.cloudflare?.();
+  if (its === undefined) return text(404, "no such page");
+  let asked: Record<string, unknown> = {};
+  try {
+    asked = Object(JSON.parse(body === "" ? "{}" : body)) as Record<string, unknown>;
+  } catch {
+    // Said as nothing asked: the parser's words may have a part of a key.
+  }
+  const { account, cloud, key, force = false } = asked;
+  const isText = (value: unknown) => value === undefined || typeof value === "string";
+  if (![account, key].every(isText) || typeof force !== "boolean")
+    return text(400, "`account` and `key` are texts, and `force` is true or false");
+  if (["cloud-key", "forget", "replace", "remove-key"].includes(what) && !CLOUD_NAMES.includes(String(cloud)))
+    return text(400, `\`cloud\` is one of ${CLOUD_NAMES.join(", ")}`);
+  if (["cloud-key", "replace"].includes(what) && key === undefined) return text(400, "the key is a text");
+  const [of, typed] = [String(cloud), key as string | undefined];
+  const does: Record<string, () => unknown> = {
+    // Its answer is on the page, once it is there.
+    look: () => void its.look(account as string | undefined),
+    token: () => its.token(typed, signal),
+    "cloud-key": () => its.key(of, typed as string, signal),
+    forget: () => its.key(of),
+    send: () => its.send(),
+    update: () => its.update(),
+    replace: () => its.replace(of, typed as string, signal),
+    "remove-key": () => its.removeKey(of),
+    remove: () => its.remove(force),
+    stop: () => its.stop(),
+    seen: () => its.seen(),
+    close: () => its.forget(),
+  };
+  try {
+    await does[what]?.();
+    return text(200, "{}", "application/json");
   } catch (error) {
     return text(409, (error as Error).message);
   }
