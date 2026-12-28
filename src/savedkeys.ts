@@ -295,6 +295,8 @@ export class Keys {
       if (its.saved === undefined) throw new Error(noneSaved(name));
       const why = await its.look?.();
       if (why !== undefined) return why;
+      // The file is read again when it couldn't be, and may have none for it: the variable's isn't one that is saved here.
+      if (its.saved === undefined) throw new Error(noneSaved(name));
       const key = its.value as string;
       return unsaid((await this.#tries(name, key)) ?? "", key) || undefined;
     });

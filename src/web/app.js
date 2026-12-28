@@ -119,7 +119,9 @@ function putSettings(body) {
     // The same form still, for the same machine: one that asks after another is another's.
     const same =
       after?.matches("form") && after.dataset.n === part.dataset.n && after.dataset.from === part.dataset.from;
-    if (part.matches("form") && (changing(part) || typing) && same) all = false;
+    // A cloud's key while it is tried: its button says so, and isn't there to press again.
+    const asking = part.dataset.cloud !== undefined && part.dataset.saving === "1";
+    if (part.matches("form") && (changing(part) || typing || asking) && same) all = false;
     else part.replaceWith(after ?? part);
   }
   again()?.focus({ preventScroll: true });
@@ -214,6 +216,9 @@ async function show(force = false) {
   follow(run === null ? null : api);
   refresh = setTimeout(show, page === "router" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
 }
+
+/** Asks for what was dropped while something was changed: a refresh, or the page that the reader went to meanwhile. */
+const showDropped = () => show(location.hash !== placed);
 
 /** Words alone in the view: there is no page to show. */
 function say(text) {
@@ -402,7 +407,7 @@ async function save(form) {
   } finally {
     saves++;
     delete form.dataset.saving;
-    if (location.hash === hash) show();
+    showDropped();
   }
 }
 
@@ -580,6 +585,7 @@ async function changeMachines(form, submitter) {
   if (form.dataset.saving === "1") return;
   form.dataset.saving = "1";
   const { hash } = location;
+  let left = false;
   const said = form.querySelector(".said");
   said.replaceChildren();
   said.classList.remove("refused");
@@ -614,11 +620,12 @@ async function changeMachines(form, submitter) {
     toSay = (done.waiting ?? [])
       .map((job) => `${job.project} › ${job.name} waits, and can run nowhere now: \`towerline cancel ${job.id}\`. `)
       .join("");
-    location.hash = "/router";
+    left = location.hash === hash;
+    if (left) location.hash = "/router";
   } finally {
     delete form.dataset.saving;
-    // A refresh asked for meanwhile was dropped: the page asks again, or a wait by name would end unseen.
-    if (location.hash === hash) show();
+    // Or a wait by name would end unseen. A page that this one goes to is asked for as it does.
+    if (!left) showDropped();
   }
 }
 
@@ -630,9 +637,7 @@ async function pauseStandby(box) {
   said.classList.remove("refused");
   if ((await change("machines/standby", { paused: !box.checked }, said)) === undefined) box.checked = !box.checked;
   box.setAttribute("aria-disabled", "false");
-  // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The one that is in place stays as
-  // it is, with what is being typed there.
-  await show(location.hash !== placed);
+  await showDropped();
 }
 
 view.addEventListener("click", (event) => {
@@ -651,15 +656,24 @@ view.addEventListener("click", (event) => {
   );
 });
 
-/** What was said of a saved key once it was tried, at the page's address then: it stays there while the page is refreshed. */
+/**
+ * What was said last of a saved key, at the page's address then: it stays there while the page is refreshed. What came of
+ * trying it is of that key alone (`from`), and is over once there is another, or none.
+ */
 let tried;
 
-/** Says what a cloud said of its saved key, on the page where it was tried. */
+/** Keeps what `said` says now, for the page that is put in the place of this one. */
+function keepTried(said, hash, from) {
+  tried = { hash, from, words: [...said.childNodes], refused: said.classList.contains("refused") };
+}
+
+/** Says what was said of a cloud's saved key, on the page where that was. */
 function showTried() {
-  if (tried?.hash !== location.hash) tried = undefined;
   const said = document.getElementById("key-said");
+  const another = tried?.from !== undefined && tried.from !== said?.closest("form").dataset.from;
+  if (tried?.hash !== location.hash || another) tried = undefined;
   if (said === null || tried === undefined || said.textContent !== "") return;
-  said.replaceChildren(...quoted(tried.text));
+  said.replaceChildren(...tried.words);
   said.classList.toggle("refused", tried.refused);
 }
 
@@ -667,6 +681,7 @@ function showTried() {
 function typedKey(form) {
   const { key, save } = form.elements;
   const said = document.getElementById("key-said");
+  tried = undefined;
   said.replaceChildren();
   said.classList.remove("refused");
   key.removeAttribute("aria-invalid");
@@ -680,6 +695,7 @@ async function changeKey(form, submitter) {
   if (form.dataset.saving === "1" || field?.value.trim() === "") return;
   form.dataset.saving = "1";
   const { hash } = location;
+  let left = false;
   const path = `keys/${form.dataset.cloud}`;
   const said = document.getElementById("key-said");
   const words = button.textContent;
@@ -690,18 +706,26 @@ async function changeKey(form, submitter) {
   button.setAttribute("aria-disabled", "true");
   try {
     if (button.name === "remove") {
-      if ((await change(`${path}/remove`, {}, said)) === undefined || location.hash !== hash) return;
-      location.hash = `/router?cloud=${form.dataset.cloud}`;
+      if ((await change(`${path}/remove`, {}, said)) === undefined) {
+        // It may be used no more all the same, and this form gone with it: why it wasn't deleted is said there still.
+        keepTried(said, hash);
+        return;
+      }
+      left = location.hash === hash;
+      if (left) location.hash = `/router?cloud=${form.dataset.cloud}`;
       return;
     }
     button.textContent = "Testing…";
     if (button.name === "test") {
       const answer = await change(`${path}/test`, {}, said);
-      if (answer === undefined) return;
-      const text = answer.why === null ? "It works: a job could run there now." : `It doesn't work now: ${answer.why}.`;
-      tried = { hash, text, refused: answer.why !== null };
-      said.replaceChildren();
-      showTried();
+      if (answer !== undefined) {
+        const { why } = answer;
+        said.replaceChildren(
+          ...quoted(why === null ? "It works: a job could run there now." : `It doesn't work now: ${why}.`),
+        );
+        said.classList.toggle("refused", why !== null);
+      }
+      keepTried(said, hash, form.dataset.from);
       return;
     }
     // It is saved if it works, unless this page goes: there is nothing here to cancel.
@@ -723,14 +747,17 @@ async function changeKey(form, submitter) {
       from = undefined;
       await show(true);
       view.querySelector("[data-first]")?.focus({ preventScroll: true });
-    } else location.hash = saved.slice(1);
+    } else {
+      left = true;
+      location.hash = saved.slice(1);
+    }
   } finally {
     delete form.dataset.saving;
     button.textContent = words;
     button.setAttribute("aria-disabled", "false");
     cancel.hidden = false;
     if (field !== undefined) field.readOnly = false;
-    if (location.hash === hash) show();
+    if (!left) showDropped();
   }
 }
 
