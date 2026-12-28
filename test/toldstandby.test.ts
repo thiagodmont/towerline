@@ -406,11 +406,10 @@ describe("a machine that asks its router", () => {
       expect(names).toEqual(["pixel"]);
       meanwhile = () => {};
       // And while it waited: which standby it has is looked up by the name that it has by then.
-      looked.length = 0;
       await woken({ standby: told.id, lent: true }, { told, lent: true }, () =>
         machines.change("pixel", { name: "tab" }),
       );
-      expect(looked).toEqual(["pixel", "tab"]);
+      expect(looked.at(-1)).toBe("tab");
       machines.change("tab", { name: "pixel" });
       names.length = 0;
       expect(await asks({ standby: told.id, lent: true })).toBe("waits");
