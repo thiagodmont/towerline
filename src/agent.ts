@@ -486,6 +486,7 @@ export function startAgent({
           used: running.reduce((used, job) => used + job.weight, 0),
           running: running.filter(({ repo }) => may(repo)).map(({ project, name }) => ({ project, name })),
           ...(containers !== undefined && containers.why === undefined ? { containers: true } : {}),
+          ...(network.asksStandby ? { standby: true } : {}),
           ...(upgrader?.state === undefined ? {} : { upgrade: upgrader.state }),
         });
       },
@@ -531,6 +532,7 @@ export function startAgent({
           onIdle: () => network.changed(),
           ...workerTimes,
         }),
+      standby: () => beats?.there,
       addresses,
       // Its home address changed on the same network: as `config set listen` with the new one.
       follow: (listen) => configure({ listen }),
@@ -1209,6 +1211,7 @@ export function startAgent({
               machines: network.view().machines,
               targets: cloudsOn(),
               limits: clouds?.limits ?? {},
+              asks: (name) => network.standbyId(name),
               left: (what) => {
                 if (!unsaid.has(what)) say(`its standby can't stand in for all: ${what}`);
                 unsaid.add(what);

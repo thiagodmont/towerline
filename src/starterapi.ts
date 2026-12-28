@@ -9,13 +9,29 @@ import { parseBeat, type Starter } from "./starter.ts";
 /** Said of what was here, and is no more. */
 export const GONE = 410;
 
+/** How long what a machine asks its router's standby may be: a part of a job's log, and what the job gave. */
+const MOST_ASKED = 6 * 1024 * 1024;
+
 /** How long a beat may be: a router with a pattern among its watched branches says the heads of all it ever saw. */
 const MOST_BEAT = 16 * 1024 * 1024;
 
 /** What a starter knows its router's key by: from this no one gets the key. */
 export async function hashOf(key: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
-  return [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return inHex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key)));
+}
+
+const inHex = (bytes: ArrayBuffer): string =>
+  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+
+/**
+ * The key by which a starter knows one of its router's machines: made from the hash alone, so that the starter keeps no list, and
+ * nobody who has one gets the hash or another's.
+ */
+export async function machineKey(hash: string, machine: string): Promise<string> {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const how = { name: "HMAC", hash: "SHA-256" };
+  const key = await crypto.subtle.importKey("raw", bytes(hash), how, false, ["sign"]);
+  return inHex(await crypto.subtle.sign("HMAC", key, bytes(`machine ${machine}`)));
 }
 
 /** Whether two hashes are the same, in as long as it takes for any two. */
@@ -43,9 +59,17 @@ export async function isFor(request: Request, hash: string): Promise<boolean> {
   return given !== undefined && same(await hashOf(given), hash);
 }
 
+/** Which of the machines of the router whose key has this hash a request comes from, if it does from one (`machineKey`). */
+export async function machineOf(request: Request, hash: string): Promise<string | undefined> {
+  const its = /^Machine ([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(request.headers.get("authorization") ?? "");
+  const [, machine, key] = its ?? [];
+  if (machine === undefined || key === undefined) return undefined;
+  return same(await machineKey(hash, machine), key) ? machine : undefined;
+}
+
 /** What answers the requests to a starter, of the router whose key has this hash. */
 export function starterApi(
-  starter: Pick<Starter, "hear" | "parcel" | "log">,
+  starter: Pick<Starter, "hear" | "parcel" | "log" | "machine">,
   hash: string,
 ): (request: Request) => Promise<Response> {
   if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("the starter wasn't given the hash of its router's key");
@@ -53,8 +77,21 @@ export function starterApi(
   const text = (said: string | undefined) =>
     said === undefined ? new Response("gone\n", { status: GONE }) : new Response(said);
   return async (request) => {
-    if (!(await isFor(request, hash))) return nothing();
     const path = new URL(request.url).pathname;
+    const machine = await machineOf(request, hash);
+    // One of its machines may ask its standby, and nothing else.
+    if (machine !== undefined && request.method === "POST" && path === "/machine") {
+      const asked = await bodyOf(request, MOST_ASKED);
+      if (asked === undefined) return new Response("it is too long\n", { status: 413 });
+      try {
+        const said = await starter.machine(machine, asked);
+        // None is there that it could ask.
+        return said === undefined ? new Response(null, { status: 204 }) : new Response(said);
+      } catch (error) {
+        return new Response(`${(error as Error).message}\n`, { status: 503 });
+      }
+    }
+    if (!(await isFor(request, hash))) return nothing();
     if (request.method === "POST" && path === "/beat") {
       const said = await bodyOf(request, MOST_BEAT);
       if (said === undefined) return new Response("it is too long\n", { status: 413 });

@@ -86,13 +86,14 @@ both's. Not a job: a set's jobs need each other's outputs, and two routers would
 ### What the two say
 
 The router's side is `src/beats.ts`, the starter's `src/starterapi.ts`, which answers a web request with nothing of a host's
-own in it. The router is the one who asks, always:
+own in it. The router is the one who asks, or one of its machines (docs/plan/standby-machines.md):
 
 | Request                        | What it is                                                                       |
 | ------------------------------ | -------------------------------------------------------------------------------- |
 | `POST /beat`                   | "I'm here", with what a standby would need: whose the pushes are, and what waits |
 | `GET /parcels/<id>`            | what a standby gave back: its last copy                                          |
 | `GET /parcels/<id>/logs/<job>` | the log of a job of it                                                           |
+| `POST /machine`                | what one of the router's machines asks the standby, passed on as it is           |
 
 - **`starter.json`** in Towerline's folder says where the starter is, and the key (`towerline router add` writes it). It is read
   at each beat, so it counts from the next one on. With none, nothing of all this happens.

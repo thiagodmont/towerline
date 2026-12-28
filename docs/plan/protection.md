@@ -10,8 +10,10 @@ their code.
   container can read all of them, the providers' command lines too. `add` says so before it asks for one. The guide says the
   least each needs: for GitHub, a fine-grained token for the chosen repositories, with contents to read, commit statuses to
   write, and actions to write only if `github` is among the targets.
-- **The starter's address is public**, and takes one thing: what the router says, with a key made by `add`, of which the starter
-  has only the hash. A wrong key gets the same answer as an address that isn't there. What it takes is checked and bounded.
+- **The starter's address is public**, and takes two things: what the router says, with a key made by `add`, of which the starter
+  has only the hash; and what a machine of the router's asks the standby, with a key made of that hash for it alone
+  (docs/plan/standby-machines.md). A wrong key gets the same answer as an address that isn't there. What it takes is checked and
+  bounded.
 - **That key can't have another's code run.** The standby takes only a repository that its GitHub token may write to: any token
   can read a public one, and a stranger's would run its jobs on the user's clouds, for the user's money. Who has the key
   could have the standby start, run a set of those repositories again, and read its jobs' logs. `add` alone keeps the key; `remove`, then

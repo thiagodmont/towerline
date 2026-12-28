@@ -7,6 +7,7 @@ import type { AgentInfo, Event } from "../src/api.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
 import { CloudSettings } from "../src/clouds.ts";
+import { changeConfig } from "../src/config.ts";
 import { configView } from "../src/configure.ts";
 import type { Target } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
@@ -109,12 +110,34 @@ describe("towerline config", () => {
     expect((await config()).err).toContain("`upgrade` is `router` (to its router's version, by itself), or not there");
   });
 
+  it("has it run its router's standby's jobs too, or not, as its user says here alone", async () => {
+    expect((await config("set", "standby", "on")).out).toContain("\nstandby: on\n");
+    expect(file()).toEqual({ standby: true });
+    for (const off of [
+      ["set", "standby", "off"],
+      ["unset", "standby"],
+    ]) {
+      writeFileSync(paths(dir).config, '{"standby": true}');
+      expect((await config(...off)).out).toContain("\nstandby: off (the default)\n");
+      expect(file()).toEqual({});
+    }
+    expect(await config("set", "standby", "yes")).toMatchObject({
+      ...{ code: EXIT.usage, err: expect.stringContaining("`standby` is `on` (") },
+    });
+    // Said to the agent as it is: false is as not there.
+    writeFileSync(paths(dir).config, '{"standby": true, "slots": 2}');
+    changeConfig(paths(dir), { standby: false }).write();
+    expect(file()).toEqual({ slots: 2 });
+    writeFileSync(paths(dir).config, '{"standby": "on"}');
+    expect((await config()).err).toContain("`standby` is true (it runs its router's standby's jobs too), or not there");
+  });
+
   it("says each setting, its default when the file doesn't say it, and starts no agent", async () => {
     const { code, out, err } = await config();
     expect(code).toBe(EXIT.ok);
     expect(out).toBe(
       "role: router and runner: it decides where jobs go, and runs some itself\nslots: 1 (the default)\ntargets: github (the default)\nkeys.instabox: CI_INSTABOX_KEY (the default)\n" +
-        `keys.boat: CI_BOAT_KEY (the default)\nkeys.celesto: CI_CELESTO_KEY (the default)\nlisten: none (the default)\nrouter: none (the default)\nupgrade: by hand (the default)\nfile: ${paths(dir).config}\n`,
+        `keys.boat: CI_BOAT_KEY (the default)\nkeys.celesto: CI_CELESTO_KEY (the default)\nlisten: none (the default)\nrouter: none (the default)\nupgrade: by hand (the default)\nstandby: off (the default)\nfile: ${paths(dir).config}\n`,
     );
     expect(err).toBe("");
     expect(existsSync(paths(dir).socket)).toBe(false);
@@ -141,6 +164,7 @@ describe("towerline config", () => {
       listen: { value: null, set: false, running: null },
       router: { value: null, set: false, running: null },
       upgrade: { value: null, set: false, running: null },
+      standby: { value: false, set: false, running: null },
       targetsOver: null,
       restart: true,
     });
@@ -167,7 +191,7 @@ describe("towerline config", () => {
       expect(err).toContain("usage: towerline config");
     }
     expect((await config("set", "slot", "2")).err).toContain(
-      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, keys.celesto, most.github, most.instabox, most.boat, most.celesto, size.instabox, listen, router, upgrade)",
+      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, keys.celesto, most.github, most.instabox, most.boat, most.celesto, size.instabox, listen, router, upgrade, standby)",
     );
     expect((await config("set", "slots", "two")).code).toBe(EXIT.usage);
     expect(await config("set", "most.boat", "many")).toMatchObject({

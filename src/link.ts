@@ -13,6 +13,7 @@ import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 import { HOLD_MS, type RouterSays, RUNNER_API } from "./runners.ts";
 import { smallBytes } from "./strangers.ts";
+import { parseTold, type ToldStandby } from "./toldstandby.ts";
 import type { RouterSide } from "./worker.ts";
 
 /*
@@ -35,6 +36,8 @@ export interface RouterFile {
   mayPush?: boolean;
   /** What the router's user says this machine has, as it said last (`src/labels.ts`): known while it is away too. */
   labels?: string[];
+  /** What it said last of its standby, on a machine that asks that one too: what it goes by while its router is away. */
+  standby?: ToldStandby;
   /** What the router said of itself as this machine joined it; nothing when Towerline 0.18.0 did. */
   router?: { name: string; version: string };
 }
@@ -276,6 +279,7 @@ export function readRouter(path: string): RouterFile | undefined {
     new X509Certificate(kept.cert);
     // Labels that can't be read aren't known: the router says them again with its next answer.
     if (kept.labels !== undefined && labelsProblem(kept.labels) !== undefined) delete kept.labels;
+    if (kept.standby !== undefined && parseTold(kept.standby) === undefined) delete kept.standby;
     return words.every((word) => typeof word === "string" && word !== "") ? kept : undefined;
   } catch {
     return undefined;
@@ -292,6 +296,8 @@ export interface LinkState {
   /** Whether the router runs what this machine pushes, as it last said; and whether it gives it no new job. */
   mayPush?: boolean;
   paused?: boolean;
+  /** Whether the router lends its pushes to its standby now, which may have jobs then for this machine too. */
+  lent?: boolean;
   seenAt: number | null;
 }
 
@@ -311,11 +317,14 @@ export class Link {
   readonly #about: () => About;
   readonly #say: (line: string) => void;
   readonly #kept: ((router: RouterFile) => void) | undefined;
+  readonly #asksStandby: () => boolean;
   readonly #find: (keyHash: string, ports: readonly number[]) => Promise<string[]>;
   readonly #retryMs: number;
   readonly #work: LinkWork;
   /** The labels its router said last, as it said them, also when they aren't ones that this Towerline knows. */
   #heard: unknown;
+  /** The same of what it said of its standby: the id of that, or nothing. */
+  #heardOf: string;
   /** What the ask held now said, and how to end it. */
   #held: { said: string; end: AbortController } | undefined;
   readonly #left = new AbortController();
@@ -331,6 +340,8 @@ export class Link {
     kept?: (router: RouterFile) => void;
     /** Where the router says it is, asked on this machine's networks, when none of its addresses answers (`findRouterAgain`). */
     find?: (keyHash: string, ports: readonly number[]) => Promise<string[]>;
+    /** Whether this machine asks its router's standby for jobs too: then it hears of it, and else it forgets what it heard. */
+    asksStandby?: () => boolean;
     retryMs?: number;
   }) {
     this.#router = options.router;
@@ -340,6 +351,8 @@ export class Link {
     this.#work = options.work;
     this.#kept = options.kept;
     this.#find = options.find ?? findRouterAgain;
+    this.#asksStandby = options.asksStandby ?? (() => false);
+    this.#heardOf = options.router.standby?.id ?? "";
     this.#retryMs = options.retryMs ?? 1000;
     this.#ended = this.#run();
   }
@@ -355,9 +368,10 @@ export class Link {
 
   /** What it says as it asks. Its labels, and whether it is paused, are only what it heard: both are its router's to say. */
   #says(): string {
-    const { connected, paused = false } = this.#state;
+    const { connected, paused = false, lent = false } = this.#state;
     const heard = { labels: this.#heard, ...(connected ? { paused } : {}) };
-    return JSON.stringify({ about: this.#about(), ...this.#work.ask(), ...heard });
+    const standby = this.#asksStandby() ? { standby: this.#heardOf, lent } : {};
+    return JSON.stringify({ about: this.#about(), ...this.#work.ask(), ...heard, ...standby });
   }
 
   async stop(): Promise<void> {
@@ -440,6 +454,21 @@ export class Link {
     return true;
   }
 
+  /** Takes what the router says of its standby: whether that changed. Not said: it is as it was, unless none is asked any more. */
+  #standsBy(said: unknown): boolean {
+    const { standby: before } = this.#router;
+    if (!this.#asksStandby()) {
+      this.#heardOf = "";
+      delete this.#router.standby;
+    } else if (said !== undefined) {
+      const told = parseTold(said);
+      this.#heardOf = String(Object(said).id ?? "");
+      if (told === undefined) delete this.#router.standby;
+      else this.#router.standby = told;
+    }
+    return before?.id !== this.#router.standby?.id;
+  }
+
   /** One ask: why it failed, or nothing. `wait`: it may be held until there is a job. */
   async #ask(wait: boolean): Promise<string | undefined> {
     const timeout = AbortSignal.timeout(HOLD_MS + 10_000);
@@ -456,6 +485,8 @@ export class Link {
         job,
         mayPush,
         paused,
+        lent,
+        standby,
         labels,
         name: its,
         addresses: told,
@@ -466,6 +497,8 @@ export class Link {
         job?: GivenJob;
         mayPush?: unknown;
         paused?: unknown;
+        lent?: unknown;
+        standby?: unknown;
         labels?: unknown;
       };
       const about = parseAbout(router?.about);
@@ -483,6 +516,7 @@ export class Link {
         );
       this.#state = {
         ...{ connected: true, router: { name, about }, mayPush: mayPush === true, paused: rests, seenAt: Date.now() },
+        lent: lent === true,
       };
       const renamed = typeof its === "string" && its !== this.#router.name && MACHINE_NAME.test(its);
       if (renamed) {
@@ -492,7 +526,8 @@ export class Link {
       const allowed = this.#router.mayPush !== (mayPush === true);
       this.#router.mayPush = mayPush === true;
       const labelled = this.#labelled(labels);
-      if (this.#told(told) || renamed || allowed || labelled) this.#kept?.(this.#router);
+      const stands = this.#standsBy(standby);
+      if (this.#told(told) || renamed || allowed || labelled || stands) this.#kept?.(this.#router);
       if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {

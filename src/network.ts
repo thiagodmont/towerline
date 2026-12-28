@@ -39,6 +39,7 @@ import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
 import { Strangers } from "./strangers.ts";
 import { tailscaleName } from "./tailnames.ts";
+import { type StandbyThere, toldTo } from "./toldstandby.ts";
 
 const GONE = "this machine doesn't have that address now (`towerline config set listen` finds those it has)";
 
@@ -56,6 +57,7 @@ export interface NetworkConfig {
   router?: string;
   name?: string;
   labels?: string[];
+  standby?: true;
 }
 
 /** What hears of a change to the machines, for the jobs they have. `limited` says which go on all the same. */
@@ -167,6 +169,7 @@ export class Network {
   /** What its own router said last of what was pushed from here, for as long as `PUSHED_KEPT_MS`: many may ask at once. */
   #asked: { at: number; nth: number; link: unknown; answer: Promise<PushedThere | undefined> } | undefined;
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
+  readonly #standby: () => (StandbyThere & { lent: boolean }) | undefined;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
   #config: NetworkConfig = {};
@@ -216,6 +219,8 @@ export class Network {
     push: (name: string, by: string, push: Push) => boolean;
     pushed: PushedJobs;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
+    /** This router's standby, for those of its machines that ask that one too: none, or one that is paused, is nothing. */
+    standby?: () => (StandbyThere & { lent: boolean }) | undefined;
     /** Where others may reach this machine (`ownAddresses`). */
     addresses?: () => Promise<string[]>;
     /** What Tailscale calls this machine, whose address there is this one (`tailscaleName`). */
@@ -242,6 +247,7 @@ export class Network {
       push,
       pushed,
       worker,
+      standby,
       addresses,
       onTailscale,
       gateway,
@@ -260,6 +266,7 @@ export class Network {
     this.#push = push;
     this.#pushed = pushed;
     this.#worker = worker;
+    this.#standby = standby ?? (() => undefined);
     this.#addresses = addresses ?? ownAddresses;
     this.#onTailscale = onTailscale ?? ((address) => tailscaleName(address));
     this.#gateway = gateway ?? (() => gatewayOf(process.platform, systemAsks));
@@ -271,14 +278,17 @@ export class Network {
   }
 
   /** Follows these settings from now. `again`: the router's file changed, though its address may not have. */
-  async follow({ listen, router, name, labels }: NetworkConfig, again = false): Promise<void> {
+  async follow({ listen, router, name, labels, standby }: NetworkConfig, again = false): Promise<void> {
     const before = this.#config;
     this.#config = {
       ...(listen === undefined ? {} : { listen }),
       ...(router === undefined ? {} : { router }),
       ...(name === undefined ? {} : { name }),
       ...(labels === undefined ? {} : { labels }),
+      ...(standby === undefined ? {} : { standby }),
     };
+    // Its router hears it at once.
+    if (before.standby !== standby) this.changed();
     // Chosen (`config set listen`): not where it started, nor followed.
     const chosen = this.#began && !this.#following;
     this.#began = true;
@@ -309,6 +319,11 @@ export class Network {
     return this.#config.router === undefined ? (this.#config.labels ?? []) : this.#said;
   }
 
+  /** Whether this machine asks its router's standby for jobs too, as its settings say. */
+  get asksStandby(): boolean {
+    return this.#config.standby === true && this.#config.router !== undefined;
+  }
+
   /** Connects to the router, whose jobs run here from now. */
   #connect(router: RouterFile): void {
     const { retryMs } = this.#options;
@@ -318,7 +333,8 @@ export class Network {
       about: () => this.#about(),
       say: this.#say,
       work: { ask: () => ({ free: this.#free(worker), jobs: worker.jobs }), take: (job) => worker.take(job) },
-      kept: ({ name, addresses, mayPush, labels }) => {
+      asksStandby: () => this.asksStandby,
+      kept: ({ name, addresses, mayPush, labels, standby }) => {
         // Not one that was left meanwhile.
         if (this.#link?.link === link) {
           this.#said = labels ?? [];
@@ -326,15 +342,17 @@ export class Network {
         }
         try {
           const kept = readRouter(this.#p.router);
+          const { standby: _, ...rest } = kept ?? {};
           if (kept?.key === router.key)
             writeSecret(
               this.#p.router,
               routerText({
-                ...kept,
+                ...(rest as RouterFile),
                 name,
                 ...(addresses === undefined ? {} : { addresses }),
                 ...(mayPush === undefined ? {} : { mayPush }),
                 ...(labels === undefined ? {} : { labels }),
+                ...(standby === undefined ? {} : { standby }),
               }),
             );
         } catch (error) {
@@ -486,6 +504,11 @@ export class Network {
     return this.#known().views();
   }
 
+  /** What a standby's starter knows one of its machines by (`Machines.standbyId`). */
+  standbyId(name: string): string | undefined {
+    return this.#known().standbyId(name);
+  }
+
   #known(): Machines {
     this.#machines ??= new Machines(this.#p.machines);
     return this.#machines;
@@ -513,6 +536,12 @@ export class Network {
         say: this.#say,
         strangers: this.#strangers,
         byName: this.#byName,
+        standby: async (name) => {
+          const there = this.#standby();
+          const id = machines.standbyId(name);
+          if (there === undefined || id === undefined) return undefined;
+          return { told: await toldTo(there, id, (repo) => machines.mayRun(name, repo)), lent: there.lent };
+        },
         codeFor: async (id) => {
           const secret = this.#known().again(id);
           return secret === undefined ? undefined : this.#code(secret, await this.#reachable());

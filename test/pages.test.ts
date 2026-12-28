@@ -831,6 +831,7 @@ describe("the settings page", () => {
     listen: { value: null, set: false, running: null },
     router: { value: null, set: false, running: null },
     upgrade: { value: null, set: false, running: null },
+    standby: { value: false, set: false, running: null },
     targetsOver: null,
     restart: false,
     ...over,

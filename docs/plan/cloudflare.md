@@ -42,7 +42,7 @@ keeps.
 - **It tries the GitHub token itself** (`tryToken`, `src/githubtoken.ts`), as `add` does, with GitHub's API: › Setting it up.
 - **It is Towerline's own source, as it is.** It imports nothing of Bun's, Node's or Cloudflare's: of the last it declares what
   it uses, so a test stands in for it. One checks that all of it makes one file that needs nothing else.
-- **The Worker wakes the object for its router alone.** It looks at the key itself: whoever else finds the address gets the same
+- **The Worker wakes the object for its router and that one's machines alone.** It looks at the key itself: whoever else finds the address gets the same
   404 as from one that isn't there, and costs next to nothing.
 - **Nothing is in the starter's memory**: it is put away between two looks, 20 seconds apart. What it keeps are texts, in the
   object's database, in parts of 1 MB, as a row takes 2 MB at most. A text is written whole or not at all, and is on the disk
