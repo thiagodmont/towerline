@@ -176,6 +176,15 @@ describe("a machine that its router leaves to the standby", () => {
     };
     await until("a job to come late", () => late === 1);
     await until("it to ask no more", () => !its.state.asks);
+    // The same once its router has it rest, or is back.
+    told = there;
+    says = () => {
+      late++;
+      left = false;
+      return gives();
+    };
+    await until("another to come late", () => late === 2);
+    await until("it to ask no more", () => !its.state.asks);
     expect(work.took).toEqual([]);
   });
 

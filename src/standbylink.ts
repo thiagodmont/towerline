@@ -183,10 +183,14 @@ export class StandbyLink {
     if (this.#held === undefined || this.#changes !== undefined) return;
     this.#changes = setTimeout(() => {
       this.#changes = undefined;
-      const ends = this.#o.told() === undefined || this.#held?.said !== this.#says();
-      if (ends) this.#held?.end.abort();
+      if (!this.#asks() || this.#held?.said !== this.#says()) this.#held?.end.abort();
     }, PACE_MS / this.#o.pace);
     this.#changes.unref?.();
+  }
+
+  /** Whether it asks there now: its user has it do so, and its router leaves it to that one, and doesn't have it rest. */
+  #asks(): boolean {
+    return this.#o.told() !== undefined && this.#o.isLeft();
   }
 
   /** What it says as it asks: nothing of what else runs here, which is none of the standby's business. */
@@ -263,8 +267,8 @@ export class StandbyLink {
       if (version !== mine) return `it is Towerline ${printable(String(version).slice(0, 64))}, and this is ${mine}`;
       const asked = job === undefined ? undefined : parseAsked(job);
       if (typeof asked === "string") return `what it gave isn't a job: ${asked}`;
-      // Not once its user has it ask none: it goes to another machine, or waits there.
-      if (asked !== undefined && this.#o.told() !== undefined) this.#take(asked, told);
+      // Not once it asks no more (turned off, paused, its router is back): it goes to another machine, or waits there.
+      if (asked !== undefined && this.#asks()) this.#take(asked, told);
       return undefined;
     } catch (error) {
       return signal.aborted ? ENDED : printable(reason(error as Error));
