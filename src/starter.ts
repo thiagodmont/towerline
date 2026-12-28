@@ -16,7 +16,16 @@ export const BEAT_MS = 30_000;
 /** How long a router is silent before it is away. */
 export const SILENT_MS = 120_000;
 
-/** How long it is back, heard all the while, before it takes new pushes again: a laptop asleep wakes for a moment. */
+/**
+ * How long it is silent before it wasn't there all the while, for a standby that has its pushes: one beat may be lost. Two wakes
+ * of a laptop asleep may be less than `SILENT_MS` apart.
+ */
+export const GAP_MS = 75_000;
+
+/**
+ * How long it is back, heard all the while, before it takes new pushes again: a laptop asleep wakes for a moment, every few
+ * minutes. Until then its standby takes them, as if it weren't.
+ */
 export const BACK_MS = 60_000;
 
 /**
@@ -143,7 +152,7 @@ interface Standing extends Work {
 
 /** What the starter keeps of its own: all else is in texts that this names. */
 interface Kept {
-  /** When the router was heard last, and since when it is, with no silence of `SILENT_MS`. */
+  /** When the router was heard last, and since when it is, with no silence of `SILENT_MS`, or `GAP_MS` (`hear`). */
   heard: number;
   since: number;
   version: string;
@@ -231,7 +240,7 @@ export class Starter {
         ...{ heard: now, since: now, round: 0, parcels: [], leftover: false, names: 0 },
         ...{ version: beat.version, stand: beat.stand, repositories: [] },
       };
-      if (now - kept.heard >= SILENT_MS) kept.since = now;
+      if (now - kept.heard >= (kept.standing?.takes === true ? GAP_MS : SILENT_MS)) kept.since = now;
       const repositories = beat.standsFor.repositories.map(({ repo }) => String(repo));
       Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const said = JSON.stringify(beat.standsFor);
@@ -434,14 +443,14 @@ export class Starter {
   }
 
   /** Asks the standby for what is new, and keeps it. */
-  async #look(kept: Kept, { has }: Standing): Promise<void> {
+  async #look(kept: Kept, standing: Standing): Promise<void> {
     const host = this.#host;
+    const { has } = standing;
     const away = host.now() - kept.heard >= SILENT_MS;
     const ask: Look = {
       ...(has === undefined ? {} : { has }),
-      ...(away && kept.stand ? { take: kept.round } : {}),
-      // Heard for a minute, which isn't that it was heard a minute ago.
-      hand: !kept.stand || (!away && kept.heard - kept.since >= BACK_MS),
+      ...(goesOn(kept, standing, host.now()) ? { take: kept.round } : {}),
+      hand: !kept.stand || (!away && isBack(kept)),
     };
     const looked = lookedOf(await host.run(["standby", "look"], JSON.stringify(ask), LOOK_MS));
     const { copy, logs, handed } = looked;
@@ -522,6 +531,18 @@ export class Starter {
     this.#doing = mine;
     return mine;
   }
+}
+
+/** Whether the router was heard for a minute, which isn't that it was heard a minute ago. */
+const isBack = ({ heard, since }: Kept): boolean => heard - since >= BACK_MS;
+
+/**
+ * Whether a standby takes new pushes: its router is away, or woke for a moment and holds none of this round. That one is told
+ * that they are its own only once this one said that it takes no more.
+ */
+function goesOn(kept: Kept, { takes }: Standing, now: number): boolean {
+  if (!kept.stand || now - kept.heard >= SILENT_MS) return kept.stand;
+  return takes && kept.had !== kept.round && !isBack(kept);
 }
 
 /**

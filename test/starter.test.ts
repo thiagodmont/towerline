@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { Holding } from "../src/holding.ts";
 import { WAIT_MS } from "../src/look.ts";
-import { ANYWAY_MS, BACK_MS, BEAT_MS, type Beat, parseBeat, SILENT_MS } from "../src/starter.ts";
+import { ANYWAY_MS, BACK_MS, BEAT_MS, type Beat, GAP_MS, parseBeat, SILENT_MS } from "../src/starter.ts";
 import { REPO, World } from "./fixtures/world.ts";
 
 const MINUTE = 60_000;
@@ -55,18 +55,21 @@ describe("whose a push is", () => {
     its.router.wakes();
     await its.time.pass(1000);
     expect(its.router.last).toMatchObject({ yours: false, standby: { since: expect.any(Number) } });
-    // The look that was under way still said to take what comes.
+    // It may sleep again in a moment.
     await its.time.pass(WAIT_MS + 4000);
-    const here = its.push();
-    await its.time.pass(BACK_MS - WAIT_MS - 15_000);
-    expect(its.taken).toEqual([["standby", there]]);
-    await its.time.pass(2 * MINUTE);
+    const meanwhile = its.push();
+    await its.time.pass(BACK_MS - WAIT_MS - 6000);
     expect(its.taken).toEqual([
       ["standby", there],
-      ["router", here],
+      ["standby", meanwhile],
     ]);
-    expect(its.router.jobs).toMatchObject({ [there]: "passed" });
-    expect(its.router.logs).toEqual({ [there]: `log of ${there}` });
+    await its.time.pass(BEAT_MS + 3000);
+    expect(its.router.last).toMatchObject({ yours: true });
+    const here = its.push();
+    await its.time.pass(10 * MINUTE);
+    expect(its.taken.slice(2)).toEqual([["router", here]]);
+    expect(its.router.jobs).toEqual({ [there]: "passed", [meanwhile]: "passed", [here]: "passed" });
+    expect(its.router.logs).toEqual({ [there]: `log of ${there}`, [meanwhile]: `log of ${meanwhile}` });
     // All of it is over there: the container, and what was kept of it.
     expect([its.host.container, [...its.host.texts.keys()].sort()]).toEqual([undefined, ["router", "state"]]);
     expect(its.router.last).toEqual({ schema: 1, yours: true, round: 1, ...PREPARED });
@@ -82,6 +85,36 @@ describe("whose a push is", () => {
     const commit = its.push();
     await its.time.pass(5 * MINUTE);
     expect([its.taken, its.host.started]).toEqual([[["standby", commit]], 1]);
+  });
+
+  it("stays the standby's all along when the router wakes for a moment again and again, as a Mac does asleep", async () => {
+    const its = await world();
+    its.router.sleeps();
+    await its.time.pass(3 * MINUTE);
+    const commits: string[] = [];
+    for (const asleep of [80_000, 100_000, 139_000, 221_000]) {
+      its.router.wakes();
+      await its.time.pass(10_000);
+      commits.push(its.push());
+      await its.time.pass(35_000);
+      its.router.sleeps();
+      // One that comes as it wakes, and one between two wakes: each is taken in a moment.
+      expect(its.taken).toEqual(commits.map((commit) => ["standby", commit]));
+      commits.push(its.push());
+      await its.time.pass(asleep);
+      expect(its.taken).toEqual(commits.map((commit) => ["standby", commit]));
+    }
+    expect([its.host.started, its.both]).toEqual([1, []]);
+    // Back for good, it has its pushes again within a minute and a half.
+    its.router.wakes();
+    await its.time.pass(BACK_MS + BEAT_MS + 1000);
+    const here = its.push();
+    await its.time.pass(20 * MINUTE);
+    expect(its.taken.at(-1)).toEqual(["router", here]);
+    expect([its.both, its.router.jobs]).toEqual([
+      [],
+      Object.fromEntries([...commits, here].map((commit) => [commit, "passed"])),
+    ]);
   });
 
   it("is the router's at once when a standby still has work, and that comes once none of it runs", async () => {
@@ -668,8 +701,17 @@ describe("whatever happens", () => {
       for (let hour = 0; hour < 60; hour++) {
         const what = random();
         if (what < 0.25) router.sleeps();
-        else if (what < 0.5) router.wakes();
-        else if (what < 0.6) host.crash();
+        else if (what < 0.4) router.wakes();
+        else if (what < 0.5) {
+          router.sleeps();
+          for (let wakes = Math.ceil(random() * 4); wakes > 0; wakes--) {
+            await time.pass(random() * 4 * MINUTE);
+            router.wakes();
+            if (random() < 0.5) its.push();
+            await time.pass(random() * MINUTE);
+            router.sleeps();
+          }
+        } else if (what < 0.6) host.crash();
         else if (what < 0.7) its.putAway();
         else its.push(["main", "next", "fix"][Math.floor(random() * 3)]);
         await time.pass(random() * (random() < 0.5 ? 2 : 15) * MINUTE);
@@ -710,7 +752,8 @@ describe("the times", () => {
     // A look that says to take no more is answered before the router takes any.
     expect(WAIT_MS).toBeLessThan(BACK_MS);
     // One beat that is lost makes no router away.
-    expect(2 * BEAT_MS).toBeLessThan(SILENT_MS);
+    expect(2 * BEAT_MS).toBeLessThan(GAP_MS);
+    expect(GAP_MS).toBeLessThan(SILENT_MS);
   });
 
   it("end a router's hold before the starter calls it away, and when it slept", () => {
