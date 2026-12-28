@@ -123,7 +123,7 @@ instabox: 0 of 1 in use
   to come  web › ci/e2e  after ci/changes (1st in line here)  fix/login
 ```
 
-On a machine that [may push to its router](/docs/targets/machine#push-from-another-machine), it also lists the jobs pushed from there, under the router's name. `status`, `logs` and `cancel` take their ids too. Since 0.30.0.
+On a machine that [may push to its router](/docs/targets/machine#push-from-another-machine), it also lists the jobs pushed from there, under the router's name. `status`, `logs` and `cancel` take their ids too. Since 0.30.0. Since 0.33.0, it is the same on a router while its [standby](/docs/guides/standby) stands in for it: it lists what that one runs.
 
 ```sh
 towerline ls [--json]

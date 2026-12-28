@@ -1,3 +1,4 @@
+import { ONCE_BACK } from "./again.ts";
 import type { CommitHere } from "./api.ts";
 import { gitWith } from "./checkout.ts";
 import { EXIT, type Io } from "./cli.ts";
@@ -27,6 +28,8 @@ const AGENT_MS = 60_000;
 
 /** How often the agent is asked. */
 const ASK_MS = 1000;
+/** How many times less often its standby is asked. */
+const ASK_STANDBY = 5;
 
 /** How a commit's jobs ended: `unknown` when it can't be said. */
 export type Verdict = "passed" | "failed" | "unknown";
@@ -269,6 +272,10 @@ export async function wait(
   /** The jobs it has, and whether one of the commit's never ran there. */
   let idsThere = new Set<string>();
   let neverThere = false;
+  /** That router is this machine's standby: what it ran comes here, and nobody types there. */
+  let isStandby = false;
+  /** Since when a first job is waited for: anew once its standby is gone, as this machine may run a push that one left. */
+  let since = began;
   /** Ends it: with the jobs' result, or with why it can't be said. */
   const end = (why?: string): number => {
     const view = waitView(commit, now, why, router);
@@ -285,8 +292,8 @@ export async function wait(
         else {
           for (const job of own) say(`\`towerline rerun ${job.id}\` runs ${title(job)} again, which ran here`);
           if (view.jobs.some((job) => idsThere.has(job.id) && job.state !== "passed" && !job.allowed) || neverThere) {
-            const on = `on ${printable(router)}, in the repository`;
-            say(`\`towerline rerun --failed --commit ${commit}\` ${on}, runs those that didn't pass again`);
+            const on = isStandby ? ONCE_BACK : `on ${printable(router)}, in the repository,`;
+            say(`\`towerline rerun --failed --commit ${commit}\` ${on} runs those that didn't pass again`);
           }
         }
       }
@@ -331,6 +338,10 @@ export async function wait(
     if (here !== undefined) {
       if (startedAt !== undefined && startedAt !== here.startedAt) say("the agent started again: going on");
       startedAt = here.startedAt;
+      if (isStandby && here.standby !== true) since = Date.now();
+      isStandby = here.standby === true;
+      // What its standby had of it is here by now.
+      if (here.router === null) router = null;
       away = undefined;
       if (here.router !== null && there === undefined) {
         now = commitNow(here);
@@ -381,14 +392,16 @@ export async function wait(
       const none = now.jobs.length + now.neverRan.length === 0;
       // What this machine ran of the commit says nothing of a push that its router ran nothing of.
       if (now.over && now.came && !nothingThere) return end();
-      if (now.over && Date.now() - began >= firstMs) {
-        if (nothingThere) {
+      // A standby lets a push lie for a moment, in case a hook runs it here, and is looked at now and then only.
+      const patience = isStandby ? 2 * firstMs : firstMs;
+      if (now.over && Date.now() - since >= patience) {
+        if (nothingThere && !isStandby) {
           return end(
             `the router ${printable(`${router}`)} took the push of ${short} and ran no job: its agent's log says why`,
           );
         }
         return end(
-          `no job of ${short} came within ${duration(firstMs)}: is it pushed, and does a hook or \`watch:\` run its jobs?`,
+          `no job of ${short} came within ${duration(patience)}: is it pushed, and does a hook or \`watch:\` run its jobs?`,
         );
       }
       const left = now.jobs.filter((job) => !FINAL.has(job.state));
@@ -404,6 +417,8 @@ export async function wait(
     if (options.timeoutMs !== undefined && spent >= options.timeoutMs) {
       return end(`${short}: not over after ${duration(options.timeoutMs)} (\`--timeout\`)`);
     }
-    await Bun.sleep(Math.min(askMs, (options.timeoutMs ?? Number.POSITIVE_INFINITY) - spent));
+    // Each question starts a program where its standby is.
+    const pause = isStandby ? ASK_STANDBY * askMs : askMs;
+    await Bun.sleep(Math.min(pause, (options.timeoutMs ?? Number.POSITIVE_INFINITY) - spent));
   }
 }

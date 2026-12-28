@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { cannot } from "./again.ts";
+import { cannot, ONCE_BACK } from "./again.ts";
 import type { CommitHere } from "./api.ts";
 import { type Git, gitWith, remoteAddress, repositories } from "./checkout.ts";
 import { EXIT, type Io } from "./cli.ts";
@@ -226,6 +226,10 @@ async function rerunFailed({ commit: asked, on }: Options, client: AgentClient, 
   const { commit } = found;
   const short = commit.slice(0, 12);
   const here = await commitHere(client, commit);
+  if (here.standby === true) {
+    say(`none of its jobs is here: those that the standby ran can be run again ${ONCE_BACK}`);
+    return EXIT.error;
+  }
   if (here.router !== null) {
     say(
       `its jobs are on this machine's router: run \`towerline rerun --failed --commit ${commit}\` on ${printable(here.router)}`,

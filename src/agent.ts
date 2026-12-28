@@ -58,7 +58,7 @@ import { type Adding, Network } from "./network.ts";
 import { inodeOf, ownFolder, paths, socketTooLong } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { identity } from "./program.ts";
-import { PushedJobs, readPushed } from "./pushed.ts";
+import { answerPushed, ITS_ROUTER, PushedJobs, readPushed } from "./pushed.ts";
 import { cloneOf, type Push, Pushes, type PushesOptions, parsePush } from "./pushes.ts";
 import { NotYours, Queue, Refused } from "./queue.ts";
 import type { RefusalTimes } from "./refusals.ts";
@@ -71,6 +71,7 @@ import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { commitFiles, readSettings, watchedBy } from "./settings.ts";
 import { readStandsFor } from "./standby.ts";
+import { StandbyJobs } from "./standbyjobs.ts";
 import { Reads, STANDBY_REPORT_MS, StandbyLink, type StandbyLinkOptions } from "./standbylink.ts";
 import { BETWEEN_MS, StandbyMachines, type StandbyMachinesOptions } from "./standbymachines.ts";
 import { MoveRefused, type OpenRun, Store } from "./store.ts";
@@ -89,6 +90,7 @@ import {
   type LsStandby,
   lsStandby,
   lsView,
+  placeOf,
   type SaidWait,
   sayWaits,
 } from "./views.ts";
@@ -580,6 +582,17 @@ export function startAgent({
         ...(pace === undefined ? {} : { pace }),
       });
     };
+    // What whoever pushed a job may ask of it: a machine of this router's, or the router of this standby.
+    const pushed = new PushedJobs({
+      queue,
+      logs: p.logs,
+      runs: () => toCome(),
+      waiting: (who) => pushes.of(who),
+      usual: (jobs) => usualOfRepos(queue, jobs, Date.now()),
+      commit: (commit) => commitHere(commit, false),
+    });
+    /** On a router: what asks its standby of the jobs there. */
+    let standbyJobs: StandbyJobs | undefined;
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
       paths: p,
@@ -593,14 +606,8 @@ export function startAgent({
         pushes.take(name, by, push);
         return true;
       },
-      pushed: new PushedJobs({
-        queue,
-        logs: p.logs,
-        runs: () => toCome(),
-        waiting: (who) => pushes.of(who),
-        usual: (jobs) => usualOfRepos(queue, jobs, Date.now()),
-        commit: (commit) => commitHere(commit, false),
-      }),
+      pushed,
+      ofStandby: (path, body, ms) => standbyJobs?.ask(path, body, ms) ?? Promise.resolve(undefined),
       worker: (router, name) => works({ runs: p.runs, router, name }),
       asking: ({ name, ...its }) => asksOf(its, { name }),
       standby: () => (beats === undefined ? "unknown" : beats.there),
@@ -667,20 +674,25 @@ export function startAgent({
       // A router that gave it one of them knows more: the rest of the commit's jobs, and how these end there.
       const given = jobs.findLast((job) => job.given !== undefined && job.given !== ITS_STANDBY)?.given;
       const took = its.routerOf(commit);
+      const own = jobs.filter((job) => job.given === undefined);
       const runs = its.runsOf(commit).map(({ endedAt, results: gave, ...run }) => ({
         ...run,
         ...(results ? { results: gave } : {}),
         going: coming.has(run.id) || (endedAt === null && (early || unfinished.has(run.id))),
       }));
       const going = new Set(runs.filter((run) => run.going).map((run) => run.id));
+      // Nothing of it ran here: its standby may have it, for as long as there is one.
+      const standby =
+        (took ?? given ?? routed) === undefined && runs.length + own.length === 0 ? standbyJobs?.who : undefined;
       return {
         startedAt,
         // One that only waited as its run was cut short didn't end: that run is to queue it again.
-        jobs: jobs.filter((job) => job.given === undefined && !(job.cut === true && going.has(job.run ?? ""))),
+        jobs: own.filter((job) => !(job.cut === true && going.has(job.run ?? ""))),
         runs,
         fetching: pushes.has(commit),
-        router: took ?? given ?? null,
-        pushed: took !== undefined,
+        router: took ?? given ?? standby ?? null,
+        pushed: took !== undefined || standby !== undefined,
+        ...(standby === undefined ? {} : { standby: true }),
       };
     };
     let { slotsFrom } = config;
@@ -1126,7 +1138,16 @@ export function startAgent({
           pushed: (push, router) => opened.pushed(push, router),
           commit: commitHere,
           standing,
-          asked: (value, over) => theirs?.hear(value, (isRouter) => (isRouter && routers) || others, over),
+          asked: (value, over) =>
+            theirs?.hear(
+              value,
+              (isRouter) => (isRouter && routers) || others,
+              over,
+              (asked) =>
+                answerPushed(pushed, ITS_ROUTER, asked, (job) =>
+                  say(`the router canceled ${printable(`${job.project} ${job.name}`)} (${job.id})`),
+                ),
+            ),
           keys: theirKeys,
         }),
       error: (error) => json(500, { error: error.message }),
@@ -1285,8 +1306,7 @@ export function startAgent({
               targets: cloudsOn(),
               limits: clouds?.limits ?? {},
               asks: (name) => network.standbyId(name),
-              // Also once the pushes are taken back, until what it runs for that one has ended.
-              own: beats?.works === true || (ownStandby?.work.jobs.length ?? 0) > 0 ? beats?.own : undefined,
+              own: beats?.own,
               left: (what) => {
                 if (!unsaid.has(what)) say(`its standby can't stand in for all: ${what}`);
                 unsaid.add(what);
@@ -1307,6 +1327,19 @@ export function startAgent({
         });
         beats = said;
         const self = new ToldSelf(() => said.there);
+        standbyJobs = new StandbyJobs({
+          there: () => {
+            const { lent = null, stands = null, wrong = null, owes = false } = said.view() ?? {};
+            const told = self.told;
+            if (stands === null && lent === null && !owes) return undefined;
+            if (wrong !== null) return { why: `its starter doesn't answer: ${wrong}` };
+            if (stands === null)
+              return { why: lent === null ? "what it did is on its way here" : "it isn't there yet" };
+            if (said.jobs === undefined || told === undefined) return { why: stands.why ?? "it isn't there yet" };
+            return { told, since: stands.since, jobs: said.jobs };
+          },
+          name: () => placeOf(said.view()?.address ?? null) ?? "standby",
+        });
         const asks: StandbyLink = asksOf(
           {
             ...{ told: () => (said.works ? self.told : undefined), free: () => freeHere(asks.work) },

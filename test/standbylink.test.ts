@@ -539,6 +539,31 @@ describe("a standby's machines", () => {
     its.stop();
   });
 
+  it("tell their router alone of the jobs there, which isn't one of them for that", async () => {
+    const own = "f".repeat(32);
+    const both = { ...standsFor, router: { ...standsFor.router, asks: own } };
+    const its = new StandbyMachines({ standsFor: both, onGone: () => {} });
+    const asks: unknown[] = [];
+    const hear = (value: unknown) =>
+      its.hear(
+        value,
+        () => ({}) as never,
+        signal,
+        async (what) => {
+          asks.push(what);
+          return Response.json({ job: "x" }, { status: 409 });
+        },
+      );
+    const says = { status: 409, headers: {}, body: btoa('{"job":"x"}') };
+    expect(await hear(word({ ask: "pushed" }, own))).toEqual(says);
+    expect(await hear(word({ ask: "pushed", ref: "j1", what: "log", from: 5, by: "phone" }, own))).toEqual(says);
+    expect(asks).toEqual([{}, { ref: "j1", what: "log", from: 5 }]);
+    await expect(hear(word({ ask: "pushed", ref: "../x" }, own))).rejects.toThrow("asks of all jobs, or of one");
+    await expect(hear(word({ ask: "pushed" }))).rejects.toThrow("asks for its next job, or reports on one");
+    // Its router asks that awake or not: it says nothing of whether it has room for a job.
+    expect([asks.length, its.router()[0]?.connected]).toEqual([2, false]);
+  });
+
   it("are none but those that their router said ask, and say nothing else than one does", async () => {
     const its = new StandbyMachines({ standsFor, onGone: () => {} });
     const work = { next: async () => undefined, report: () => ({}) } as never;

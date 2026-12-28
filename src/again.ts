@@ -11,12 +11,15 @@ import { printable } from "./run.ts";
 const shell = (words: readonly string[]) =>
   words.map((word) => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`)).join(" ");
 
+/** When what a standby ran can be run again here. */
+export const ONCE_BACK = "once its work is back here, as after `towerline router take-back`";
+
 /** Why a job can't be run again, and what to type instead; nothing when it can. */
 export function cannot(job: Job): string | undefined {
   const { again } = job;
   const name = ["--name", job.name];
   if (job.given === ITS_STANDBY)
-    return `the standby gave it to this machine, and this is the copy of it here: once the standby's work is back, as after \`towerline router take-back\`, \`towerline rerun --failed --commit ${printable(`${job.commit}`)}\` runs it again`;
+    return `the standby gave it to this machine, and this is the copy of it here: \`towerline rerun --failed --commit ${printable(`${job.commit}`)}\` runs it again ${ONCE_BACK}`;
   if (job.given !== undefined) return `the router ${printable(job.given)} gave it to this machine: run it again there`;
   if (again === undefined) {
     // A command in a terminal, or what a Towerline from before this ran: neither kept what it takes. A workflow's job

@@ -105,6 +105,8 @@ export interface CommitHere {
   router: string | null;
   /** Whether that router took its push from here: it may be asked about its jobs (`GET /v1/pushed?commit=`). */
   pushed?: boolean;
+  /** `router` is this one's standby, which may have it: nothing of the commit ran here, and what that one ran comes back. */
+  standby?: true;
 }
 
 /** A run in the background that isn't over (`GET /v1/runs/{id}`), for the one that finishes it (`rerun --finish`). */

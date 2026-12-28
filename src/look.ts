@@ -35,8 +35,8 @@ export interface Looked {
   takes: boolean;
   /** The last round in which it took any: the heads of its copy are newer than its router's from before that. */
   took?: number;
-  /** How many of its jobs run, and how many wait: for a person to read. */
-  jobs?: { running: number; waiting: number };
+  /** How many of its jobs run, wait and have ended: for a person to read, and for its router to know whether to ask more. */
+  jobs?: { running: number; waiting: number; ended?: number };
   /** Whether none of its jobs runs on a cloud, and nothing that says how they ended is still to be done outside. */
   quiet: boolean;
   /** It gave its work back: this is its last copy, and it does nothing outside any more. */
@@ -154,13 +154,14 @@ export class Standing {
       saving.close();
     }
     const at = saving.taking();
+    const [running, waiting] = [queue.list("running").length, queue.list("queued").length];
     const says = {
       schema: 1 as const,
       boot: this.#boot,
       at,
       takes: this.takes || starting?.() === true,
       ...(this.#took === undefined ? {} : { took: this.#took }),
-      jobs: { running: queue.list("running").length, waiting: queue.list("queued").length },
+      jobs: { running, waiting, ended: store.counts().jobs - running - waiting },
       quiet,
       ...(this.#handed ? { handed: true as const } : {}),
     };

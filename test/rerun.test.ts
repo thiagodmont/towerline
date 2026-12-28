@@ -506,7 +506,7 @@ jobs:
       ["mac", "the router mac gave it to this machine: run it again there"],
       [
         "its standby",
-        `once the standby's work is back, as after \`towerline router take-back\`, \`towerline rerun --failed --commit ${"d".repeat(40)}\` runs it again`,
+        `the copy of it here: \`towerline rerun --failed --commit ${"d".repeat(40)}\` runs it again once its work is back here, as after \`towerline router take-back\``,
       ],
     ] as const) {
       const given = agent.queue.submit(

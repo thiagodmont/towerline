@@ -2,11 +2,10 @@ import { type ByName, NONCE } from "./byname.ts";
 import { type Certificate, TLS_1_3 } from "./certificate.ts";
 import { parseAsk, parseReport, type RunnersWork } from "./machine.ts";
 import { type About, type Machines, parseAbout } from "./machines.ts";
-import type { PushedJobs, Pusher } from "./pushed.ts";
+import { answerPushed, type PushedJobs, type Pusher } from "./pushed.ts";
 import { type Push, parsePush } from "./pushes.ts";
 import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
-import { MoveRefused } from "./store.ts";
 import { JOIN_MS, type Strangers, smallBody, sourceOf } from "./strangers.ts";
 import type { ToldStandby } from "./toldstandby.ts";
 
@@ -158,40 +157,6 @@ export function serveRunners(options: {
     );
     return state === undefined ? no(410, over) : says(200, { state });
   };
-  /** What a machine asks of what it pushed. A job that isn't its own is one there isn't, as far as it is told. */
-  const ofPushed = async (
-    name: string,
-    who: Pusher,
-    ref: string | undefined,
-    what: string | undefined,
-    { from = 0, commit }: Record<string, unknown>,
-  ): Promise<Response> => {
-    if (ref === undefined) {
-      if (commit === undefined) return says(200, pushed.list(who));
-      if (typeof commit !== "string") return says(400, { error: "`commit` is a commit's full id" });
-      return says(200, pushed.commit(who, commit));
-    }
-    const none = () => says(404, { error: "no such job" });
-    if (what === "log") {
-      if (!Number.isSafeInteger(from) || (from as number) < 0) return says(400, { error: "`from` is a byte, from 0" });
-      return pushed.log(who, ref, from as number) ?? none();
-    }
-    if (what === "cancel") {
-      try {
-        const job = await pushed.cancel(who, ref);
-        if (job === undefined) return none();
-        say(`${name} canceled ${printable(`${job.project} ${job.name}`)} (${job.id}), which it pushed`);
-        return says(200, { job });
-      } catch (error) {
-        // It ended already.
-        if (error instanceof MoveRefused) return says(409, { error: error.message });
-        throw error;
-      }
-    }
-    const job = pushed.find(who, ref);
-    if (job === "several") return says(409, { error: "several jobs' ids start so" });
-    return job === "none" ? none() : says(200, { job });
-  };
   const server = Bun.serve({
     hostname,
     port,
@@ -246,7 +211,13 @@ export function serveRunners(options: {
       // What it may do now, as its body came: nothing, for one that joined again without it.
       const pusher = pushes || its !== null ? machines.pusher(name) : undefined;
       if ((pushes || its !== null) && pusher === undefined) return refused(404, "no such path");
-      if (its !== null) return ofPushed(name, pusher as Pusher, its[1], its[2], body);
+      if (its !== null) {
+        const [, ref, what] = its;
+        const { from, commit } = body;
+        return answerPushed(pushed, pusher as Pusher, { ref, what, from, commit }, (job) =>
+          say(`${name} canceled ${printable(`${job.project} ${job.name}`)} (${job.id}), which it pushed`),
+        );
+      }
       if (pushes) {
         const asked = parsePush(body);
         if (typeof asked === "string") return says(400, { error: asked });

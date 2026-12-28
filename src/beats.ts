@@ -4,6 +4,7 @@ import type { SentKey } from "./cloudflare/made.ts";
 import { hostOf } from "./codehost.ts";
 import type { Copy } from "./copy.ts";
 import { Holding } from "./holding.ts";
+import type { Looked } from "./look.ts";
 import type { MachineView } from "./machines.ts";
 import type { ToldRepository } from "./ownjob.ts";
 import { printable } from "./printable.ts";
@@ -140,7 +141,7 @@ export interface AboutRouter {
   seen: Readonly<Record<string, string>>;
   /** What the starter knows one of the others by, when it asks a standby for jobs too (`Machines.standbyId`). */
   asks?: (name: string) => string | undefined;
-  /** The same for this machine itself, while it has jobs of its standby's, or is to have some. */
+  /** The same for this machine itself: it asks what goes on there, and for jobs when its user has it do so (`works`). */
   own?: string | undefined;
   /** Hears what no standby can stand in for, and why. */
   left?: (what: string) => void;
@@ -326,6 +327,8 @@ export function whyNotLent({ standby, hears }: Pick<RouterView, "standby" | "hea
   return hears.length === 0 ? "the standby hears no push: `towerline router` says why" : undefined;
 }
 
+const jobsOf = (jobs: Looked["jobs"]) => (jobs === undefined ? null : { running: jobs.running, waiting: jobs.waiting });
+
 export interface StandbyView {
   /** Where its starter is, or null when `starter.json` can't be read. */
   address: string | null;
@@ -493,6 +496,11 @@ export class Beats {
     return { address: at.address, key: at.key, repositories: told, lent: !this.takes };
   }
 
+  /** How many jobs of its standby's run, wait and have ended, as it said last; nothing when none stands in for this router. */
+  get jobs(): Looked["jobs"] | undefined {
+    return this.#last?.standby?.jobs;
+  }
+
   /** Whether its standby gives this router jobs while it has the pushes, as its user asked. */
   get works(): boolean {
     return this.#lent !== undefined && this.#at?.works === true;
@@ -516,7 +524,7 @@ export class Beats {
       heard: this.#heard ?? null,
       wrong: this.#wrong ?? null,
       stands:
-        standby === undefined ? null : { since: standby.since, why: standby.why ?? null, jobs: standby.jobs ?? null },
+        standby === undefined ? null : { since: standby.since, why: standby.why ?? null, jobs: jobsOf(standby.jobs) },
       // Lent the pushes a moment ago, it did nothing yet.
       owes:
         (yours === false && lent !== true) ||

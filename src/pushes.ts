@@ -3,7 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Git } from "./checkout.ts";
 import { repoUrl } from "./codehost.ts";
-import type { Pusher, PushWaiting } from "./pushed.ts";
+import type { Asker, Pusher, PushWaiting } from "./pushed.ts";
 import { SET_NAME } from "./routing.ts";
 import { lastLine, type Ran, startCommand } from "./watch.ts";
 
@@ -163,7 +163,7 @@ export class Pushes {
   }
 
   /** Those of a machine whose jobs aren't queued yet, of the repositories it may run now. */
-  of({ by, may }: Pusher): PushWaiting[] {
+  of({ by, may }: Asker): PushWaiting[] {
     return [...this.#taken.values()].flatMap(({ push, by: its, at }) => {
       const { project, set, job, commit, branch = null, repo } = push;
       return its === by && may(repo) ? [{ project, what: (set ?? job) as string, commit, branch, at }] : [];
