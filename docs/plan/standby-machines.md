@@ -45,19 +45,20 @@ out for itself what it runs (`src/ownjob.ts`).
   this one has its labels (as the router said them) and the system of its `runs-on`, and its weight is the settings', so it takes
   no fewer slots than it should. Its `if:` is asked here too. Where a job may go is said by the same functions as in a run there: a
   command that doesn't say what it runs on stays on the router's own machine, and what needs a secret or services goes to none.
-- **What the jobs before it gave is believed, as far as it is words** (`isPlain`). A script has such a text in it as if it had been
-  typed there, so what is taken is what is known to be harmless, and not all but what is known to do harm. It is an output that the
-  job in question has: letters, digits, spaces and `. _ / : @ + , % -`, with no word that is an option of a command (`--x`); or
-  whole JSON of such words, as a matrix is made from it. Any other quote, `#`, `=` or `*` is refused with all the rest: one quote
-  that isn't closed changes the script after it. Nothing else that is said of those jobs is kept. A job that needs another
-  text waits for the router, and the standby gives it to no machine.
+- **What the jobs before it gave is believed, as far as it is one word** (`isPlain`). A script has such a text in it as if it had been
+  typed there, so what is taken is what is known to be harmless, and not all but what is known to do harm. It is an output that
+  the job in question has, and one word: a name, a number, a version, a list with commas, or a path within the job's folder. It
+  begins with no `-`, `/` or `..`, and has no space, as two of them beside each other could be an option else. Or it is whole
+  JSON of such words, as a matrix is made from it. All the rest is refused: one quote that isn't closed changes the script after
+  it. Nothing else that is said of those jobs is kept. A job that needs another text waits for the router, and the standby gives
+  it to no machine.
 - **What isn't right isn't run, nor tried again** (`Refusal`), and the job's log says why. A code host that doesn't answer is no
   such thing: that is tried again, as a commit that doesn't come from a router is.
 
 What is left to whoever has the standby: to have the head of a watched branch run again on that machine, out of its order, when the
-user's settings have it run there anyway; to say of a job before it that it passed when it didn't, or give words that aren't true;
-and to see what those jobs print. A workflow whose script runs an output of another job as its command, whole, has them run
-that. The guide says so where it says how to turn it on.
+user's settings have it run there anyway; to say of a job before it that it passed when it didn't, or give a word that isn't true;
+and to see what those jobs print. So a workflow whose script runs an output of another job as its command, or installs the
+package that one names, does that with any word. The guide says so where it says how to turn it on.
 
 ## What a machine needs for it
 

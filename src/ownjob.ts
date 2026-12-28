@@ -67,19 +67,22 @@ const COMMIT_MS = 10 * 60_000;
 /** The longest output of a job that is believed. */
 const MOST_OUTPUT = 64 * 1024;
 
-/** An option of the command that a word is given to: anything after a `-`, but for a number, whole. */
-const OPTION = String.raw`-(?!(?:\d+(?:\.\d+)?)?(?:[\s"]|$))`;
-/** Words with spaces between: letters, digits, and what paths, versions and addresses have. None is an option. */
-const WORDS = String.raw`(?!${OPTION})(?:[\p{L}\p{N}._/:@+,%-]| (?!${OPTION}))*`;
-const PLAIN = new RegExp(`^${WORDS}$`, "u");
+/**
+ * One word, or none: a name, a number, a version, a list with commas, or a path in the job's own folder. It is no option of a
+ * command (`-x`), names nothing outside that folder (`/x`, `..`, `https:`), and has no space, so that no other word comes of it,
+ * whatever stands beside it in a script.
+ */
+const PART = String.raw`(?!\.{1,2}(?:[/"]|$))[\p{L}\p{N}._+,-]+`;
+const WORD = `(?:(?!-)${PART}(?:/${PART})*)?`;
+const PLAIN = new RegExp(`^${WORD}$`, "u");
 /** The same in JSON, each text by itself: of two values with one name, a parser says the last. */
 const LISTED = new RegExp(
-  String.raw`^(?:"${WORDS}"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\d.])|true|false|null|[\[\]{}:, ])*$`,
+  String.raw`^(?:"${WORD}"|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\d.])|true|false|null|[\[\]{}]|[:,] ?)*$`,
   "u",
 );
 
 /**
- * Whether what a job gave adds nothing but words to a script that has it, or JSON of words. A script has an output's text in it as if
+ * Whether what a job gave adds nothing but a word to a script that has it, or JSON of words. A script has an output's text in it as if
  * somebody had typed it there, so what isn't known to be harmless isn't: a quote that is never closed changes what comes after it.
  */
 export function isPlain(text: string): boolean {
@@ -277,7 +280,7 @@ function checkNeeds(job: WorkflowJob, needs: Needs): void {
       if (!known.includes(output)) throw new Refusal(`\`${id}\` gives no output \`${output}\``);
       if (!isPlain(text))
         throw new Refusal(
-          `what \`${id}\` gave as \`${output}\` isn't plain words, or JSON of these: a machine takes no other from a standby`,
+          `what \`${id}\` gave as \`${output}\` isn't one plain word, or JSON of these: a machine takes no other from a standby`,
         );
     }
   }

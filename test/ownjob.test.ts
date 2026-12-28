@@ -115,7 +115,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const needs = (outputs: Record<string, string> = { shards: "[1,2]", said: "all well" }) => ({
+const needs = (outputs: Record<string, string> = { shards: "[1,2]", said: "fine" }) => ({
   check: { result: "success" as const, outputs },
 });
 const asked = (more: Partial<AskedJob> = {}): AskedJob => ({
@@ -176,30 +176,15 @@ describe("what a standby says of a job", () => {
       expect(parseAsked(wrong === null || Array.isArray(wrong) ? wrong : { ...asked(), ...wrong })).toContain(why);
   });
 
-  it("is believed of what another job gave only when that is words", () => {
+  it("is believed of what another job gave only when that is one word", () => {
     for (const text of [
-      ...[
-        "",
-        " ",
-        "true",
-        "-1",
-        "-1.5 a",
-        "a -10",
-        "-",
-        '["-1", "-"]',
-        "1.2.3-rc.1",
-        "src/a b.ts, ../c",
-        "a - b",
-        "87.5%",
-        "é_ü",
-        "https://a.example:80/x@v1+b",
-      ],
+      ...["", "true", "10", "1.2.3-rc.1+b", "src/a.ts", "a,b", "é_ü", "0a3f-b", ".github/x", "a..b", "a/-x"],
       ...[
         "[]",
         '["a","b"]',
-        '["a", "b c"]',
-        '{"include":[{"os":"linux","n":-1.5e+3,"on":true,"no":null}]}',
-        "[1,-1]",
+        '["a", "b/c"]',
+        '{"include":[{"os":"linux","n":1.5e+3,"on":true,"no":null}]}',
+        "[1,10]",
         '""',
       ],
     ])
@@ -208,57 +193,62 @@ describe("what a standby says of a job", () => {
       ...[
         "$(evil)",
         "`evil`",
-        "a; evil",
-        "a | evil",
-        "a && evil",
-        "a > b",
+        "a;evil",
+        "a|evil",
+        "a&evil",
+        "a>b",
         "<a",
         "a\nevil",
         "a\revil",
+        "a\tb",
         "'a'",
         "a\\",
         "f(x)",
       ],
-      // Options, also as a shell makes them of braces.
+      // Another word, beside it or beside the next one of the script's: `tool ` and `o x` with a `-` between them are an option.
       ...[
-        "--upload-pack=evil",
-        "--x",
-        "main -x",
-        "-4o.bashrc x",
-        "a -4K./f",
-        "-1x",
-        '["-4o"]',
-        '["--x"]',
-        '{"--x":1}',
-        "{a,--b}",
-        "{,}--x",
-        '["a -x"]',
-      ],
-      // What begins a comment, sets a variable, or names files.
-      ...["prod #", "#3", '["#"]', "BASH_ENV=x", "a=b", "*", "~/x", "a?", "!x", "a^"],
-      // A quote that isn't closed, or closes one of the script's: only whole JSON has any.
-      ...[
-        '"',
-        'evil "',
-        '"a',
-        '"a" "b"',
-        '["a"',
-        '{"a":}',
-        "[a]",
-        "{",
-        '"a"b',
-        '"a\\u002db"',
-        '["a\u2028"]',
+        "a b",
+        " ",
+        " a",
+        "tool ",
+        '["a b"]',
+        ' ["a"]',
+        '["a"] ',
+        '["a" ]',
+        '{"a":"b" }',
+        '[ "a"]',
+        "[1 ,2]",
         "\u00a0",
-        "\u0000",
       ],
+      // An option, also as a shell makes one of braces, or two outputs do together.
+      ...["--upload-pack", "-x", "-", "-1", "-4o.bashrc", "[-1]", '["--x"]', '["-"]', '{"--x":1}', "{a,--b}", "{,}--x"],
+      // What is outside the job's folder.
+      ...[
+        "/etc",
+        "~/x",
+        "..",
+        ".",
+        "../x",
+        "a/../b",
+        "a/..",
+        "a//b",
+        "a/",
+        "https://evil.example",
+        "me@host",
+        "host:x",
+      ],
+      ...['["/etc"]', '[".."]', '["a/.."]', '["a:b"]', '{"..":1}'],
+      // What begins a comment, sets a variable, or names files.
+      ...["prod#", "#3", '["#"]', "BASH_ENV=x", "*", "a?", "!x", "a^", "50%"],
+      // A quote that isn't closed, or closes one of the script's: only whole JSON has any.
+      ...['"', 'evil"', '"a', '"a""b"', '["a"', '{"a":}', "[a]", "{", '"a"b', '"a\\u002db"', '["a\u2028"]', "\u0000"],
       // The value that a parser leaves out is in the script too.
       ...['{"a":"--x","a":"b"}', '{"a":"$(evil)","a":"b"}'],
     ])
       expect([text, isPlain(text)]).toEqual([text, false]);
     // One that is long, and wrong at its end, is seen to be at once.
     const long = 64 * 1024 - 1;
-    for (const text of ["a ".repeat(long / 2), "1".repeat(long), "[".repeat(long), '""'.repeat(long / 2)])
+    for (const text of ["a/", "1", "[", '""', "1,", "a"].map((part) => part.repeat(long)))
       expect(isPlain(`${text.slice(0, long)}$`)).toBe(false);
     expect([isPlain("a".repeat(64 * 1024)), isPlain("a".repeat(64 * 1024 + 1))]).toEqual([true, false]);
     expect([arePlain(needs()), arePlain(needs({ said: "$(evil)" })), arePlain({})]).toEqual([true, false, true]);
@@ -327,11 +317,11 @@ describe("what a machine runs for a job that a standby names", () => {
     expect(await no({ other: needs().check })).toContain("isn't of those");
     expect(await no(needs({ shards: "[1,2]", more: "x" }))).toBe("`check` gives no output `more`");
     expect(await no(needs({ shards: "[1,2]", said: '"; evil' }))).toContain(
-      "what `check` gave as `said` isn't plain words, or JSON of these",
+      "what `check` gave as `said` isn't one plain word, or JSON of these",
     );
     // An entry that its matrix hasn't with those, and one that can't be worked out.
     expect(await no(needs({ shards: "[1]" }))).toContain("its matrix has no `ci/test (2, linux)`");
-    expect(await no(needs({ shards: "x y" }))).toContain("it can't be worked out from its commit");
+    expect(await no(needs({ shards: "x" }))).toContain("it can't be worked out from its commit");
     // Its `if:` counts here too.
     expect(await no({ check: { result: "failure", outputs: { shards: "[1,2]" } } })).toContain("its `if:` skips it");
   });
@@ -489,7 +479,7 @@ describe("a machine's worker, with a standby's jobs", () => {
 
   it("runs the job as its commit has it", async () => {
     const { log, ended, state } = await run(asked({ repo: host }));
-    expect(log).toContain(`shard 2 of ${head}, low, all well`);
+    expect(log).toContain(`shard 2 of ${head}, low, fine`);
     expect(ended).toMatchObject({ exitCode: 0, result: { result: "success" } });
     expect(state).toBe("passed");
   }, 30_000);
