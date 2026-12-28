@@ -605,13 +605,17 @@ for (const hand of ["pointer", "keyboard"] as const) {
       // While it is tried there is nothing to press, and nothing to cancel.
       const held = Promise.withResolvers<void>();
       takes.wait = held.promise;
+      await page.js(`void (window.field = document.querySelector("${FIELD}"))`);
       await page.use(SAVE);
       await page.sees("Testing…", SAVE);
       expect([await off(), await page.shown("form[data-cloud='boat'] a.b")]).toEqual(["true", false]);
       await page.press("Enter");
+      expect(await page.js("window.field.readOnly")).toBe(true);
       held.resolve();
       await page.sees("Works. Saved", ".its-key");
       expect(asked).toEqual([wrong, first]);
+      // Not even in the field that is gone.
+      expect(await page.js("window.field.value")).toBe("");
       expect(await page.text(".its-key .ends")).toContain("7f3a");
       expect(await page.js("document.activeElement.className")).toBe("its-key");
       await nowhere();
@@ -627,10 +631,11 @@ for (const hand of ["pointer", "keyboard"] as const) {
       takes.add(second);
       await page.use("a[href='#/router?cloud=boat&key=replace']");
       await page.sees("It takes the place of the key that ends in 7f3a", "#key-what");
-      expect(await page.text("#key-said")).toBe("");
+      expect([await page.text("#key-said"), await page.focus()]).toEqual(["", "key"]);
       await page.fill(FIELD, second);
       await page.press("Enter");
       await page.sees("9e1c", ".its-key .ends");
+      expect(await page.js("document.activeElement.className")).toBe("its-key");
       expect(await page.address()).toBe("/#/router?cloud=boat");
       await nowhere();
       // Removed, once it was asked: not by leaving it.

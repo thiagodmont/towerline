@@ -719,7 +719,6 @@ async function changeKey(form, submitter) {
     field.value = "";
     if (location.hash !== hash) return;
     const saved = `#/router?cloud=${form.dataset.cloud}`;
-    field.blur();
     if (hash === saved) {
       from = undefined;
       await show(true);
