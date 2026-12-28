@@ -1743,7 +1743,7 @@ sets:
       (await fetch(`${origin}/api/${path}`, { headers: { authorization: `Bearer ${hash.slice(5)}` } })).text();
     expect(await page("runs")).toContain("Waits for phone, which is away");
     expect(await page(`runs/${id}`)).toContain("waits for phone, which is away</span>");
-    expect(await page("machines?label=phone")).toMatch(
+    expect(await page("router?label=phone")).toMatch(
       /<p class="stays">Without <b>chrome<\/b> or <b>db<\/b>, <b>.* › checks\/ui<\/b>, which waits, could run nowhere\.<\/p>/,
     );
     expect(await page("machines?label=mac")).not.toContain("could run nowhere");
