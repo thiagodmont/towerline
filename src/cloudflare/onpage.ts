@@ -55,8 +55,8 @@ export interface WorkView {
   cloud: string | null;
   since: number;
   lines: readonly string[];
-  /** How it ended, once it did: well, or why not. `null`: it isn't ready to take over, and its lines say why. */
-  ended: { ok: boolean; why: string | null } | null;
+  /** How it ended, and when, once it did: well, or why not. `null`: it isn't ready to take over, and its lines say why. */
+  ended: { ok: boolean; why: string | null; at: number } | null;
 }
 
 /** What the page is told: of a key never more than its end. */
@@ -413,12 +413,12 @@ export class OnPage {
     const here = this.#here(AbortSignal.any([stopping.signal, this.#stopped.signal]), (line) => void lines.push(line));
     work.over = alone(this.#o.p, () => does(here)).then(
       (ok) => {
-        work.ended = { ok, why: null };
+        work.ended = { ok, why: null, at: this.#now() };
         // What there is now is another than what was found.
         [this.#account, this.#found] = [undefined, undefined];
       },
       (error: Error) => {
-        work.ended = { ok: false, why: keys.reduce(unsaid, error.message) };
+        work.ended = { ok: false, why: keys.reduce(unsaid, error.message), at: this.#now() };
       },
     );
     this.#work = work;

@@ -317,6 +317,7 @@ describe("a machine that asks its router", () => {
     let standby: { told: ToldStandby; lent: boolean } | "unknown" | undefined;
     let meanwhile = () => {};
     const names: string[] = [];
+    const looked: string[] = [];
     let wakes = () => {};
     let job: object | undefined;
     const next = async (name: string, _ask: Ask, over: AbortSignal | undefined) => {
@@ -334,7 +335,8 @@ describe("a machine that asks its router", () => {
       ...{ work: { next } as unknown as RunnersWork, push: () => true, pushed: {} as PushedJobs, say: () => {} },
       ...{ own: () => "mac", router: () => ({ name: "mac", about }), strangers: new Strangers(() => {}) },
       ...{ byName: new ByName(() => ""), codeFor: async () => undefined },
-      standby: async () => {
+      standby: async (name) => {
+        looked.push(name);
         meanwhile();
         return standby;
       },
@@ -366,10 +368,11 @@ describe("a machine that asks its router", () => {
       expect(await asks({ standby: told.id, lent: true })).toBe("waits");
       // Another by the time that the wait ended: it hears of that one with this answer, and not only once it asks again.
       const other = { ...told, id: "f".repeat(told.id.length) };
-      const woken = async (has: object, becomes: typeof standby) => {
+      const woken = async (has: object, becomes: typeof standby, more = () => {}) => {
         const [asked, before] = [asks(has), names.length];
         await until("it to wait", () => names.length > before);
         standby = becomes;
+        more();
         wakes();
         return asked;
       };
@@ -401,6 +404,16 @@ describe("a machine that asks its router", () => {
       meanwhile = () => void machines.change("phone", { name: "pixel" });
       expect(await asks({ standby: told.id })).toBe("waits");
       expect(names).toEqual(["pixel"]);
+      meanwhile = () => {};
+      // And while it waited: which standby it has is looked up by the name that it has by then.
+      looked.length = 0;
+      await woken({ standby: told.id, lent: true }, { told, lent: true }, () =>
+        machines.change("pixel", { name: "tab" }),
+      );
+      expect(looked).toEqual(["pixel", "tab"]);
+      machines.change("tab", { name: "pixel" });
+      names.length = 0;
+      expect(await asks({ standby: told.id, lent: true })).toBe("waits");
       meanwhile = () => void machines.remove("pixel");
       expect(await asks({ standby: told.id })).toEqual({ standby: undefined, lent: undefined });
       expect(names).toEqual(["pixel"]);

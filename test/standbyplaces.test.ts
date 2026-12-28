@@ -243,6 +243,17 @@ describe("where a standby can be, on the page", () => {
     expect(sent).not.toContain("remove-there");
     const over = { ...work, ended: { ok: true, why: null, at: now } };
     expect(part(page(router(both), { cloudflare: { ...cloudflare, work: over } }), "standby")).toContain("change-over");
+    // Nor can the one on Cloudflare, which would be refused now: that would be said of it, and of nothing that its user did.
+    const old = { ...cloudflare, made: { version: "0.31.0", isThis: false, starts: true } };
+    const keys = [{ cloud: "github", ends: "9Qf2", at: now }] as RouterView["keys"];
+    const its = { ...router(both), keys };
+    for (const [asked, can] of [
+      [{ changing: change }, false],
+      [{}, true],
+    ] as const) {
+      const shown = page(its, { ...asked, cloudflare: old, there: "github", change: "replace" });
+      expect([/name="update"/.test(shown), /do=replace|name="replace"/.test(shown)]).toEqual([can, can]);
+    }
     // What is wrong with one that is there: it is said before the pushes would go to it.
     const lacks = [place(null, { inUse: true }), place("mini", { why: "it can't read `web`" })];
     expect(words(part(page(router(lacks)), "standby"))).toContain(
@@ -359,9 +370,11 @@ describe("what is being changed of which standby there is, on the page", () => {
       expect(both(by(old, null, "One"), by(late, well, "Two"), change)).toContain("One");
       expect(both(by(late, well, "One"), by(old, null, "Two"), change)).toContain("Two");
     }
+    // The last to end is the news: one that was refused as another went on began after that one.
+    const before = { ...badly, at: now - 1 };
     const [mine, theirs] = [
-      [by(late, well, "One"), by(old, badly, "Two")],
-      [by(old, badly, "One"), by(late, well, "Two")],
+      [by(old, well, "One"), by(late, before, "Two")],
+      [by(late, before, "One"), by(old, well, "Two")],
     ] as const;
     for (const [its, there] of [mine, theirs]) {
       expect(both(its, there, "log")).toStartWith("What was said of it");

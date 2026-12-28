@@ -265,7 +265,9 @@ export function serveRunners(options: {
       // Never more than it has: the one with the most free slots is given a job first.
       const free = Math.min(ask.free, about.slots);
       const job = await work.next(name, { ...ask, free }, over);
-      // Its standby may be what ended the wait. One that is given a job is answered at once: it asks again then.
+      // Its standby may be what ended the wait, or its name, by which that is looked up. One that is given a job is answered at once:
+      // it asks again then.
+      name = machines.of(key) ?? name;
       if (job === undefined && !isNews) stands = await itsStandby(name);
       // Removed while it waited, or named otherwise: it is told its name each time.
       name = machines.of(key);

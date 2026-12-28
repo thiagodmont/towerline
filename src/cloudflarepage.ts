@@ -250,12 +250,15 @@ export function olderThere({ made, work, starts }: CloudflareView, version: stri
   return html`<form data-cloudflare class="older"><p>${why} <button class="b solid" name="update">${words}</button></p><p class="said" id="older-said" role="status"></p></form>`;
 }
 
-/** The keys that it has there, a row each, with the panel of the one being replaced or removed. */
+/**
+ * The keys that it has there, a row each, with the panel of the one being replaced or removed. `isFree`: whether nothing else is
+ * being changed, so that they can be.
+ */
 export function keysThere(
   view: CloudflareView,
   router: RouterView,
   { there, change }: AskedThere,
-  { now, clock }: { now: number; clock: Clock },
+  { now, clock, isFree }: { now: number; clock: Clock; isFree: boolean },
 ): Html {
   const { keys, standby, hears, missing } = router;
   // One on a machine has that one's own sign-ins, whatever is set up on Cloudflare too.
@@ -265,16 +268,16 @@ export function keysThere(
     return html`<div data-part="there" class="keys"><p class="quiet">Which keys it has isn't known: a Towerline before 0.33.0 sent them. Once it is brought up to date, they are listed here.</p></div>`;
   const on = [GITHUB, ...view.clouds];
   const all = CLOUD_NAMES.filter((cloud) => on.includes(cloud) || keys.some((key) => key.cloud === cloud));
-  const asked = all.find(
-    (cloud) => cloud === there && view.work?.ended !== null && (change !== "replace" || on.includes(cloud)),
-  );
+  const asked = all.find((cloud) => cloud === there && isFree && (change !== "replace" || on.includes(cloud)));
   const kept = (cloud: string) => keys.find((key) => key.cloud === cloud);
   const act = (words: string, cloud: string, what: string) =>
     html`<a class="act" href="${route(ROUTER, { there: cloud, do: what })}" aria-label="${words} the ${keyOf(cloud)} there">${words}</a>`;
   const acts = (cloud: string, isThere: boolean): Part =>
-    !isThere
-      ? act("Add", cloud, "replace")
-      : html`${on.includes(cloud) ? html`${act("Replace", cloud, "replace")} ` : ""}${cloud === GITHUB ? "" : act("Remove", cloud, "remove")}`;
+    !isFree
+      ? ""
+      : !isThere
+        ? act("Add", cloud, "replace")
+        : html`${on.includes(cloud) ? html`${act("Replace", cloud, "replace")} ` : ""}${cloud === GITHUB ? "" : act("Remove", cloud, "remove")}`;
   const how = (cloud: string): Part => {
     const its = kept(cloud);
     if (its === undefined)

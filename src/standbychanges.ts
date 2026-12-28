@@ -179,8 +179,8 @@ export interface ChangeView {
   on: string | null;
   since: number;
   lines: readonly string[];
-  /** How it ended, once it did: well, or why not. `why` is null when it isn't ready to take over, and its lines say why. */
-  ended: { ok: boolean; why: string | null } | null;
+  /** How it ended, and when, once it did: well, or why not. `why` is null when it isn't ready to take over, and its lines say why. */
+  ended: { ok: boolean; why: string | null; at: number } | null;
 }
 
 /** What is asked for, checked, or what is wrong with it. */
@@ -255,8 +255,8 @@ export class StandbyChanges {
     const here: Waits = { say: (line) => void lines.push(line), router, signal, options };
     const going: Going = { ...{ what, on, since: Date.now(), lines, ended: null, stopping }, over: Promise.resolve() };
     going.over = alone(p, () => this.#does(asked, here)).then(
-      (ok) => void (going.ended = { ok, why: null }),
-      (error: Error) => void (going.ended = { ok: false, why: error.message }),
+      (ok) => void (going.ended = { ok, why: null, at: Date.now() }),
+      (error: Error) => void (going.ended = { ok: false, why: error.message, at: Date.now() }),
     );
     this.#going = going;
   }

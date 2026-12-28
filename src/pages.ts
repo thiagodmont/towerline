@@ -1300,7 +1300,7 @@ ${standbyPart(view, asked, now, clock)}
 ${
   asked.cloudflare === undefined || asked.router === undefined
     ? ""
-    : keysThere(asked.cloudflare, asked.router, asked, { now, clock })
+    : keysThere(asked.cloudflare, asked.router, asked, { now, clock, isFree: isFree(asked) })
 }
 ${
   (asked.cloudflare ?? asked.changing) === undefined || asked.router === undefined
@@ -1322,7 +1322,7 @@ function doing(asked: RouterAsked, clock: Clock): Part {
   if (its.change === REMOVE_THERE && host !== undefined) return removePanel(host);
   const question = cloudflare === undefined ? "" : askedThere(cloudflare, its, clock);
   if (question !== "") return question;
-  if (changing != null && changing.since >= (work?.since ?? 0)) return changePanel(changing);
+  if (changing != null && changing.ended.at >= (work?.ended.at ?? 0)) return changePanel(changing);
   return work === null ? "" : workPanel(work, false);
 }
 
@@ -1751,7 +1751,7 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
     .filter(([, values]) => values.length > 0)
     .map(
       ([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`,
-    )}</dl>${theirs === undefined ? "" : olderThere(theirs, VERSION)}</section>`;
+    )}</dl>${theirs === undefined || !isFree(asked) ? "" : olderThere(theirs, VERSION)}</section>`;
 }
 
 /** How a standby is, as its part of the page says it. */

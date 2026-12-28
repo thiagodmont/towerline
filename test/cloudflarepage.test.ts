@@ -202,10 +202,13 @@ describe("the page that sets a standby up on Cloudflare", () => {
     expect(goes.match(/<(section|form)[^>]* hidden>/g)?.length).toBe(6);
     expect(words(part(goes, "work"))).toContain("Setting it up… Sending it… it says &lt;script&gt;");
     expect(goes).toContain('<button class="b" name="stop" data-soon>Stop</button>');
-    const well = part(page({ ...found, ...work("set-up", { ended: { ok: true, why: null } }) }), "work");
+    const well = part(page({ ...found, ...work("set-up", { ended: { ok: true, why: null, at: now } }) }), "work");
     expect(words(well)).toContain("It is ready");
     expect(well).toContain('<button class="b solid" name="seen" data-go="/router">To the Router page</button>');
-    const not = part(page({ ...found, ...work("set-up", { ended: { ok: false, why: "`npm` says <no>" } }) }), "work");
+    const not = part(
+      page({ ...found, ...work("set-up", { ended: { ok: false, why: "`npm` says <no>", at: now } }) }),
+      "work",
+    );
     expect(words(not)).toContain("It isn't set up yet");
     expect(not).toContain('<p class="why bad"><code>npm</code> says &lt;no&gt;</p>');
     expect(not).toContain('<button class="b" name="seen">Back to the keys</button>');
@@ -242,7 +245,7 @@ describe("a standby on Cloudflare, on the Router page", () => {
     expect(who({})).toContain('<a class="b" href="#/router?do=remove">Remove…</a>');
     // Not while one is being made, or deleted.
     expect(words(who(work("set-up")))).toEndWith("Nothing takes over while it is away now.");
-    expect(who(work("set-up", { ended: { ok: false, why: "no" } }))).toContain("Go on</a>");
+    expect(who(work("set-up", { ended: { ok: false, why: "no", at: now } }))).toContain("Go on</a>");
     // Its keys are asked for where it is set up.
     expect(page({}, {}, { standby: null })).toContain('<div data-part="there" hidden></div>');
     // On a page that changes nothing, the terminal does.
@@ -355,7 +358,7 @@ describe("a standby on Cloudflare, on the Router page", () => {
   it("says how it goes, with what each key is called", () => {
     const title = (what: Doing, more: Partial<WorkView> = {}) =>
       words(/<h2 id="work-title".*?<\/h2>/.exec(doing(work(what, more)))?.[0] ?? "");
-    const ended = (ok: boolean) => ({ ended: { ok, why: null } });
+    const ended = (ok: boolean) => ({ ended: { ok, why: null, at: now } });
     expect(title("replace", { cloud: "instabox" })).toBe("Putting the Instabox key there…");
     expect(title("replace", { cloud: "github", ...ended(true) })).toBe("The GitHub token is there");
     expect(title("remove-key", { cloud: "boat", ...ended(false) })).toBe("The Boat key is there still");
