@@ -18,6 +18,11 @@ import type { RouterSide } from "./worker.ts";
 
 /** How long the starter has to answer: it holds an ask until there is a job, or says that no standby works. */
 const ANSWER_MS = 60_000;
+/**
+ * The same for a report, which nothing holds. With the wait before it (`STANDBY_REPORT_MS`) it is no longer than a machine counts as
+ * silence for each report (`Worker`): so it stops its job before the standby takes it for lost.
+ */
+const REPORTED_MS = 30_000;
 /** The most of an answer that is read: a job is its name, and what those before it gave. */
 const MOST_ANSWER = 2 * 1024 * 1024;
 /** How often a job is reported on there: each report starts a program in the container. */
@@ -42,16 +47,17 @@ export async function askStandby(
   { address, machine, key }: ToldStandby,
   body: object,
   signal: AbortSignal,
+  ms = ANSWER_MS,
 ): Promise<unknown> {
   const res = await fetch(`${address}/machine`, {
-    ...{ method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWER_MS)]) },
+    ...{ method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(ms)]) },
     headers: { authorization: `Machine ${machine}.${key}`, "content-type": "application/json" },
     body: JSON.stringify(body),
     // NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
     tls: { rejectUnauthorized: true },
   });
   if (res.status === 204) return undefined;
-  const text = (await smallBytes(res, ANSWER_MS, MOST_ANSWER))?.toString("utf8");
+  const text = (await smallBytes(res, ms, MOST_ANSWER))?.toString("utf8");
   if (text === undefined) throw new Error("its answer is too long, or didn't come whole in time");
   if (!res.ok)
     throw new Error(
@@ -169,12 +175,16 @@ export class StandbyLink {
     return this.#state;
   }
 
-  /** What this machine has room for may have changed: an ask that says otherwise is ended soon, and made again. */
+  /**
+   * What this machine has room for may have changed, or whether it asks at all: an ask that says otherwise is ended soon, and made
+   * again.
+   */
   changed(): void {
     if (this.#held === undefined || this.#changes !== undefined) return;
     this.#changes = setTimeout(() => {
       this.#changes = undefined;
-      if (this.#held !== undefined && this.#held.said !== this.#says()) this.#held.end.abort();
+      const ends = this.#o.told() === undefined || this.#held?.said !== this.#says();
+      if (ends) this.#held?.end.abort();
     }, PACE_MS / this.#o.pace);
     this.#changes.unref?.();
   }
@@ -229,8 +239,10 @@ export class StandbyLink {
   async #wait(ms: number): Promise<void> {
     const { promise, resolve } = Promise.withResolvers<void>();
     const timer = setTimeout(resolve, ms / this.#o.pace);
-    this.#left.signal.addEventListener("abort", () => resolve(), { once: true });
+    const over = () => resolve();
+    this.#left.signal.addEventListener("abort", over);
     await promise;
+    this.#left.signal.removeEventListener("abort", over);
     clearTimeout(timer);
   }
 
@@ -241,6 +253,8 @@ export class StandbyLink {
     try {
       const repositories = told.repositories.map(({ repo }) => repo);
       const reads = await this.#o.reads.of(repositories, this.#left.signal);
+      // The code hosts may have taken a while: what is free here is said as it is now.
+      held.said = this.#says();
       this.#held = held;
       const said = await askStandby(told, { ask: "next", ...JSON.parse(held.said), reads }, signal);
       if (said === undefined) return NONE;
@@ -249,7 +263,8 @@ export class StandbyLink {
       if (version !== mine) return `it is Towerline ${printable(String(version).slice(0, 64))}, and this is ${mine}`;
       const asked = job === undefined ? undefined : parseAsked(job);
       if (typeof asked === "string") return `what it gave isn't a job: ${asked}`;
-      if (asked !== undefined) this.#take(asked, told);
+      // Not once its user has it ask none: it goes to another machine, or waits there.
+      if (asked !== undefined && this.#o.told() !== undefined) this.#take(asked, told);
       return undefined;
     } catch (error) {
       return signal.aborted ? ENDED : printable(reason(error as Error));
@@ -269,7 +284,7 @@ export class StandbyLink {
 
   async #report(id: string, body: Parameters<RouterSide["report"]>[1]): Promise<Answer> {
     const from = this.#jobs.get(id)?.from;
-    const said = from && (await askStandby(from, { ask: "report", id, ...body }, this.#late.signal));
+    const said = from && (await askStandby(from, { ask: "report", id, ...body }, this.#late.signal, REPORTED_MS));
     const { received, stop, ended } = Object(said) as Partial<Answer>;
     // None works, for now or for good: the job goes on for a while, as with a router that doesn't answer.
     if (!Number.isSafeInteger(received) || typeof stop !== "boolean" || typeof ended !== "boolean")

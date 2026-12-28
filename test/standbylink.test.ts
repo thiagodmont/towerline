@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import type { About } from "../src/machines.ts";
 import type { RunnerWork } from "../src/network.ts";
 import type { AskedJob } from "../src/ownjob.ts";
 import type { StandsFor } from "../src/standby.ts";
-import { Reads, StandbyLink, type StandbyLinkOptions } from "../src/standbylink.ts";
+import { Reads, STANDBY_REPORT_MS, StandbyLink, type StandbyLinkOptions } from "../src/standbylink.ts";
 import { StandbyMachines } from "../src/standbymachines.ts";
 import type { ToldStandby } from "../src/toldstandby.ts";
 import { VERSION } from "../src/version.ts";
@@ -154,22 +154,73 @@ describe("a machine that its router leaves to the standby", () => {
     await until("it to ask again", () => heard.length > asks);
   });
 
+  it("takes none that it is given once its user has it ask none, and ends the ask that is held for one", async () => {
+    let [ended, late] = [0, 0];
+    says = async (_, request) => {
+      await new Promise((resolve) => request.signal.addEventListener("abort", resolve));
+      ended++;
+      return gives();
+    };
+    const its = starts({ pace: 20 });
+    await until("it to ask", () => heard.length === 1);
+    const there = told;
+    told = undefined;
+    its.changed();
+    await until("the ask to be ended", () => ended === 1);
+    // One that comes in the same moment.
+    told = there;
+    says = () => {
+      late++;
+      told = undefined;
+      return gives();
+    };
+    await until("a job to come late", () => late === 1);
+    await until("it to ask no more", () => !its.state.asks);
+    expect(work.took).toEqual([]);
+  });
+
+  it("says what is free as it asks, not as it began to look what it can read", async () => {
+    const read = Promise.withResolvers<string[]>();
+    let free = 2;
+    let looks = 0;
+    const of = async () => {
+      looks++;
+      return read.promise;
+    };
+    const its = starts({ free: () => free, reads: { of, by: (repo) => repo } });
+    await until("it to look", () => looks === 1);
+    free = 0;
+    its.changed();
+    read.resolve([WEB]);
+    await until("it to ask", () => heard.length > 0);
+    expect(heard[0]?.body).toMatchObject({ free: 0, reads: [WEB] });
+  });
+
   it("has a job by what its own router calls its project, and says how it goes to whoever gave it", async () => {
     says = () => gives();
-    starts();
+    const its = starts();
     await until("the job", () => work.took.length > 0);
     // Given twice, as when an answer was lost, it is one.
     await until("it to say that it has it", () => heard.at(-1)?.body.jobs?.toString() === "j1");
     expect(work.took).toEqual([{ ...asked, project: "web", spec: {} }]);
     // What its router says of its standby since is nothing to this job.
     told = undefined;
+    await until("it to ask no more", () => !its.state.asks);
     const reported: unknown[] = [];
     says = (body) => {
       reported.push(body);
       return Response.json({ received: 4, stop: true, ended: false, more: "x" });
     };
     const ended = { exitCode: 0 };
-    expect(await side.report("j1", { at: 0, log: "bG9n", ended })).toEqual({ received: 4, stop: true, ended: false });
+    const limits = spyOn(AbortSignal, "timeout");
+    try {
+      expect(await side.report("j1", { at: 0, log: "bG9n", ended })).toEqual({ received: 4, stop: true, ended: false });
+      // A worker counts three times its wait as silence for each report at most: longer ones would have it stop too late.
+      expect(limits.mock.calls.length).toBeGreaterThan(0);
+      for (const [ms] of limits.mock.calls) expect(STANDBY_REPORT_MS + ms).toBeLessThanOrEqual(3 * STANDBY_REPORT_MS);
+    } finally {
+      limits.mockRestore();
+    }
     expect(reported).toContainEqual({ ask: "report", id: "j1", at: 0, log: "bG9n", ended });
     // None works now, it says something else, or the job is none of its own: as a router that doesn't answer.
     for (const [id, answer] of [
@@ -347,6 +398,9 @@ describe("a standby's machines", () => {
       its.gives("phone", {}),
       its.gives("nas", { repo: WEB }),
     ]).toEqual([true, true, false, false, false, false]);
+    // One with another Towerline is there, and gets no job.
+    await its.hear(word({ ...next, about: { ...about, version: "0.1.0" } }), work, signal);
+    expect([its.views()[0]?.connected, its.gives("phone", { repo: WEB })]).toEqual([true, false]);
     const { needs, ...rest } = asked;
     const spec = { needs, file: "ci.yml", command: "x" };
     job = { ...rest, project: "web", spec, container: { image: "x" } as never };

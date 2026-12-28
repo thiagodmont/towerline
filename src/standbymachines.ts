@@ -69,12 +69,18 @@ export class StandbyMachines {
   }
 
   /**
-   * Whether a machine that is there can be given this job from here: it fetches the commit itself, and takes of the jobs before it
-   * what is plain alone. Any other waits for the router, which gives it all that it needs.
+   * Whether a machine that is there can be given this job from here: it has the same Towerline, fetches the commit itself, and takes
+   * of the jobs before it what is plain alone. Any other waits for the router, which gives it all that it needs.
    */
   gives(name: string, { repo, steps }: Pick<Placed, "repo" | "steps">): boolean {
     const its = this.#there.get(name);
-    return its !== undefined && repo !== undefined && its.reads.has(repo) && arePlain(needsOf(steps?.spec));
+    return (
+      its !== undefined &&
+      its.about.version === VERSION &&
+      repo !== undefined &&
+      its.reads.has(repo) &&
+      arePlain(needsOf(steps?.spec))
+    );
   }
 
   /** What a machine asked by way of the starter, which says which it is. Throws, saying why, when it isn't what one asks. */

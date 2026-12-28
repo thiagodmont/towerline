@@ -208,7 +208,9 @@ watch: { "*": all }
       await until("it to say so", () => tries > 0);
       // Longer than a run that ends tries to say so.
       await Bun.sleep(3500);
-      expect([its.programs("main.ts").length, place.last(commit)]).toEqual([1, { mine: "pending" }]);
+      // It goes on, alone: on a slow machine whoever started it may take longer to end.
+      await until("the run alone", () => its.programs("main.ts").length === 1);
+      expect(place.last(commit)).toEqual({ mine: "pending" });
       full = false;
       await until("no program", () => its.programs().length === 0);
       wakes();

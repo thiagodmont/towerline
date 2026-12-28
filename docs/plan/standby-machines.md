@@ -82,8 +82,8 @@ The standby's side is `src/standbymachines.ts`.
   the machine never does: whatever it says of its name is another's word.
 - **A machine is there for 90 seconds after each word of it.** An ask is held for 25 seconds until there is a job, and the next one comes
   within 20. What it says of itself then (its version, system, slots, whether it makes containers) counts in the place of what the
-  router said. Its labels, its projects, its pause and its `max_jobs` stay the router's: no machine makes more of itself
-  while that one is away.
+  router said. Its labels, its projects, its pause and how many of its slots are used at most (`most`) stay the router's: no machine
+  makes more of itself while that one is away. One with another Towerline is there, and gets no job, as from its router.
 - **It is given what it can have from here**: a job of a repository that it can read, whose needs gave plain words alone (› What
   the machine checks). For any other the machine is there and the job waits all the same, and what it waits for is the router: its
   status says that name. So does a matrix with an `include` that another job made, as each entry is an object.
