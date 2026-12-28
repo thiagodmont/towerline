@@ -6,6 +6,7 @@ import {
   type Again,
   type EndState,
   type EndThere,
+  ITS_STANDBY,
   type Job,
   type JobRequest,
   type JobState,
@@ -170,7 +171,21 @@ const MIGRATIONS: readonly string[] = [
   `alter table jobs add column ends text;`,
   // Whether a run ended for now, as all it has left waits for machines of the user's that a standby never sees.
   `alter table runs add column rests integer not null default 0;`,
+  // What its giver calls a job that this machine was given.
+  `alter table jobs add column given_as text;`,
 ];
+
+/** Whether `its` is the job that this machine ran for its standby as `ran`: its id is another's word, so what it is of is looked at. */
+const IS_ITS = `ran.given = '${ITS_STANDBY}' and its.id = ran.given_as and its.given is null and its.project = ran.project
+  and its.name = ran.name and its.commit_sha is ran.commit_sha`;
+/**
+ * Leaves out a job that this machine ran for its standby once the standby's own word of it is here, and says that it ended the same
+ * way: it is one job, and that one says all of it. The other is kept, with its log and its files (`Store.ranFor`): what was given
+ * back deletes nothing that ran here. One that the standby lost sight of may have passed here: both are said then, and so is one
+ * that runs here still.
+ */
+const ONCE = `not exists (select 1 from jobs as ran join jobs as its on ${IS_ITS}
+  where ran.seq = jobs.seq and ran.ended_at is not null and its.state = ran.state)`;
 
 interface Row {
   id: string;
@@ -419,10 +434,10 @@ export class Store {
     this.#db
       .query(
         `insert into jobs (id, project, name, commit_sha, dirty, branch, repo, pr_number, pr_url, report, background,
-                           locks, locks_on, steps, max_jobs, labels, given, pushed_by, again, run, token, command, weight, targets,
+                           locks, locks_on, steps, max_jobs, labels, given, given_as, pushed_by, again, run, token, command, weight, targets,
                            state, created_at)
          values ($id, $project, $name, $commit, $dirty, $branch, $repo, $pr_number, $pr_url, $report, $background,
-                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $pushed_by, $again, $run, $token, $command, $weight, $targets,
+                 $locks, $locks_on, $steps, $max_jobs, $labels, $given, $given_as, $pushed_by, $again, $run, $token, $command, $weight, $targets,
                  'queued', $now)`,
       )
       .run({
@@ -450,6 +465,7 @@ export class Store {
             ? null
             : JSON.stringify(labelList(request.labels)),
         given: request.given ?? null,
+        given_as: request.givenAs ?? null,
         pushed_by: request.pushedBy ?? null,
         again: request.again === undefined ? null : JSON.stringify(request.again),
         run: request.run ?? null,
@@ -573,10 +589,10 @@ export class Store {
     return rows.map(toJob);
   }
 
-  /** The jobs that ended at or after `since` (ms since the epoch), and those that run or wait now, in the order they came. */
+  /** The jobs that ended at or after `since` (ms since the epoch), and those that run or wait now, in the order they came: each `ONCE`. */
   history(since: number): Job[] {
     const rows = this.#db
-      .query(`select ${COLUMNS} from jobs where ended_at >= $since or ended_at is null order by seq`)
+      .query(`select ${COLUMNS} from jobs where (ended_at >= $since or ended_at is null) and ${ONCE} order by seq`)
       .all({ since }) as Row[];
     return rows.map(toJob);
   }
@@ -601,9 +617,9 @@ export class Store {
            select j.project, j.name, j.ended_at - j.started_at as ran,
                   row_number() over (partition by j.project, j.name order by j.ended_at - j.started_at) as rank,
                   count(*) over (partition by j.project, j.name) as runs
-             from jobs j join asked a on a.project = j.project and a.name = j.name
-            where j.state = 'passed' and j.ended_at >= $since and j.started_at is not null
-              and ($repo is null or j.repo = $repo)
+             from (select * from jobs where state = 'passed' and ended_at >= $since and ${ONCE}) j
+                  join asked a on a.project = j.project and a.name = j.name
+            where j.started_at is not null and ($repo is null or j.repo = $repo)
          )
          select project, name, ran from runs where runs >= $least and rank = (runs + 1) / 2`,
       )
@@ -615,10 +631,12 @@ export class Store {
     return new Map(rows.map((r) => [JSON.stringify([r.project, r.name]), r.ran]));
   }
 
-  /** The last `n` jobs that ended, newest first. */
+  /** The last `n` jobs that ended, newest first: each `ONCE`. */
   recent(n: number): Job[] {
     const rows = this.#db
-      .query(`select ${COLUMNS} from jobs where ended_at is not null order by ended_at desc, seq desc limit $n`)
+      .query(
+        `select ${COLUMNS} from jobs where ended_at is not null and ${ONCE} order by ended_at desc, seq desc limit $n`,
+      )
       .all({ n }) as Row[];
     return rows.map(toJob);
   }
@@ -631,6 +649,16 @@ export class Store {
       )
       .all({ by: pushedBy, n }) as Row[];
     return rows.map(toJob);
+  }
+
+  /** The id that this machine ran a job of its standby under, last: what it kept of it is by that one. Nothing when it didn't. */
+  ranFor(id: string): string | undefined {
+    const row = this.#db
+      .query(
+        `select ran.id from jobs as its join jobs as ran on ${IS_ITS} where its.id = $id order by ran.seq desc limit 1`,
+      )
+      .get({ id }) as { id: string } | null;
+    return row?.id;
   }
 
   /** The ids of the jobs kept that failed or were lost. */
@@ -928,7 +956,7 @@ export class Store {
           )
           .run({ its });
       }
-      this.#db.run("update jobs set given = null, token = null");
+      this.#db.run("update jobs set given = null, given_as = null, token = null");
       this.#db.query("update jobs set remote = null where target = $local").run({ local: LOCAL });
       return left;
     })();
@@ -1010,10 +1038,31 @@ export class Store {
   takeIn(file: string): { jobs: string[]; runs: string[] } {
     this.#db.query("attach database $file as other").run({ file });
     try {
-      return this.#db.transaction(() => ({ jobs: this.#takeAll("jobs"), runs: this.#takeAll("runs") }))();
+      return this.#db.transaction(() => {
+        const jobs = this.#takeAll("jobs");
+        this.#timedHere(jobs);
+        return { jobs, runs: this.#takeAll("runs") };
+      })();
     } finally {
       this.#db.run("detach database other");
     }
+  }
+
+  /**
+   * Those of these jobs that this machine ran for its standby (`ONCE`) ran as long as they did here: the standby counts from when it
+   * gave one, so what that waited for here (a lock, a slot) would be a part of it. None starts before it came, whatever the two
+   * clocks say.
+   */
+  #timedHere(ids: readonly string[]): void {
+    const measured = "started_at, ended_at, cpu_p95, cpu_avg, peak_rss, wait_load";
+    const from = `from jobs as ran where ${IS_ITS} and ran.ended_at is not null and ran.state = its.state`;
+    this.#db
+      .query(
+        `update jobs as its set (${measured}, created_at) =
+           (select ${measured}, min(its.created_at, coalesce(ran.started_at, ran.ended_at)) ${from} order by ran.seq desc limit 1)
+         where its.id in (select value from json_each($ids)) and exists (select 1 ${from})`,
+      )
+      .run({ ids: JSON.stringify(ids) });
   }
 
   #takeAll(table: "jobs" | "runs"): string[] {

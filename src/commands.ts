@@ -201,8 +201,13 @@ async function logs({ args, io, client }: Call, given: Job): Promise<number> {
 }
 
 /** `towerline files <job>`: the files its steps kept: the folder they are in, then each, by its path there. */
-async function files({ args, io }: Call, job: Job, all: string): Promise<number> {
-  const kept = keptOf(all, job.id);
+async function files({ args, io, client }: Call, job: Job, all: string): Promise<number> {
+  let [id, kept] = [job.id, keptOf(all, job.id)];
+  if (kept === undefined) {
+    // One that its standby gave this machine, which kept them as those of its own copy.
+    const { ran } = await answer<{ ran?: string }>(client, "GET", `/v1/jobs/${encodeURIComponent(job.id)}`);
+    if (ran !== undefined) [id, kept] = [ran, keptOf(all, ran)];
+  }
   if (kept === undefined) {
     const its = machineOf(job);
     const why = () => {
@@ -215,7 +220,7 @@ async function files({ args, io }: Call, job: Job, all: string): Promise<number>
     io.err(`towerline files: job \`${job.id}\` ${why()}\n`);
     return EXIT.error;
   }
-  const [top, found] = [filesOf(all, job.id), await listFiles(all, job.id)];
+  const [top, found] = [filesOf(all, id), await listFiles(all, id)];
   if (args.includes("--json")) {
     io.out(`${JSON.stringify({ schema: 1, job: job.id, folder: top, files: found, left: kept.left })}\n`);
     return EXIT.ok;

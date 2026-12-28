@@ -108,6 +108,8 @@ export interface JobRequest {
    * router's to say.
    */
   given?: string;
+  /** What that one calls it: its id there. */
+  givenAs?: string;
   /** The machine that pushed it here, by the id this router has for it (`Machines.pusher`): it may ask about it. */
   pushedBy?: string;
   /** The run of the project's jobs it is one of, by its id (`RunToCome.id`). */

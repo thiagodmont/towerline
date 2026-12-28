@@ -1974,7 +1974,9 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (job !== null) {
     if (method !== "GET") return notAllowed("GET");
     const found = ctx.queue.get(decodeURIComponent(job[1] as string));
-    return found === undefined ? json(404, { error: "no such job" }) : json(200, { job: found });
+    if (found === undefined) return json(404, { error: "no such job" });
+    const ran = ctx.queue.ranFor(found.id);
+    return json(200, { job: found, ...(ran === undefined ? {} : { ran }) });
   }
   const log = LOG.exec(path);
   if (log !== null) {
