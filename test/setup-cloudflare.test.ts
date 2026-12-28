@@ -45,6 +45,8 @@ let typed: { secrets: (string | undefined)[]; lines: string[] } | undefined;
 let stop: () => void;
 /** What a person does as they are asked, in place of typing it. */
 let asked: ((signal?: AbortSignal) => Promise<string | undefined>) | undefined;
+/** How often keys were asked for with nothing of what is typed shown, and whether a person gives that up. */
+let [unseen, givesUp] = [0, false];
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "tl-setup-"));
@@ -64,6 +66,7 @@ beforeEach(() => {
     SECRET: "no",
   };
   [typed, asked] = [undefined, undefined];
+  [unseen, givesUp] = [0, false];
   agent = Bun.serve({
     unix: paths(dir).socket,
     fetch: async (request) => {
@@ -99,6 +102,10 @@ async function asks(...args: string[]) {
     terminal: () => typed !== undefined,
     line: async () => (asked === undefined ? typed?.lines.shift() : asked()),
     secret: async (signal) => (asked === undefined ? typed?.secrets.shift() : asked(signal)),
+    unseen: async (work) => {
+      unseen++;
+      return givesUp ? undefined : await work();
+    },
     onSignal: (handler) => {
       stop = () => handler("SIGINT");
       return () => {};
@@ -339,7 +346,7 @@ describe("towerline router add cloudflare", () => {
     await remove();
     account.answers = (_, url) => (url.endsWith("/rate_limit") ? new Response("", { status: 401 }) : undefined);
     env.CI_GITHUB_KEY = "old";
-    expect((await asks("add", "cloudflare")).code).toBe(EXIT.error);
+    expect((await asks("add", "cloudflare")).err).toEndWith("it is mistyped, revoked or expired\n");
     delete env.CI_GITHUB_KEY;
     typed = { secrets: ["cut-sho", ""], lines: ["y"] };
     expect((await asks("add", "cloudflare")).err).toEndWith("needs a GitHub token of its own (`CI_GITHUB_KEY`)\n");
@@ -347,6 +354,11 @@ describe("towerline router add cloudflare", () => {
     account.answers = (_, url) => (url.endsWith("/rate_limit") ? new Response("", { status: 502 }) : undefined);
     typed = { secrets: ["good", "good"], lines: ["y"] };
     expect((await asks("add", "cloudflare")).err).toEndWith("GitHub answers 502 to what the token may do\n");
+    // From the first question to the last, nothing is shown of what is typed, and Ctrl-C between two of them ends it too.
+    expect(unseen).toBe(4);
+    givesUp = true;
+    typed = { secrets: ["good", "good"], lines: ["y"] };
+    expect((await asks("add", "cloudflare")).err).toEndWith("\ntowerline router: nothing was made\n");
     expect(account.workers.size).toBe(0);
   });
 

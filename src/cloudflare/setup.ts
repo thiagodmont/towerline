@@ -425,6 +425,7 @@ async function ask(
   const given: Record<string, string> = {};
   let heard: Heard | undefined;
   const say = (text: string) => io.err(`${text}\n`);
+  const person = (["stdin", "stderr"] as const).every((stream) => sys.terminal(stream));
   const takes = async (name: string, value: string) => {
     if (name === "GH_TOKEN") {
       heard = await unlessStopped(tries(value), signal);
@@ -432,24 +433,16 @@ async function ask(
     }
     given[name] = value;
   };
-  const person = (["stdin", "stderr"] as const).every((stream) => sys.terminal(stream));
-  for (const { name, variable, is, what } of keys) {
-    const has = there.includes(name);
-    const { value } = providerKey(variable, sys.env);
-    if (value !== undefined) {
-      say(`${is}: the one that \`${variable}\` has here`);
-      await takes(name, value);
-    }
-    const none = has ? "only Enter keeps the one that it has" : name === "GH_TOKEN" ? "" : "only Enter leaves it out";
+  const types = async ({ name, what }: Key, none: string) => {
     const how = `It isn't shown as you type it${none === "" ? "" : `; ${none}`}: `;
-    if (value === undefined && person) io.err(`${what}.\n${how}`);
-    while (given[name] === undefined && person) {
+    io.err(`${what}.\n${how}`);
+    while (given[name] === undefined) {
       const typed = await sys.secret(signal);
       say("");
       signal.throwIfAborted();
       if (typed === undefined) throw new Error("nothing was made");
       const key = typed.trim();
-      if (key === "") break;
+      if (key === "") return;
       say("Got it");
       try {
         await takes(name, key);
@@ -458,11 +451,28 @@ async function ask(
         io.err(`${error.message}\nPaste another, or press Ctrl-C to stop. ${how}`);
       }
     }
-    if (given[name] !== undefined || has) continue;
-    if (name === "GH_TOKEN") throw new Error(`the standby needs a GitHub token of its own (\`${variable}\`)`);
-    say(`No \`${variable}\`: a push with a job that runs only there waits for this machine`);
-  }
-  return { given, ...(heard === undefined ? {} : { heard }) };
+  };
+  const all = async () => {
+    for (const key of keys) {
+      const { name, variable, is } = key;
+      const has = there.includes(name);
+      const isToken = name === "GH_TOKEN";
+      const { value } = providerKey(variable, sys.env);
+      if (value !== undefined) {
+        say(`${is}: the one that \`${variable}\` has here`);
+        await takes(name, value);
+      } else if (person)
+        await types(key, has ? "only Enter keeps the one that it has" : isToken ? "" : "only Enter leaves it out");
+      if (given[name] !== undefined || has) continue;
+      if (isToken) throw new Error(`the standby needs a GitHub token of its own (\`${variable}\`)`);
+      say(`No \`${variable}\`: a push with a job that runs only there waits for this machine`);
+    }
+    return { given, ...(heard === undefined ? {} : { heard }) };
+  };
+  // A key that is pasted while GitHub is asked about another would be shown.
+  const asked = await (person ? sys.unseen(all) : all());
+  if (asked === undefined) throw new Error("nothing was made");
+  return asked;
 }
 
 /** What a standby with this token hears of what the last one hears or would. Throws when it is good for none of it. */

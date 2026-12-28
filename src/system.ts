@@ -56,6 +56,11 @@ export interface System {
   line(aheadMs?: number): Promise<string | undefined>;
   /** A line that is typed at the terminal and isn't shown (a key), or nothing when whoever types gives it up, or on `signal`. */
   secret(signal?: AbortSignal): Promise<string | undefined>;
+  /**
+   * What `work` gives, with nothing shown of what is typed at the terminal from its first question for a key to its last: what
+   * is typed between two of them is kept by nobody. Nothing when whoever types gives it up there.
+   */
+  unseen<T>(work: () => Promise<T>): Promise<T | undefined>;
   /** Where others may reach this machine (`ownAddresses`). */
   addresses(): Promise<string[]>;
   /** Every process now, for measuring a command (`Sampler`): none when the system can't say. */
@@ -199,7 +204,7 @@ export function lineOf(aheadMs = 0, input: NodeJS.ReadableStream = process.stdin
 }
 
 /** A terminal's input, as far as `secretOf` uses it. */
-type Typed = NodeJS.ReadableStream & { setRawMode(raw: boolean): unknown };
+type Typed = NodeJS.ReadableStream & { isRaw?: boolean; setRawMode(raw: boolean): unknown };
 
 /**
  * What is typed until Enter, shown nowhere: the terminal says each key as it is, so those that edit a line are read here. One that
@@ -209,12 +214,14 @@ export function secretOf(signal?: AbortSignal, input: Typed = process.stdin): Pr
   return new Promise((resolve) => {
     let line = "";
     let within: "escape" | "key" | undefined;
+    // Within `unseenOf`, the terminal stays as it is.
+    const was = input.isRaw === true;
     const end = (said?: string) => {
       signal?.removeEventListener("abort", gaveUp);
       input.off("data", typed);
       input.off("end", gaveUp);
-      input.setRawMode(false);
-      input.pause();
+      input.setRawMode(was);
+      if (!was) input.pause();
       resolve(said);
     };
     const typed = (keys: Uint8Array | string) => {
@@ -237,6 +244,28 @@ export function secretOf(signal?: AbortSignal, input: Typed = process.stdin): Pr
     signal?.addEventListener("abort", gaveUp);
     if (signal?.aborted) end();
   });
+}
+
+/** `System.unseen`: the terminal is as `secretOf` has it, all along. */
+export async function unseenOf<T>(work: () => Promise<T>, input: Typed = process.stdin): Promise<T | undefined> {
+  const gaveUp = Promise.withResolvers<undefined>();
+  const stop = () => gaveUp.resolve(undefined);
+  // While a question is asked, what is typed is its answer.
+  const typed = (keys: Uint8Array | string) => {
+    if (input.listenerCount("data") === 1 && /[\u0003\u0004]/.test(String(keys))) stop();
+  };
+  input.setRawMode(true);
+  input.on("data", typed);
+  input.on("end", stop);
+  input.resume();
+  try {
+    return await Promise.race([work(), gaveUp.promise]);
+  } finally {
+    input.off("data", typed);
+    input.off("end", stop);
+    input.setRawMode(false);
+    input.pause();
+  }
 }
 
 export function realSystem(): System {
@@ -316,6 +345,7 @@ export function realSystem(): System {
     input: inputOf,
     line: lineOf,
     secret: secretOf,
+    unseen: unseenOf,
     addresses: () => ownAddresses(),
     processes: () => readProcs(),
     cores: cpus().length,
