@@ -182,9 +182,13 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
     return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
   }
   const { address, heard, lent, works, brings, wrong, stands, prepared, tokenEnds } = standby;
-  // As what that one did comes here; and they are its again once one can start.
+  // As what that one did comes here; and they are its again once one can start, and hears any.
   const brought =
-    prepared?.why == null ? " for a moment, as what its standby did comes here" : " until its standby can start";
+    prepared?.why != null
+      ? " until its standby can start"
+      : hears.length === 0
+        ? " until its standby hears a push again"
+        : " for a moment, as what its standby did comes here";
   const lines = [
     `pushes: ${
       takes

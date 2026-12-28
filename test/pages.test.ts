@@ -1176,8 +1176,8 @@ describe("the Router page", () => {
     const lent = now - 12 * 60_000;
     const stands = { since: now - 11 * 60_000, why: null, jobs: { running: 1, waiting: 1 } };
     const takeBack = '<button type="button" class="b solid" data-machines="take-back">Take them back</button>';
-    const its = (more: Partial<Its>, takes = false) => {
-      const text = section({ lent, ...more }, { takes });
+    const its = (more: Partial<Its>, takes = false, hears = routed.hears) => {
+      const text = section({ lent, ...more }, { takes, hears });
       expect(text).toContain(takeBack);
       expect(text).not.toContain("hand-over");
       return /<p class="is">(.*?)<\/p>/.exec(text)?.[1];
@@ -1198,9 +1198,11 @@ describe("the Router page", () => {
     expect(its({ brings: true, prepared: { version: "1.2.3", sent: "x", why: "no" } }, true)).toBe(
       `<b class="bad">It can't start.</b> no.`,
     );
+    // One whose token hears nothing any more: they aren't its again in a few minutes.
+    expect(its({ brings: true }, true, [])).toBe(`<b class="bad">It hears no push,</b> so it takes over nothing.`);
     expect(section({ lent }, { takes: false }, { pauses: false })).not.toContain("take-back");
-    const map = (more: Partial<Its>, takes = false) => {
-      const text = page([mac], standby({ lent, ...more }, { takes }));
+    const map = (more: Partial<Its>, takes = false, hears = routed.hears) => {
+      const text = page([mac], standby({ lent, ...more }, { takes, hears }));
       return [read(text, '<p class="hub', "</p>")[1], read(text, '<p class="hub by', "</p>")[1]];
     };
     expect(map({ stands })).toEqual(["Handed its new pushes over", "Has your pushes now"]);
@@ -1208,6 +1210,7 @@ describe("the Router page", () => {
     expect(map({ stands, brings: true })).toEqual(["Routes again in a minute", "Brings what it did"]);
     expect(map({ brings: true }, true)).toEqual(["Routes now", "Brings what it did"]);
     expect(map({ brings: true, wrong: "no" }, true)).toEqual(["Routes now", "Doesn't answer"]);
+    expect(map({ brings: true }, true, [])).toEqual(["Routes now", "Hears no push"]);
     expect(map({ wrong: "no network" })).toEqual(["Routes again in a minute", "Doesn't answer"]);
     expect(map({ wrong: "no network" }, true)).toEqual(["Routes now", "Doesn't answer"]);
   });

@@ -505,6 +505,8 @@ describe("what it says of a standby", () => {
       const lines = text({ ...brings, ...change }, { takes }).split("\n");
       expect([lines[0], lines[1]?.startsWith("standby: ")]).toEqual([`pushes: ${said}`, true]);
     }
+    const deaf = text(brings, { hears: [] }).split("\n");
+    expect(deaf[0]).toBe("pushes: this machine's until its standby hears a push again");
   });
 
   it("is how it is now", () => {

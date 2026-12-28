@@ -1433,7 +1433,7 @@ ${
 function standbyShort({ of = THIS, is, takes, lent, why }: LsStandby, isDeaf: boolean, brings: boolean): Part {
   if (is === "silent") return html`<span class="bad">Doesn't answer</span>`;
   if (is === "there" && why !== null) return html`<span class="bad">Is there, and doesn't work</span>`;
-  if (brings && ["there", "ready", "preparing"].includes(is)) return "Brings what it did";
+  if (brings && !isDeaf && ["there", "ready", "preparing"].includes(is)) return "Brings what it did";
   if (is === "there") return takes ? "Ends what it began" : "Has your pushes now";
   if (is === "paused") return "Paused";
   if (is === "preparing") return "Not ready yet";
@@ -1676,7 +1676,8 @@ function standbyPart(asked: RouterAsked, now: number, clock: Clock, name = THIS)
       tokenEnds === null || tokenEnds - now >= TOKEN_SOON_MS ? [] : [quoted(tokenText(tokenEnds - now))],
     ],
   ];
-  const isBringing = brings && its.why === null;
+  // With a token that hears nothing any more it isn't over by itself, and that is what there is to say.
+  const isBringing = brings && its.why === null && hears.length > 0;
   const isFine = its.is === "ready" && its.lent === null && hears.length > 0 && !isBringing;
   const isAsked = asksToLend(router, asked);
   const whyNot = isAsked ? whyNotLent(router) : undefined;
