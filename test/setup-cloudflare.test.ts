@@ -34,6 +34,8 @@ let account: Account;
 let agent: ReturnType<typeof Bun.serve>;
 let view: RouterView;
 let targets: string[];
+/** How often the agent is asked about itself before it answers. */
+let starting: number;
 /** What the starter answers the agent, one after the other, once there is one: the last again and again. */
 /** Whether there was a standby, each time that the agent was told to look now. */
 let looks: boolean[];
@@ -59,6 +61,7 @@ beforeEach(() => {
   standbys = [{ prepared: { why: null } }];
   looks = [];
   slow = undefined;
+  starting = 0;
   env = {
     PATH: join(dir, "bin"),
     CI_GITHUB_KEY: "gh-key",
@@ -71,6 +74,7 @@ beforeEach(() => {
   agent = Bun.serve({
     unix: paths(dir).socket,
     fetch: async (request) => {
+      if (new URL(request.url).pathname !== "/v1/router" && starting-- > 0) return new Response("", { status: 503 });
       if (new URL(request.url).pathname !== "/v1/router")
         return Response.json({ schema: 1, pid: 1, version: VERSION, targets: targets.map((name) => ({ name })) });
       const at = existsSync(paths(dir).starter) ? JSON.parse(readFileSync(paths(dir).starter, "utf8")) : undefined;
@@ -149,7 +153,7 @@ describe("towerline router add cloudflare", () => {
       GH_TOKEN: { ends: null, at: expect.any(Number) },
       CI_INSTABOX_KEY: { ends: null, at: expect.any(Number) },
     };
-    expect(read(p().cloudflare)).toEqual({ account: ACCOUNT, worker: name, version: VERSION, keys });
+    expect(read(p().cloudflare)).toEqual({ account: ACCOUNT, worker: name, version: VERSION, keys, starts: false });
     for (const file of [p().starter, p().cloudflare]) expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(JSON.parse(files["wrangler.json"] as string)).toEqual({
       ...{ name, account_id: ACCOUNT, main: "src/cloudflare/worker.ts", compatibility_date: "2026-12-20" },
@@ -947,13 +951,18 @@ describe("towerline router keys", () => {
       ["boat", "e5e5", true],
     ]);
     // Written by another, it says nothing that isn't as it says.
-    writeFileSync(p().cloudflare, JSON.stringify({ ...before, keys: { GH_TOKEN: { ends: 5 } } }));
-    expect([keys(), (await asks("keys")).err]).toEqual([undefined, expect.stringContaining("doesn't say what is on")]);
+    for (const its of [null, [], "x", { GH_TOKEN: null }, { GH_TOKEN: {} }, { GH_TOKEN: { ends: 5, at: 1 } }]) {
+      writeFileSync(p().cloudflare, JSON.stringify({ ...before, keys: its }));
+      const said = [its, keys(), (await asks("keys")).err];
+      expect(said).toEqual([its, undefined, expect.stringContaining("doesn't say what is on")]);
+    }
   });
 
   it("deletes one there, but the GitHub token and the last that a job could run with", async () => {
     expect((await asks("keys", "remove", "boat")).err).toContain("this machine has set up no standby on Cloudflare");
     await add();
+    // The agent is just starting: which clouds are on isn't known before it answers.
+    starting = 2;
     const { code, err } = await asks("keys", "remove", "boat");
     expect([code, err]).toEqual([
       EXIT.ok,
@@ -975,14 +984,25 @@ describe("towerline router keys", () => {
     };
     expect(await fails("instabox")).toContain("the only key for a cloud that the standby has");
     expect(theWorker().secrets).toHaveProperty("CI_INSTABOX_KEY");
-    // GitHub's machines are a cloud too.
+    // GitHub's machines are a cloud too, once it was sent to start jobs there.
     targets.push("github");
+    expect(await fails("instabox")).toContain(
+      "without it. To have it start jobs on GitHub's machines too, send it again",
+    );
+    await add();
     expect((await asks("keys", "remove", "instabox")).code).toBe(EXIT.ok);
     expect(keys()).toEqual([
       ["github", "7f3a", true],
-      ["celesto", null, false],
+      ["boat", "d4d4", true],
     ] as unknown as ReturnType<typeof keys>);
     expect(left()).toEqual([]);
+  });
+
+  it("says them as they are kept, also beside an agent of before", async () => {
+    await add();
+    view = { ...view, keys: null };
+    await agent.stop(true);
+    expect((await asks("keys")).out).toContain("instabox  a key that ends in 9e1c");
   });
 
   it("changes nothing while another changes it", async () => {

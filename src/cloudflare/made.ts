@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { GITHUB, KEY_VARS } from "../routing.ts";
+import { isObject } from "../standby.ts";
 import { KEYS } from "./host.ts";
 
 /** What is known here of a key that was sent there: never more of it than its end (`endOf`), and when that was. */
@@ -20,6 +21,8 @@ export interface Made {
   celesto?: readonly string[];
   /** The keys that it has, by their secrets' names. None are said by a Towerline before 0.33.0. */
   keys?: Readonly<Record<string, Sent>>;
+  /** Whether it was sent to start jobs on GitHub's machines too. Not said before 0.33.0. */
+  starts?: boolean;
 }
 
 /** One of those, by the cloud it is for. */
@@ -38,10 +41,16 @@ export function readMade(file: string): Made | undefined {
   }
   const said: unknown = JSON.parse(text);
   const { account, worker, version, application, celesto = [], keys = {} } = Object(said) as Record<string, unknown>;
-  const ends = Object.values(Object(keys)).map((key) => Object(key).ends ?? "");
-  const words = [account, worker, version, application ?? "", ...[celesto].flat(), ...ends];
-  if (!words.every((its) => typeof its === "string")) throw new Error(`\`${file}\` doesn't say what is on Cloudflare`);
+  const words = [account, worker, version, application ?? "", ...[celesto].flat()];
+  if (!words.every((its) => typeof its === "string") || !isObject(keys) || !Object.values(keys).every(isSent))
+    throw new Error(`\`${file}\` doesn't say what is on Cloudflare`);
   return said as Made;
+}
+
+function isSent(said: unknown): said is Sent {
+  if (!isObject(said)) return false;
+  const { ends, at } = said;
+  return (ends === null || typeof ends === "string") && (at === null || typeof at === "number");
 }
 
 /** The cloud that each secret is the key of. */

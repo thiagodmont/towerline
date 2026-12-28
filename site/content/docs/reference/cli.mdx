@@ -496,9 +496,9 @@ Run `add cloudflare` again after an upgrade, or to change a key: what you don't 
 
 `remove cloudflare` waits until the standby has ended its jobs and given back what it did, then deletes all that `add` made: the Worker, its containers and their snapshots. `--force` doesn't wait, and what wasn't given back is lost. If something can't be deleted it says so, and running it again goes on from there.
 
-`keys` lists the keys that the standby has there: which cloud each is for, its last 4 characters and when it was sent, never more. `keys remove` deletes one there; what the standby runs with it goes on, and a push with a job that runs only on that cloud waits for this machine from then on. It doesn't delete the GitHub token, nor the only key that a job of the standby could run with. To put another in its place, run `add cloudflare` with that one alone. Since 0.33.0.
+`keys` lists the keys that the standby has there: which cloud each is for, its last 4 characters and when it was sent, never more. `keys remove` deletes one there; what the standby runs with it goes on, and a push with a job that runs only on that cloud waits for this machine from then on. It doesn't delete the GitHub token, nor the only key that a job of the standby could run with (GitHub's machines count once `add cloudflare` was run with `github` on). To put another in its place, run `add cloudflare` with that one alone. Since 0.33.0.
 
-All of them start the agent when none runs. With no standby set up, `status` says so, and the others but `add` exit 1.
+All of them but `keys` start the agent when none runs, and `keys remove` does too. With no standby set up, `status` says so, and the others but `add` exit 1.
 
 ### The standby's GitHub token
 

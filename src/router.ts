@@ -1,7 +1,7 @@
 import { lends, pauses, type RouterView, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { addCloudflare, removeCloudflare, removeCloudflareKey } from "./cloudflare/command.ts";
-import { type Made, readMade, type SentKey } from "./cloudflare/made.ts";
+import { type Made, readMade, type SentKey, sentKeys } from "./cloudflare/made.ts";
 import type { SetUpOptions } from "./cloudflare/setup.ts";
 import { ago } from "./history.ts";
 import { folder, paths } from "./paths.ts";
@@ -75,7 +75,8 @@ export async function router(
       if (asked.remove !== undefined) await removeCloudflareKey(io, sys, asked.remove, options);
       else if (readMade(paths(dir).cloudflare) === undefined)
         throw new Error("this machine has set up no standby on Cloudflare");
-      else io.out(keysText((await routerView(dir, sys)).keys ?? null, now()));
+      // As it is kept, not by the agent: that may be another Towerline's still, just after an upgrade.
+      else io.out(keysText(sentKeys(paths(dir).cloudflare), now()));
     } else if (asked.what === "status") {
       let view = await routerView(dir, sys);
       // It may have been set up a moment ago, or the agent has just started: it hasn't heard of it yet.

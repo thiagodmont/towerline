@@ -1210,7 +1210,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
 | `standby.owes` | boolean | Whether something of what the standby did isn't on this machine yet. |
 | `standby.prepared` | object or `null` | The `version` of Towerline it was prepared with, `sent`: by which `router add` (each has another), and `why` it can't start, or `null`. `null`: not yet. |
 | `standby.tokenEnds` | number or `null` | When its GitHub token ends. `null`: it has no end, or that isn't known yet. |
-| `keys` | array or `null` | The keys that the standby has on Cloudflare: the `cloud` each is for, the last 4 characters it `ends` with, and when it was sent (`at`). Both are `null` for one that was sent before 0.33.0. `null`: `router add cloudflare` wasn't run since 0.33.0, or nothing of it is on Cloudflare. Since 0.33.0. |
+| `keys` | array or `null` | The keys that the standby has on Cloudflare: the `cloud` each is for, the last 4 characters it `ends` with, and when it was sent (`at`). Both are `null` for one that was sent before 0.33.0, or that was being replaced when the sending failed: it may be either of the two then. `ends` alone is `null` for a key shorter than 16 characters. `null`: `router add cloudflare` wasn't run since 0.33.0, or nothing of it is on Cloudflare. Since 0.33.0. |
 | `hears[]` | array | The projects whose pushes the standby hears: each `project`, and its `repo`. |
 | `missing[]` | array | Those whose pushes it doesn't hear: each `project`, and `why`. Its `repo` too, when only [the standby's GitHub token](/docs/reference/cli#the-standbys-github-token) isn't enough for it. |
 

@@ -245,7 +245,7 @@ export async function send(
       const value = given[name];
       return value === undefined ? undefined : { ends: endOf(value), at: now };
     });
-    writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: VERSION, keys: kept })}\n`);
+    writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: VERSION, keys: kept, starts })}\n`);
   };
   keep(all);
   const over = all.filter((name) => !names.includes(name));
@@ -369,9 +369,14 @@ export async function removeKey(here: Here, cloud: string): Promise<boolean> {
     accountOf(await wrangler.accounts(), made.account);
     wrangler.account = made.account;
     const there = (await wrangler.secrets(made.worker)).filter(isKey);
-    const isLeft = (its: string) => on.includes(its) && its !== cloud && there.includes(KEY_VARS[its] ?? TOKEN);
+    const isLeft = (its: string) =>
+      on.includes(its) &&
+      its !== cloud &&
+      (its === GITHUB ? made.starts === true : there.includes(KEY_VARS[its] ?? ""));
+    // It starts jobs on GitHub's machines when it was sent to, by a token that may.
+    const unsent = on.includes(GITHUB) ? ". To have it start jobs on GitHub's machines too, send it again first" : "";
     if (there.includes(name) && !CLOUD_NAMES.some(isLeft))
-      throw new Error(`it is the only key for a cloud that the standby has: it could run nothing without it`);
+      throw new Error(`it is the only key for a cloud that the standby has: it could run nothing without it${unsent}`);
     if (there.includes(name)) await wrangler.deleteSecrets(made.worker, [name]);
     const left = there.filter((one) => one !== name);
     const keys = Object.fromEntries(left.map((one) => [one, made.keys?.[one] ?? UNKNOWN]));

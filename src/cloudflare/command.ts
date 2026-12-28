@@ -1,11 +1,12 @@
 import type { RouterView } from "../beats.ts";
 import type { Io } from "../cli.ts";
-import { AgentClient } from "../client.ts";
+import { ensureAgent } from "../client.ts";
 import { providerKey } from "../keys.ts";
 import { folder, paths } from "../paths.ts";
 import { printable } from "../printable.ts";
 import { lookNow, routerView } from "../routerview.ts";
 import { GITHUB } from "../routing.ts";
+import { starter } from "../service.ts";
 import type { System } from "../system.ts";
 import {
   alone,
@@ -46,7 +47,11 @@ async function here<T>(io: Io, sys: System, options: SetUpOptions, work: (its: H
       ...{ p, sys, signal, options },
       say: (line) => io.err(`${line}\n`),
       router: (ask) => routerView(dir, sys, ask),
-      targets: async () => ((await new AgentClient(p.socket).info())?.targets ?? []).map(({ name }) => name),
+      // Asked of one that answers: with none, no cloud would seem to be on.
+      targets: async () => {
+        const { targets = [] } = await ensureAgent(dir, { self: sys.self, start: starter(sys), signal });
+        return targets.map(({ name }) => name);
+      },
       looks: () => lookNow(dir, signal),
     };
     return await alone(p, () => work(its));
