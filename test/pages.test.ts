@@ -979,6 +979,14 @@ describe("the Router page", () => {
     // One that refuses one repository's jobs takes the others'.
     const full = [{ why: "no access", again: now, repo: "acme/web" }];
     expect(map([mac], {}, [own, target("github", 0, 20, { full })]).slice(-2)).toEqual(["GitHub", "0 of 20 in use"]);
+    // One that isn't turned on is a target of `ls` while a job waits for it: none goes there.
+    const waits = [own, target("celesto", 0, null)];
+    expect(map([mac], { clouds }, waits)).toEqual(
+      expect.arrayContaining(["Celesto", "off", "no jobs go there", "Boat", "can't run jobs now"]),
+    );
+    // Not known here, as the settings can't be read: nothing is said against it.
+    for (const none of [{}, { clouds: { wrong: "no" } }])
+      expect(map([mac], none, waits).slice(-2)).toEqual(["Celesto", "0 running"]);
     // One that can't run jobs, and has none, is no target of `ls`: it is one here still.
     expect(map([mac], { clouds }, [own, target("github", 0, 20)]).slice(-5)).toEqual([
       ...["GitHub", "0 of 20 in use", "Boat", "can't run jobs now", "no jobs go there"],
@@ -1115,6 +1123,11 @@ describe("the Router page", () => {
       ...["Has your pushes now", "Routes again in a minute"],
     ]);
     expect(page([mac], standby({ stands }, { takes: false }))).toContain('<p class="hub"><b>This Mac</b>');
+    // While it doesn't answer, the pushes aren't this machine's until that one is sure to have stopped.
+    const silent = page([mac], standby({ wrong: "no network", stands }, { takes: false }));
+    expect(silent).toContain('<p class="hub"><b>This Mac</b> <span>Routes again in a minute</span>');
+    expect(silent).toContain('<p class="hub by"><b>Cloudflare</b>');
+    expect(page([mac], standby({ wrong: "no network" }))).toContain('<p class="hub routes"><b>This Mac</b>');
     expect(page([mac], standby({ stands }, { takes: false }))).toContain('<p class="hub by routes">');
     expect(says({ stands, paused: true })).toEqual([
       "<b>It ends what it began.</b> It is there for 5 h 0 min. New pushes are this Mac's. It is paused, and takes over no more.",

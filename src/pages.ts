@@ -1396,8 +1396,11 @@ function placesOf(
   { machines }: MachinesView,
   ls: Pick<LsView, "targets">,
   now: number,
-  known: readonly KnownTarget[],
+  clouds: RouterAsked["clouds"],
 ): Place[] {
+  // What the agent says of each: not known where its settings can't be read, and then nothing is said against one.
+  const all = clouds !== undefined && "known" in clouds ? clouds.known : undefined;
+  const known = all ?? [];
   const router = machines.find((m) => m.role.router);
   const own = machines
     .filter((m) => m.here || m !== router)
@@ -1417,16 +1420,18 @@ function placesOf(
       return { ...place, what, said: `${m.used ?? 0} of ${plural(m.slots ?? 0, "slot")} in use`, goes: true };
     });
   if (router?.here !== true) return own;
-  const clouds = ls.targets
+  const used = ls.targets
     .filter((t) => !isOwn(t.name))
     .map((t): Place => {
       const place = { name: targetName(t.name), target: t.name };
       const its = known.find(({ name }) => name === t.name);
+      const isOff = its === undefined && all !== undefined;
       // Refused of one repository, it takes the others' still.
       const isFull = t.full?.some(({ repo }) => repo === undefined) === true;
-      if (its?.unavailable === undefined && !isFull) return { ...place, what: "", said: slotsText(t), goes: true };
+      if (!isOff && its?.unavailable === undefined && !isFull)
+        return { ...place, what: "", said: slotsText(t), goes: true };
       const said = t.running.length === 0 ? "no jobs go there" : `${t.running.length} running, no new ones`;
-      return { ...place, what: isFull ? "takes none for now" : CANT_RUN, said, goes: false };
+      return { ...place, what: isOff ? "off" : isFull ? "takes none for now" : CANT_RUN, said, goes: false };
     });
   // `ls` leaves out one that can't run jobs and has none: here it is a place still, as a machine that is away is.
   const idle = known
@@ -1434,7 +1439,7 @@ function placesOf(
     .map((t): Place => {
       return { name: targetName(t.name), target: t.name, what: CANT_RUN, said: "no jobs go there", goes: false };
     });
-  return [...own, ...clouds, ...idle];
+  return [...own, ...used, ...idle];
 }
 
 /** How many projects the picture names: it isn't their list. */
@@ -1452,7 +1457,6 @@ function mapPart(
 ): Html {
   const router = view.machines.find((m) => m.role.router);
   const here = view.machines.find((m) => m.here);
-  const known = clouds !== undefined && "known" in clouds ? clouds.known : [];
   // A runner's own projects are its router's too, but which others that one has isn't known here.
   const projects =
     router?.here === true && its !== undefined
@@ -1462,10 +1466,12 @@ function mapPart(
   const more = projects.length - named.length;
   const standby = its?.standby == null ? undefined : lsStandby(its.standby, its.takes, 0);
   const away = standby?.is === "there" && !standby.takes;
+  // One that had the pushes, and doesn't answer now, has them until it is sure to have stopped.
+  const rests = away || (standby?.is === "silent" && !standby.takes);
   const [is, on] =
     router?.connected === false
       ? ["Not connected", false]
-      : away
+      : rests
         ? ["Routes again in a minute", false]
         : ["Routes now", true];
   const name = router === undefined ? "No router" : router.here ? capital(itself(router)) : router.name;
@@ -1482,7 +1488,7 @@ ${
       ? ""
       : html`<p class="hub by${away ? " routes" : ""}"><b>${standby.on ?? "Its standby"}</b> <span>${standbyShort(standby, its?.hears.length === 0, itself(here))}</span></p>`
   }</div>
-<ul class="to" aria-label="Places that jobs can go to">${placesOf(view, ls, now, known).map(
+<ul class="to" aria-label="Places that jobs can go to">${placesOf(view, ls, now, clouds).map(
     ({ name, what, said, target, goes }) =>
       html`<li class="${targetClass(target)}${goes ? "" : " none"}"><span><b>${name}</b> <span class="sub">${what}</span></span> <span class="sub">${said}</span></li>`,
   )}</ul></section>`;
