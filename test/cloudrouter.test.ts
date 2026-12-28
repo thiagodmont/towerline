@@ -115,13 +115,22 @@ describe("a router whose standby routes for it", () => {
     // By this machine's name, as whoever reads it is anywhere.
     expect(place.statuses.get(commit)?.get("there")?.description).toBe("running on mac");
 
-    // The pushes are taken back in the middle of it: it goes on there to its end.
+    // The pushes are taken back in the middle of it: it goes on there to its end, and who waits for it goes on too.
+    const waits = code(mac, "wait", "--json", "--commit", commit);
+    await until("the standby to be asked", () => pair.asked.some((asked) => asked.includes(commit)));
     await towerline(mac, "router", "take-back");
     await until("the pushes to be the router's", async () => (await mac.router()).takes);
     expect([named(mac, "ci/there")?.state, pair.host.container === undefined]).toEqual(["running", false]);
     opens();
     await until("it all to be here", () => pair.host.container === undefined && named(mac, "ci/build") !== undefined);
     expect(place.last(commit)).toEqual({ build: "success", there: "success", ...OWN });
+    const [ended, said] = await waits;
+    const view = said.split("\n").find((line) => line.startsWith("{")) ?? "null";
+    expect([ended, JSON.parse(view), said]).toMatchObject([
+      EXIT.ok,
+      { result: "passed", router: null },
+      expect.any(String),
+    ]);
     // Here it is one of its own, as any that ran on this machine.
     const its = mac.jobs().filter(({ name }) => name === "ci/there");
     expect(its.map(({ given, state, target, remote }) => [given ?? "", state, target, remote]).sort()).toEqual([

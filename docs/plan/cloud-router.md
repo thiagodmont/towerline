@@ -63,10 +63,13 @@ menu bar and the dashboard draw it as they do on such a machine, under the name 
 `cancel` take a job's id there.
 
 - **All jobs there are the router's to know**, whoever pushed them. No other machine is told of any.
-- **A question starts a program in the container**, so the list is asked for once in 15 seconds at most, and not at all while nothing
-  goes on there and nothing did since: each look of the starter's says how many run, wait and have ended. One about a job
-  is asked 2 seconds after the one before it, one at a time.
-- **It holds nothing up.** The first answer is waited for up to 5 seconds, and what it said last is shown while the next one comes.
+- **A question starts a program in the container**, so the list is asked for once in 15 seconds at most, answered or not, and not
+  at all while nothing goes on there and nothing did since: each look of the starter's says how many run, wait and have ended. One about a job
+  is asked 2 seconds after the one before it, one at a time, but for its end, which waits for no log that is followed.
+- **It holds nothing up.** The first answer is waited for up to 4 seconds, and what it said last is shown while the next one comes, and
+  for a minute when none does.
+- **That it can't be asked is no word that there is none**: while the starter doesn't answer, one is being started, or its work is on its
+  way here, the answer says so, and who waits for a commit goes on waiting.
 - **`towerline wait` waits for a commit there** when nothing of that commit ran here (`CommitHere.standby`), and `rerun` says that what ran there can
   be run again once it is back: the computer has neither its results nor what it takes to start it until then.
 

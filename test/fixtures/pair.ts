@@ -23,6 +23,8 @@ export class Pair {
   /** The standbys that were started, the last of them the one there is. */
   readonly standbys: Computer[] = [];
   router: Computer | undefined;
+  /** What a machine asked a standby, by way of the starter. */
+  readonly asked: string[] = [];
   /** The time on the router's clock, when that stands still. */
   stands: number | undefined;
   /**
@@ -39,7 +41,7 @@ export class Pair {
       this.#time += Math.min(at - this.#ticked, 50) * PACE;
       this.#ticked = at;
     }, 5);
-    const { now, place, standbys } = this;
+    const { now, place, standbys, asked } = this;
     this.host = new FolderHost({
       ...{ folder: join(place.root, "kept"), hash: HASH, now, pace: PACE },
       make: async () => {
@@ -48,6 +50,7 @@ export class Pair {
         return {
           run: async (args, input) => {
             const [, what] = args;
+            if (what === "machine") asked.push(input);
             if (what !== "load")
               return JSON.stringify(await (its as Computer).asks(`standby/${what}`, JSON.parse(input)));
             load = input;

@@ -60,18 +60,22 @@ describe("what a router asks its standby of the jobs there", () => {
   let now: number;
   let jobs: JobsThere;
   let there: ToldStandby | undefined;
+  let since: number;
+  /** Why it can't be asked, when it can't. */
+  let why: string | undefined;
   let says: (body: Record<string, unknown>) => Promise<unknown>;
   beforeEach(() => {
     asked = [];
     now = 1_000_000;
     jobs = { running: 1, waiting: 0, ended: 2 };
     there = told;
+    since = 5;
+    why = undefined;
     says = async () => answer(`answer ${asked.length}`);
   });
   const made = (more: Partial<StandbyJobsOptions> = {}) =>
     new StandbyJobs({
-      told: () => there,
-      jobs: () => jobs,
+      there: () => (why !== undefined ? { why } : there === undefined ? undefined : { told: there, since, jobs }),
       name: () => "Cloudflare",
       ask: async (_, body, _signal, ms) => {
         asked.push({ body: body as Record<string, unknown>, ms });
@@ -102,7 +106,20 @@ describe("what a router asks its standby of the jobs there", () => {
     says = async () => undefined;
     expect(await said(its)).toBe("why: none works now");
     says = () => Promise.reject(new Error("it answers 503: it broke"));
-    expect(await said(its)).toBe("why: it answers 503: it broke");
+    // It is left alone for a while then.
+    expect([await said(its), asked.length]).toEqual(["why: none works now", 1]);
+    now += 15_000;
+    expect([await said(its), await said(its), asked.length]).toEqual([
+      ...["why: it answers 503: it broke", "why: it answers 503: it broke"],
+      2,
+    ]);
+    // One that has the pushes and can't be asked is one all the same.
+    why = "its starter doesn't answer";
+    expect([its.who, await said(its), await said(its, "", { commit: "c" }), asked.length]).toEqual([
+      ...["Cloudflare", "why: its starter doesn't answer", "why: its starter doesn't answer"],
+      2,
+    ]);
+    why = undefined;
     says = async () => ({ status: "x" });
     expect(await said(its, "/j1")).toBe("why: it didn't say");
   });
@@ -129,10 +146,31 @@ describe("what a router asks its standby of the jobs there", () => {
     expect(await said(its)).toBe("answer 5");
     now += 15_000;
     expect(await said(its)).toBe("answer 6");
-    // Another standby's jobs are others.
+    // Another standby's jobs are others, also those of the next one there, though it did as many.
     there = { ...told, id: "b" };
     expect(await said(its)).toBe("answer 7");
-    expect(asked.map(({ body }) => body)).toEqual(Array.from({ length: 7 }, () => ({ ask: "pushed" })));
+    since = 6;
+    expect(await said(its)).toBe("answer 8");
+    expect(asked.map(({ body }) => body)).toEqual(Array.from({ length: 8 }, () => ({ ask: "pushed" })));
+  });
+
+  it("is said still for a minute when it can't be asked, or doesn't answer", async () => {
+    const its = made();
+    expect(await said(its)).toBe("answer 1");
+    now += 15_000;
+    says = () => Promise.reject(new Error("it broke"));
+    // Asked once in a quarter of a minute, as ever.
+    expect([await said(its), await said(its), asked.length]).toEqual(["answer 1", "answer 1", 2]);
+    why = "its starter doesn't answer";
+    now += 44_999;
+    expect(await said(its)).toBe("answer 1");
+    now += 1;
+    expect(await said(its)).toBe("why: its starter doesn't answer");
+    why = undefined;
+    expect([await said(its), await said(its), asked.length]).toEqual(["why: it broke", "why: it broke", 3]);
+    now += 15_000;
+    says = async () => answer("again");
+    expect([await said(its), await said(its)]).toEqual(["again", "again"]);
   });
 
   it("is asked once for all who ask meanwhile, and what it said before is told while it takes its time", async () => {
@@ -157,7 +195,7 @@ describe("what a router asks its standby of the jobs there", () => {
     says = () => new Promise(() => {});
     const at = performance.now();
     expect(await said(made(), "", {}, 10)).toBe("why: it hasn't answered yet");
-    expect(performance.now() - at).toBeWithin(4900, 7000);
+    expect(performance.now() - at).toBeWithin(3900, 4900);
   }, 20_000);
 
   it("is one question about a job, or a commit, at a time, some time apart", async () => {
@@ -175,18 +213,36 @@ describe("what a router asks its standby of the jobs there", () => {
     const all = [
       said(its, "/j1", {}, 1000),
       said(its, "/j1/log", { from: 5 }, 2000),
-      said(its, "/j1/cancel"),
-      said(its, "", { commit: "c" }),
+      // Its turn never comes.
+      said(its, "/j2", {}, 50),
+      said(its, "", { commit: "c" }, 1000),
     ];
-    expect(await Promise.all(all)).toEqual(["answer 1", "why: it broke", "answer 3", "answer 4"]);
-    expect(asked).toEqual([
-      { body: { ask: "pushed", ref: "j1", what: undefined }, ms: 1000 },
-      { body: { ask: "pushed", ref: "j1", what: "log", from: 5 }, ms: 2000 },
-      { body: { ask: "pushed", ref: "j1", what: "cancel" }, ms: 50 },
-      { body: { ask: "pushed", ref: undefined, what: undefined, commit: "c" }, ms: 50 },
+    expect(await Promise.all(all)).toEqual(["answer 1", "why: it broke", "why: it didn't answer in time", "answer 3"]);
+    expect(asked.map(({ body }) => body)).toEqual([
+      { ask: "pushed", ref: "j1", what: undefined },
+      { ask: "pushed", ref: "j1", what: "log", from: 5 },
+      { ask: "pushed", ref: undefined, what: undefined, commit: "c" },
     ]);
+    // It is told how long it has from when its turn comes.
+    for (const [i, [from, to]] of [
+      [900, 1000],
+      [1800, 1901],
+      [700, 801],
+    ].entries())
+      expect(asked[i]?.ms).toBeWithin(from as number, (to as number) + 1);
     expect(most).toBe(1);
     // From the start of one to the start of the next.
-    for (const [i, at] of began.slice(1).entries()) expect(at - (began[i] as number)).toBeWithin(95, 119);
+    for (const [i, at] of began.slice(1).entries()) expect(at - (began[i] as number)).toBeWithin(95, 125);
+  });
+
+  it("is ended at once, whatever is asked of it meanwhile", async () => {
+    says = ({ what }) => (what === "cancel" ? Promise.resolve(answer("ended")) : new Promise(() => {}));
+    const its = made({ paceMs: 5000 });
+    const logs = [said(its, "/j1/log", { from: 0 }), said(its, "/j2/log", { from: 0 })];
+    expect(await said(its, "/j1/cancel")).toBe("ended");
+    expect([await Promise.all(logs), asked.length]).toEqual([
+      ["why: it didn't answer in time", "why: it didn't answer in time"],
+      2,
+    ]);
   });
 });

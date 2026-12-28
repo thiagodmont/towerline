@@ -1327,9 +1327,16 @@ export function startAgent({
         beats = said;
         const self = new ToldSelf(() => said.there);
         standbyJobs = new StandbyJobs({
-          // One that said nothing of its jobs yet, or whose starter doesn't answer, isn't asked.
-          told: () => (said.jobs === undefined || said.view()?.wrong !== null ? undefined : self.told),
-          jobs: () => said.jobs ?? null,
+          there: () => {
+            const { lent = null, stands = null, wrong = null, owes = false } = said.view() ?? {};
+            const told = self.told;
+            if (stands === null && lent === null && !owes) return undefined;
+            if (wrong !== null) return { why: `its starter doesn't answer: ${wrong}` };
+            if (stands === null)
+              return { why: lent === null ? "what it did is on its way here" : "it isn't there yet" };
+            if (said.jobs === undefined || told === undefined) return { why: stands.why ?? "it isn't there yet" };
+            return { told, since: stands.since, jobs: said.jobs };
+          },
           name: () => placeOf(said.view()?.address ?? null) ?? "standby",
         });
         const asks: StandbyLink = asksOf(

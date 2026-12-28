@@ -335,6 +335,8 @@ export async function wait(
       if (startedAt !== undefined && startedAt !== here.startedAt) say("the agent started again: going on");
       startedAt = here.startedAt;
       isStandby = here.standby === true;
+      // What its standby had of it is here by now.
+      if (here.router === null) router = null;
       away = undefined;
       if (here.router !== null && there === undefined) {
         now = commitNow(here);
