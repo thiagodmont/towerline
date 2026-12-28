@@ -75,11 +75,15 @@ const MOST_OUTPUT = 64 * 1024;
 const PART = String.raw`(?!\.{1,2}(?:[/"]|$))[\p{L}\p{N}._+,-]+`;
 const WORD = `(?:(?![-+])${PART}(?:/${PART})*)?`;
 const PLAIN = new RegExp(`^${WORD}$`, "u");
-/** A list of these as JSON has it, with no space: one word too. An object isn't: a shell makes several words of its braces. */
+/**
+ * A list of these as JSON has it, with no space, as a matrix is made from it. With no quotes around it a shell takes it for a
+ * pattern of one character, and it is itself, or the files of the job's folder that are called by one: harmless both. An object
+ * isn't taken: of its braces a shell makes several words, whatever is in the folder.
+ */
 const LISTED = new RegExp(String.raw`^\[(?:"${WORD}"|\d+(?:\.\d+)?(?![\d.])|true|false|null|[\[\],])*\]$`, "u");
 
 /**
- * Whether what a job gave adds nothing but one word to a script that has it. A script has an output's text in it as if somebody had
+ * Whether what a job gave adds nothing but one word to a script that has it (or what `LISTED` says). A script has an output's text in it as if somebody had
  * typed it there, so what isn't known to be harmless isn't: a quote that is never closed changes what comes after it.
  */
 export function isPlain(text: string): boolean {
