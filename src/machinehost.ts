@@ -52,8 +52,9 @@ export interface MachineHostOptions {
   pace?: number;
   /** What GitHub answers, for tests. */
   api?: typeof httpApi;
-  /** What more its agent's environment has, for tests. */
+  /** What more its agent's environment has, and which programs run with its folder, for tests. */
   env?: Record<string, string>;
+  programs?: (dir: string) => number[];
 }
 
 export class MachineHost implements Host {
@@ -202,7 +203,7 @@ export class MachineHost implements Host {
     };
     this.#agent = await spawnAgent(this.home, this.#o.self, env);
     // One that isn't found now would never be ended for sure.
-    if (programsOf(this.home).includes(this.#agent.pid)) return;
+    if ((this.#o.programs ?? programsOf)(this.home).includes(this.#agent.pid)) return;
     // It ended already, perhaps, which this program hears in a moment.
     await Bun.sleep(ENDS_MS);
     if (this.#agent.ended) return;

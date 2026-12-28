@@ -145,8 +145,8 @@ describe("a machine as a standby's host", () => {
   });
 
   // The system's own programs don't say their environment on a Mac.
-  it.if(process.platform === "darwin")("starts none that it couldn't find again", async () => {
-    const its = hosts({ self: ["/bin/sh", "-c", "sleep 600"] });
+  it("starts none that it couldn't find again", async () => {
+    const its = hosts({ programs: () => [] });
     await its.start("1.0.0");
     await expect(its.serve()).rejects.toThrow("doesn't say which programs run there");
   });

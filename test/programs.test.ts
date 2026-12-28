@@ -38,7 +38,8 @@ describe("what a system says of its programs", () => {
     has(13, "13 (sh) S 12 13 13 0", "TOWERLINE_HOME=/hé/home/other\0XTOWERLINE_HOME=/hé/home\0");
     has(14, "14 (sh) S 1 14 14 0");
     mkdirSync(join(root, "sys"));
-    expect(saidByProc("TOWERLINE_HOME=/hé/home", root)).toEqual([
+    // In no order: a folder's names have none.
+    expect(saidByProc("TOWERLINE_HOME=/hé/home", root).toSorted((a, b) => a.pid - b.pid)).toEqual([
       { pid: 12, parent: 1, isIts: true },
       { pid: 13, parent: 12, isIts: false },
     ]);
@@ -57,6 +58,7 @@ describe("what a system says of its programs", () => {
       ...[{ pid: 114, parent: 1, isIts: false }],
       ...[{ pid: 115, parent: 1, isIts: true }],
     ]);
+    expect(() => saidByPs("TOWERLINE_HOME=/a", ["/bin/sh", "-c", "exit 1"])).toThrow("doesn't say which programs run");
   });
 });
 

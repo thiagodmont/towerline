@@ -59,15 +59,31 @@ const files = (folder: string) => ({
   certificate: join(folder, "certificate.pem"),
 });
 
-/** For whom this folder hosts, or nothing. */
+/**
+ * For whom this folder hosts, or nothing when there is none. Throws when it can't be read: what a standby did may be there, and
+ * nowhere else yet.
+ */
 function readKept(folder: string): Kept | undefined {
+  const file = files(folder).kept;
+  let text: string;
   try {
-    const { schema, hash, sent } = JSON.parse(readFileSync(files(folder).kept, "utf8")) as Partial<Kept>;
-    if (schema !== 1 || !/^[0-9a-f]{64}$/.test(String(hash)) || typeof sent !== "string") return undefined;
-    return { schema, hash: hash as string, sent };
-  } catch {
-    return undefined;
+    text = readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as { code?: unknown }).code === "ENOENT") return undefined;
+    throw error;
   }
+  let said: unknown;
+  try {
+    said = JSON.parse(text);
+  } catch {
+    // Said below.
+  }
+  const { schema, hash, sent } = Object(said) as Partial<Kept>;
+  if (schema !== 1 || !/^[0-9a-f]{64}$/.test(String(hash)) || typeof sent !== "string")
+    throw new Error(
+      `\`${file}\` doesn't say for whom: a standby may have left work in that folder, so it isn't deleted`,
+    );
+  return { schema, hash: hash as string, sent };
 }
 
 /** One hosting, for one router: it begins at once. */
@@ -177,7 +193,12 @@ export class Hosting {
 
   constructor(options: HostingOptions) {
     this.#o = options;
-    const kept = readKept(options.folder);
+    let kept: Kept | undefined;
+    try {
+      kept = readKept(options.folder);
+    } catch (error) {
+      this.#cant(error);
+    }
     this.#hash = kept?.hash;
     // What this machine's agent left as it was ended, with no time for more.
     this.#doing = endPrograms(join(options.folder, "home"))
@@ -199,6 +220,8 @@ export class Hosting {
   wants(hash: string | undefined): void {
     if (hash === this.#hash && (this.#its !== undefined || this.#why === undefined)) return;
     this.#hash = hash;
+    // It is tried now: asked for again meanwhile, nothing more is done.
+    this.#why = undefined;
     this.#doing = this.#doing.then(() => this.#changes(hash)).catch((error) => this.#cant(error));
   }
 
@@ -206,7 +229,8 @@ export class Hosting {
     if (hash !== this.#hash) return;
     await this.#ends();
     const { folder } = this.#o;
-    const before = readKept(folder);
+    // Wanted no more, all of it goes, whatever it says.
+    const before = hash === undefined ? undefined : readKept(folder);
     await endPrograms(join(folder, "home"));
     // What a standby did for this one, and couldn't be gone on with before, is all here still.
     if (before !== undefined && before.hash === hash) return this.#begins(before);
@@ -214,7 +238,7 @@ export class Hosting {
     if (hash === undefined) return;
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const kept: Kept = { schema: 1, hash, sent: crypto.randomUUID() };
-    writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`);
+    writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, true);
     this.#begins(kept);
   }
 

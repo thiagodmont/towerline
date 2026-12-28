@@ -201,9 +201,36 @@ describe("a machine that hosts its router's standby", () => {
     expect(said.at(-1)).toContain("can't host its router's standby");
     writeFileSync(file, kept);
     writeFileSync(join(folder(), "texts", "one"), "1");
+    said.length = 0;
+    // Its router says so with each answer: it begins once.
+    again.wants(hash);
     again.wants(hash);
     await listens();
+    await Bun.sleep(100);
+    expect(said.filter((line) => line.startsWith("listening on"))).toHaveLength(1);
     expect([existsSync(join(folder(), "texts", "one")), (await beats()).status]).toEqual([true, 200]);
+  });
+
+  it("deletes nothing of what a standby did when it can't be read for whom that was, until none is wanted", async () => {
+    mkdirSync(join(folder(), "texts"), { recursive: true });
+    const [kept, one] = [join(folder(), "hosting.json"), join(folder(), "texts", "one")];
+    writeFileSync(one, "1");
+    for (const text of ["", `{"schema":2,"hash":"${hash}","sent":"s"}`]) {
+      writeFileSync(kept, text);
+      const its = hosts();
+      its.wants(hash);
+      await until("why", () => its.said?.why?.includes("doesn't say for whom"));
+      await its.stop();
+      expect(existsSync(one)).toBe(true);
+    }
+    const its = hosts();
+    its.wants(undefined);
+    await until("it to go", () => !existsSync(folder()));
+    expect(its.said).toBeUndefined();
+    // And why it couldn't is nothing of the next one's.
+    its.wants(hash);
+    expect(its.said?.why).toBe("it is just beginning");
+    await listens();
   });
 
   it("fails alone, and says so, where its folder can't be written or its addresses can't be known", async () => {

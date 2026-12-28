@@ -104,7 +104,7 @@ export function writeSecret(path: string, text: string | Uint8Array, isSafe = fa
 /** Makes a certificate and keeps it at `path`, in place of any there: who trusted that one trusts this machine no more. */
 export function newCertificate(path: string): Certificate {
   const made = makeCertificate();
-  writeSecret(path, made.cert + made.key);
+  writeSecret(path, made.cert + made.key, true);
   return made;
 }
 
