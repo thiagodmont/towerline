@@ -34,6 +34,8 @@ struct LsView: Decodable {
     let paused: Bool
     /// Since when it has the pushes though this machine is there, as asked; nil when not, and before 0.33.0.
     let lent: Double?
+    /// Whether this machine goes on running jobs meanwhile, as where the standby is its router; nil before 0.34.0.
+    let works: Bool?
     /// "ready", "preparing", "broken", "paused", "there" (it stands in for this machine) or "silent" (its starter is).
     let `is`: String
     let since: Double?
@@ -288,10 +290,14 @@ struct StandbyRow {
   let title: String
   let detail: String
   let paused: Bool
+  /// Whether the pushes were handed over for now, so that a click takes them back. Where the standby is the router for good, who
+  /// is to be is chosen on the dashboard.
+  let lent: Bool
   /// What a click does: each undoes the other, so neither asks first.
   var pauses: String { paused ? "Resume the standby" : "Pause the standby" }
 }
 let standbyShown = "Show it on the dashboard"
+let takesBack = "Take them back"
 
 /// The page of the system's settings where a program is allowed a folder.
 let settingsTitle = "Open Privacy & Security › Files and Folders"
@@ -399,6 +405,7 @@ let tokenSoon: Double = 14 * 86_400_000
 /// Whose what is pushed is now, and how the standby is.
 func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
   let name = machineName(its)
+  let lent = its.lent != nil && its.works == false
   let place = its.on.map { " on \(printable($0, max: 40))" } ?? ""
   if !its.takes, its.is == "there", its.why == nil {
     let there = { "\(place.isEmpty ? "There" : "On \(place.dropFirst(4))") for \(about(now - $0))" }
@@ -409,7 +416,7 @@ func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
       let since = its.since.map { "\(there($0)). " } ?? ""
       detail = "\(since)\(its.of == nil ? "This machine" : name) takes them back in a minute\(tokenText(its, now: now))"
     }
-    return StandbyRow(title: "Your pushes: the standby", detail: detail, paused: its.paused)
+    return StandbyRow(title: "Your pushes: the standby", detail: detail, paused: its.paused, lent: lent)
   }
   let why = its.why.map { printable($0) }
   // Lent to it, they are this machine's again only when its starter doesn't answer.
@@ -426,7 +433,7 @@ func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
   }
   how += tokenText(its, now: now)
   let whose = its.takes ? name : "\(isLent ? "the standby" : name)\(its.is == "there" && isLent ? "" : ", in a moment")"
-  return StandbyRow(title: "Your pushes: \(whose)", detail: "Standby\(place): \(how)", paused: its.paused)
+  return StandbyRow(title: "Your pushes: \(whose)", detail: "Standby\(place): \(how)", paused: its.paused, lent: lent)
 }
 
 /// What a standby does, as the CLI says it: "4 jobs run there, 2 wait".
@@ -652,6 +659,7 @@ func describe(_ shown: Shown, now: Double) -> String {
     case .standby(let row):
       out.append("  \(row.title)")
       out.append("      \(row.detail)")
+      if row.lent { out.append("      \(takesBack) → towerline router take-back") }
       out.append("      \(row.pauses) → towerline router \(row.paused ? "resume" : "pause")")
       out.append("      \(standbyShown) → towerline dashboard machines --no-start")
     case .more(let count): out.append("  \(count) more on the dashboard → towerline dashboard --no-start")
