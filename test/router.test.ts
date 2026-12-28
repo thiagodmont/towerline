@@ -183,6 +183,18 @@ describe("towerline router", () => {
     expect(await says()).toMatchObject({ lent: 5, takes: false, is: "there" });
     expect(await asks({ lent: false })).toEqual([200, "{}"]);
     expect([(await says())?.lent, told.beats.at(-1)?.lend]).toEqual([null, { on: false, turn: 1 }]);
+    // For good, with this machine at work: those that are lent already stay so since then, and a page from before says nothing else.
+    const lent = () => {
+      const { lent, works } = JSON.parse(readFileSync(file(), "utf8")) as { lent?: number; works?: true };
+      return [lent, works];
+    };
+    setUp({ lent: 5 });
+    expect(await asks({ lent: true, works: true })).toEqual([200, "{}"]);
+    expect(lent()).toEqual([5, true]);
+    expect(await asks({ lent: true })).toEqual([200, "{}"]);
+    expect(lent()).toEqual([5, true]);
+    expect(await asks({ lent: false })).toEqual([200, "{}"]);
+    expect(lent()).toEqual([undefined, undefined]);
     rmSync(file());
     expect(await pause(true)).toEqual([409, "no standby is set up from this machine"]);
   });

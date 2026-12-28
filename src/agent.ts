@@ -1010,10 +1010,14 @@ export function startAgent({
               pauses(p.starter, paused);
               await beats?.asks();
             },
-            lendPushes: async (on) => {
-              const why = on ? whyNotLent(await routerView(true)) : undefined;
+            lendPushes: async (on, works) => {
+              const its = on ? await routerView(true) : undefined;
+              // Lent already, they are since then: that this machine is to work meanwhile is all there is to change.
+              const since = its?.standby?.lent ?? undefined;
+              if (since !== undefined && !works) return;
+              const why = its === undefined || since !== undefined ? undefined : whyNotLent(its);
               if (why !== undefined) throw new Error(why);
-              lends(p.starter, on ? Date.now() : undefined);
+              lends(p.starter, on ? (since ?? Date.now()) : undefined, works);
               await beats?.asks();
             },
             runningOn: (name) => others.jobsOf(name).length,

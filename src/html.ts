@@ -62,6 +62,9 @@ export function span(ms: number): string {
   return ms < 3600_000 ? duration(ms) : minutes(ms);
 }
 
+/** The machine that is asked, where its own name isn't what is asked or known. */
+export const THIS = "this machine";
+
 export function plural(n: number, word: string, words = `${word}s`): string {
   return `${n} ${n === 1 ? word : words}`;
 }

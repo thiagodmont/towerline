@@ -31,6 +31,28 @@ doesn't ask. What it does: docs/plan/hand-over.md.
 - **One that is refused says why, and the question stays**, through a refresh, also once the page knows that it can't be: it says why
   itself then, for as long as that is so. The keyboard goes to what took the button's place.
 
+## Choosing who routes (TOW-120)
+
+With a standby there are two that can route, a card each: this machine and the standby, by their names. The card that isn't chosen leads to
+a question (`?do=route-there`, `?do=route-here`) that says what each thing becomes, and has the one button. What it does is `hand-over
+--keep-working` and `take-back` (docs/plan/cloud-router.md); the code is `src/whoroutes.ts`.
+
+- **The card asked for has the mark while the question is open**, and the other one leads back, as in the mockup. Which of the two
+  routes now is said to a program that reads the page all the while.
+- **What is known to stop working is said before**: the machines that don't ask the standby for jobs, the clouds that it isn't set up
+  for, and the projects whose pushes it doesn't hear.
+- **Where the standby routes it comes first in the picture**, with this machine beside it, yellow when it has the pushes for now. How many jobs run
+  on a cloud isn't said there: it would be this machine's own number alone.
+- **The box and "Hand over now…" are this machine's as the router**: neither is there once the standby routes for good.
+- **Not as in the mockup**: this machine is called by its name, as it may be any system's, and no cost is given, as that is an
+  account's own: the question says what is charged for, with a link to the prices. What waits in this machine's queue doesn't go along:
+  it runs from here. Another machine asks the standby for jobs once its user has it do so there, with no number to type here. There
+  is no third card, for another machine as the router (TOW-129).
+- **Whoever has the dashboard's key can choose it too**, and so have this machine run what its standby gives it: what is trusted then is
+  in docs/plan/cloud-router.md › What whoever has the Cloudflare account could do. The question says it, with a link to the guide. They could
+  hand the pushes over before, and run a job here again; neither gives them a command of their own to run.
+- **A page from before the choice changes nothing of it**: `{lent: true}` alone never ends that this machine works for its standby.
+
 ## The standby on Cloudflare, on its page (TOW-128)
 
 With no standby, "Set up Cloudflare…" is under who routes. It opens a page of its own (`?do=cloudflare`) with the four steps of the mockup:

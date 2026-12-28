@@ -124,4 +124,4 @@ What the computer shows of the jobs there is that person's word too. It is read 
 1. The computer runs what its standby gives it (done). Tried whole in `test/cloudrouter.test.ts`: two agents and a starter in one process.
 2. What the standby does is seen on the computer while it has the pushes (done), and its results come back now and then
    (done).
-3. The choice on the dashboard: this computer, or Cloudflare.
+3. The choice on the dashboard: this computer, or Cloudflare (done; docs/plan/router-page.md › Choosing who routes).
