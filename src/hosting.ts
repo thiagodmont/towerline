@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isGone, ownAddresses } from "./address.ts";
 import { type Certificate, keptCertificate, TLS_1_3, writeSecret } from "./certificate.ts";
@@ -33,6 +33,15 @@ export interface Hosts {
   cert: string;
   /** Why it can't, or not at each of its addresses. */
   why?: string;
+  /** Which keys of Celesto's its standby has had (`hashOfKey`), if any: what computers that one asked for. */
+  celesto?: readonly string[];
+}
+
+/** Those keys, as they are said or kept; nothing with none that is one. */
+export function celestoKeys(value: unknown): { celesto?: readonly string[] } {
+  const all = Array.isArray(value) ? value : [];
+  const celesto = all.filter((one): one is string => typeof one === "string" && /^[0-9a-f]{12}$/.test(one));
+  return celesto.length === 0 ? {} : { celesto };
 }
 
 /** What is kept of it: for whom, and which hosting this is. */
@@ -40,6 +49,8 @@ interface Kept {
   schema: 1;
   hash: string;
   sent: string;
+  /** Each that a standby there may have asked with, until this hosting is over: its router may not have heard of one yet. */
+  celesto?: readonly string[];
 }
 
 export interface HostingOptions
@@ -48,6 +59,8 @@ export interface HostingOptions
   folder: string;
   signIns: () => Promise<SignIns>;
   strangers: Pick<Strangers, "refused">;
+  /** Hears that `said` is another now. */
+  changed?: () => void;
   port?: number;
   addresses?: () => Promise<string[]>;
   /** Whether it hasn't one of those any more. */
@@ -79,13 +92,16 @@ function readKept(folder: string): Kept | undefined {
   } catch {
     // Said below.
   }
-  const { schema, hash, sent } = Object(said) as Partial<Kept>;
+  const { schema, hash, sent, celesto } = Object(said) as Partial<Kept>;
   if (schema !== 1 || !/^[0-9a-f]{64}$/.test(String(hash)) || typeof sent !== "string")
     throw new Error(
       `\`${file}\` doesn't say for whom: a standby may have left work in that folder, so it isn't deleted`,
     );
-  return { schema, hash: hash as string, sent };
+  return { schema, hash: hash as string, sent, ...celestoKeys(celesto) };
 }
+
+/** On the disk by then: a standby has what it says next, and without this file nobody hosts from that folder. */
+const keep = (folder: string, kept: Kept) => writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, true);
 
 /** Those of `all` that are told, of which there may be only so many: the ones that it has `now` first. */
 export const toldFirst = (now: readonly string[], all: readonly string[]): string[] =>
@@ -94,7 +110,7 @@ export const toldFirst = (now: readonly string[], all: readonly string[]): strin
 /** One hosting, for one router: it begins at once. */
 class Its {
   readonly #o: HostingOptions;
-  readonly #hash: string;
+  #kept: Kept;
   readonly #certificate: Certificate;
   readonly #host: MachineHost;
   readonly #api: (request: Request) => Promise<Response>;
@@ -105,18 +121,35 @@ class Its {
   #now: string[] = [];
   #looks: ReturnType<typeof setInterval> | undefined;
   #looking: Promise<void> | undefined;
+  /** What was said last, in JSON: another is news. */
+  #said = "";
   #closed = false;
 
-  constructor(options: HostingOptions, { hash, sent }: Kept) {
+  constructor(options: HostingOptions, kept: Kept) {
+    const { hash, sent } = kept;
     this.#o = options;
-    this.#hash = hash;
+    this.#kept = kept;
     this.#certificate = keptCertificate(files(options.folder).certificate);
-    this.#host = new MachineHost({ ...options, sent, step: () => starter.tick() });
+    const signIns = async () => {
+      const its = await options.signIns();
+      const { celesto = [] } = this.#kept;
+      if (its.celesto !== undefined && !celesto.includes(its.celesto)) {
+        const now = { ...this.#kept, celesto: [...celesto, its.celesto] };
+        // Before a standby has that key.
+        if (!this.#closed) keep(options.folder, now);
+        this.#kept = now;
+      }
+      this.#tells();
+      return its;
+    };
+    this.#host = new MachineHost({ ...options, signIns, sent, step: () => starter.tick() });
     const starter = new Starter(this.#host);
     this.#api = starterApi(starter, hash);
     this.#looks = setInterval(() => this.#look(), options.addressesMs ?? ADDRESSES_MS);
     this.#looks.unref?.();
     this.#look();
+    // Known before a standby is there: what it asks for is given back to a router that heard of it.
+    void signIns().catch(() => {});
     // What it was about to do as this machine's agent ended, or this machine did.
     void this.#host.wake(this.#host.now());
   }
@@ -126,7 +159,16 @@ class Its {
     const addresses = toldFirst(this.#now, all);
     const why = [...new Set(this.#cant.values())].join("; ");
     const { cert } = this.#certificate;
-    return { hash: this.#hash, addresses, cert, ...(why === "" ? {} : { why }) };
+    const { hash, celesto } = this.#kept;
+    return { hash, addresses, cert, ...celestoKeys(celesto), ...(why === "" ? {} : { why }) };
+  }
+
+  /** Has its router hear what it says now, once that is something else. */
+  #tells(): void {
+    const said = JSON.stringify(this.said);
+    if (this.#closed || said === this.#said) return;
+    this.#said = said;
+    this.#o.changed?.();
   }
 
   /** Listens at each address that this machine has now, and at none that it had. */
@@ -135,6 +177,7 @@ class Its {
       .catch((error) => void this.#cant.set("", (error as Error).message))
       .finally(() => {
         this.#looking = undefined;
+        this.#tells();
       });
   }
 
@@ -198,6 +241,8 @@ export class Hosting {
   #hash: string | undefined;
   /** Why it can't begin, or end. */
   #why: string | undefined;
+  /** Whether it is being tried now, though why it couldn't is still said. */
+  #tries = false;
   /** What is done about it, one after the other. */
   #doing: Promise<void>;
 
@@ -207,12 +252,19 @@ export class Hosting {
     try {
       kept = readKept(options.folder);
     } catch (error) {
-      this.#cant(error);
+      // Its router hears it with the first ask.
+      this.#why = (error as Error).message;
+      options.say(`can't host its router's standby: ${this.#why}`);
     }
     this.#hash = kept?.hash;
-    // What this machine's agent left as it was ended, with no time for more.
-    this.#doing = endPrograms(join(options.folder, "home"))
-      .then(() => kept && this.#begins(kept))
+    // What this machine's agent left as it was ended, with no time for more: nothing, where there is no such folder.
+    this.#doing = (existsSync(options.folder) ? endPrograms(join(options.folder, "home")) : Promise.resolve())
+      .then(() => {
+        if (kept !== undefined) this.#begins(kept);
+        // For nobody, as it was being made or deleted: what can't be read is another thing.
+        else if (this.#why === undefined && this.#hash === undefined)
+          rmSync(options.folder, { recursive: true, force: true });
+      })
       .catch((error) => this.#cant(error));
   }
 
@@ -228,14 +280,24 @@ export class Hosting {
 
   /** Its router wants it to host its standby, by the hash of its key; or no more. Nothing, when that is so already. */
   wants(hash: string | undefined): void {
-    if (hash === this.#hash && (this.#its !== undefined || this.#why === undefined)) return;
+    // Asked for again as it is tried, nothing more is done.
+    if (hash === this.#hash && (this.#its !== undefined || this.#why === undefined || this.#tries)) return;
+    // Why another one's couldn't begin is nothing of this one's.
+    const isOther = hash !== this.#hash;
+    if (isOther) this.#why = undefined;
     this.#hash = hash;
-    // It is tried now: asked for again meanwhile, nothing more is done.
-    this.#why = undefined;
-    this.#doing = this.#doing.then(() => this.#changes(hash)).catch((error) => this.#cant(error));
+    this.#tries = true;
+    this.#doing = this.#doing
+      .then(() => this.#changes(hash))
+      .catch((error) => {
+        if (hash === this.#hash) this.#cant(error);
+      });
+    // Whether this machine asks that standby for jobs goes with it.
+    if (isOther) this.#o.changed?.();
   }
 
   async #changes(hash: string | undefined): Promise<void> {
+    // Another is to be tried after this one.
     if (hash !== this.#hash) return;
     await this.#ends();
     const { folder } = this.#o;
@@ -245,17 +307,20 @@ export class Hosting {
     // What a standby did for this one, and couldn't be gone on with before, is all here still.
     if (before !== undefined && before.hash === hash) return this.#begins(before);
     rmSync(folder, { recursive: true, force: true });
-    if (hash === undefined) return;
+    if (hash === undefined) {
+      [this.#why, this.#tries] = [undefined, false];
+      return;
+    }
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const kept: Kept = { schema: 1, hash, sent: crypto.randomUUID() };
-    writeSecret(files(folder).kept, `${JSON.stringify(kept)}\n`, true);
+    keep(folder, kept);
     this.#begins(kept);
   }
 
   #begins(kept: Kept): void {
     ownKept(this.#o.folder);
     this.#its = new Its(this.#o, kept);
-    this.#why = undefined;
+    [this.#why, this.#tries] = [undefined, false];
   }
 
   async #ends(): Promise<void> {
@@ -265,8 +330,12 @@ export class Hosting {
   }
 
   #cant(error: unknown): void {
-    this.#why = (error as Error).message;
-    this.#o.say(`can't host its router's standby: ${this.#why}`);
+    const why = (error as Error).message;
+    this.#tries = false;
+    if (this.#why === why) return;
+    this.#why = why;
+    this.#o.say(`can't host its router's standby: ${why}`);
+    this.#o.changed?.();
   }
 
   /** This machine's agent stops: the standby ends with it, and goes on with the next from what is kept. */

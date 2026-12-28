@@ -1,4 +1,4 @@
-import { type RouterView, WATCHES_NONE, whyNotLent } from "./beats.ts";
+import { type RouterView, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import type { CloudflareView } from "./cloudflare/onpage.ts";
 import { PRICES } from "./cloudflare/setup.ts";
 import { SET_UP } from "./cloudflarepage.ts";
@@ -46,7 +46,10 @@ export const routesThere = (its: RouterView | undefined, { machines }: MachinesV
 /** What the standby is called: as nothing says what it is on, `YOURS`, whose first letter is large where a sentence starts. */
 const YOURS = "your standby";
 const starts = (on: string) => (on === YOURS ? capital(on) : on);
-const calledThere = (address: string | null) => placeOf(address) ?? YOURS;
+type Where = Pick<StandbyView, "address" | "machine">;
+const calledThere = (standby: Where) => placeOf(standby) ?? YOURS;
+/** Whether that is a cloud, in an account of its user's. */
+const isCloud = (standby: Where) => standby.machine === null && placeOf(standby) !== null;
 
 /**
  * The clouds that the standby can run jobs on: those whose key it was sent, and GitHub's machines when it may start any there.
@@ -87,7 +90,8 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
   }
   const runs = here?.slots === 0 ? "It has no slots, so it runs none itself." : "It runs jobs too.";
   if (its !== undefined && standby !== null) {
-    const on = calledThere(standby.address);
+    const on = calledThere(standby);
+    const awake = standby.machine === null ? "It never sleeps" : "It is another of your machines";
     if (!pauses)
       return html`<div data-part="who">${
         isThere
@@ -108,8 +112,8 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
         starts(on),
         TO_THERE,
         isThere
-          ? `It never sleeps, and has the queue. ${name} is one of the machines that it sends jobs to.`
-          : `It never sleeps. ${name} is then one of the machines that it sends jobs to.`,
+          ? `${awake}, and has the queue. ${name} is one of the machines that it sends jobs to.`
+          : `${awake}. ${name} is then one of the machines that it sends jobs to.`,
       ],
     ]);
     const panel = !wants
@@ -117,7 +121,7 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
       : isThere
         ? herePanel(name, on)
         : // Those that are handed over for now are there already.
-          therePanel(on, view.machines, its, ls, asked, standby.lent === null ? whyNotLent(its) : undefined);
+          therePanel(standby, view.machines, its, ls, asked, standby.lent === null ? whyNotLent(its) : undefined);
     const without = isThere ? html`<p class="quiet">${withoutIt(on, name)}</p>` : "";
     return html`<div data-part="who">${cards}${panel}${turn}${without}</div>`;
   }
@@ -170,13 +174,14 @@ function panel(to: "there" | "here", who: string, rows: [string, Part][], whyNot
 }
 
 function therePanel(
-  on: string,
+  standby: Where,
   machines: readonly MachineView[],
   its: RouterView,
   { running, queued }: Pick<LsView, "running" | "queued">,
   { clouds = [], cloudflare }: WhoAsked,
   whyNot: string | undefined,
 ): Html {
+  const on = calledThere(standby);
   const here = machines.find((m) => m.here);
   const name = here?.name ?? THIS;
   const others = machines.filter((m) => !m.here);
@@ -241,9 +246,9 @@ function therePanel(
     ["If it fails", withoutIt(on, name)],
     [
       "Whom you trust",
-      html`Whoever may change what runs ${on === YOURS ? "there" : `in your ${on} account`} can then have ${name} run the jobs of your branches again, at any time. <a href="${TRUST}" target="_blank" rel="noreferrer">What they can do</a>`,
+      html`Whoever may ${standby.machine !== null ? `use ${on}` : `change what runs ${on === YOURS ? "there" : `in your ${on} account`}`} can then have ${name} run the jobs of your branches again, at any time. <a href="${TRUST}" target="_blank" rel="noreferrer">What they can do</a>`,
     ],
-    placeOf(its.standby?.address ?? null) === null
+    !isCloud(standby)
       ? undefined
       : [
           "Cost",
@@ -276,8 +281,8 @@ const herePanel = (name: string, on: string): Html =>
 /** Whether its standby takes over while this machine is away, to be ticked where it can be changed; nothing without one. */
 function takesOver(standby: RouterView["standby"], pauses: boolean, name: string): Html | "" {
   if (standby === null) return "";
-  const { paused, address } = standby;
-  const on = starts(calledThere(address));
+  const on = starts(calledThere(standby));
+  const { paused } = standby;
   const minutes = plural(SILENT_MS / 60_000, "minute");
   return pauses
     ? html`<label class="turn"><input type="checkbox" data-machines="standby"${paused ? "" : html` checked`}><span>${on} takes over while ${name} is away <span class="quiet">after ${minutes}, and gives everything back</span></span></label>`

@@ -15,11 +15,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { RouterView, StandbyView } from "../src/beats.ts";
 import { hashOfKey } from "../src/celesto.ts";
+import { makeCertificate } from "../src/certificate.ts";
 import { EXIT } from "../src/cli.ts";
 import { sentKeys } from "../src/cloudflare/made.ts";
 import { paths } from "../src/paths.ts";
 import { router } from "../src/router.ts";
 import { hashOf } from "../src/starterapi.ts";
+import { keeps, pauses, readStarter } from "../src/starterfile.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { VERSION } from "../src/version.ts";
 import { Account } from "./fixtures/account.ts";
@@ -56,7 +58,15 @@ beforeEach(() => {
   mkdirSync(join(dir, "bin"));
   writeFileSync(join(dir, "bin", "wrangler"), "#!/bin/sh\n", { mode: 0o755 });
   account = new Account();
-  view = { schema: 1, takes: true, standby: null, keys: null, hears: [{ project: "web", repo: REPO }], missing: [] };
+  view = {
+    schema: 1,
+    takes: true,
+    standby: null,
+    keys: null,
+    hears: [{ project: "web", repo: REPO }],
+    missing: [],
+    places: [],
+  };
   targets = ["local", "instabox"];
   standbys = [{ prepared: { why: null } }];
   looks = [];
@@ -81,7 +91,7 @@ beforeEach(() => {
       if (request.method === "POST") looks.push(at !== undefined);
       if (at === undefined) await slow;
       const its = standbys.length > 1 && at !== undefined ? standbys.shift() : standbys[0];
-      const quiet = { heard: 1, wrong: null, stands: null, owes: false, prepared: null };
+      const quiet = { machine: null, heard: 1, wrong: null, stands: null, owes: false, prepared: null };
       // As the Worker that is there does, unless the test says of which it is.
       const prepared = its?.prepared && { version: VERSION, sent: sentLast(), ...its.prepared };
       const standby =
@@ -791,7 +801,7 @@ describe("towerline router remove cloudflare", () => {
     expect(account.snapshots).toEqual([]);
   });
 
-  it("has it take over no more first, and deletes nothing while what it did isn't here", async () => {
+  it("has it take over no more meanwhile, and deletes nothing while what it did isn't here", async () => {
     await add();
     standbys = [{ wrong: "it answers 500" }];
     const { code, err } = await remove();
@@ -803,7 +813,9 @@ describe("towerline router remove cloudflare", () => {
         ],
       ].map((one) => (typeof one === "string" ? expect.stringContaining(one) : one)) as [number, string],
     );
-    expect([read(p().starter).paused, account.workers.size]).toEqual([true, 1]);
+    // Nothing was deleted, so it is as it was.
+    expect([read(p().starter), account.workers.size]).toEqual([expect.objectContaining({ paused: false }), 1]);
+    expect(read(p().starter)).not.toHaveProperty("idle");
     // As one is told to.
     expect((await remove("--force")).code).toBe(EXIT.ok);
     expect([account.workers.size, existsSync(p().starter)]).toEqual([0, false]);
@@ -815,7 +827,7 @@ describe("towerline router remove cloudflare", () => {
     const removing = remove();
     setTimeout(() => stop(), 100);
     expect((await removing).err).toEndWith("towerline router: stopped\n");
-    expect([read(p().starter).paused, account.workers.size]).toEqual([true, 1]);
+    expect([readStarter(p().starter)?.paused, account.workers.size]).toEqual([false, 1]);
   });
 
   it("can be stopped as the agent takes its time to hear that there is none, and goes on then", async () => {
@@ -1025,12 +1037,84 @@ describe("towerline router keys", () => {
   });
 });
 
+describe("one on Cloudflare beside one on another machine", () => {
+  const AT = "https://192.168.1.10:7433";
+  const phone = () => ({
+    ...{ address: AT, cert: makeCertificate().cert, addresses: [AT], key: "p".repeat(43), machine: "1".repeat(32) },
+  });
+
+  it("is put aside, with a key of its own, and waits for nothing: the machine's stays in use", async () => {
+    const its = phone();
+    writeFileSync(p().starter, JSON.stringify(its), { mode: 0o600 });
+    // Nothing is prepared there: it is asked nothing.
+    standbys = [{ machine: "phone", prepared: { why: "it is another's" } }];
+    const { code, err } = await add();
+    expect(code).toBe(EXIT.ok);
+    expect(err).toEndWith(
+      "This machine's standby is the one on another of your machines still: `towerline router use cloudflare` changes over\n",
+    );
+    const { aside, ...used } = read(p().starter);
+    expect(used).toEqual({ ...its, paused: false });
+    expect(aside).toEqual({
+      address: expect.stringContaining("workers.dev"),
+      key: expect.stringMatching(/^[\w-]{43}$/),
+    });
+    // The key of the one on the machine is nothing to it.
+    expect(theWorker().secrets.KEY_HASH).toBe(await hashOf(aside.key));
+    expect(aside.key).not.toBe(its.key);
+
+    // Sent again, it has the same key, and neither changes places.
+    expect((await add()).code).toBe(EXIT.ok);
+    expect(read(p().starter)).toEqual({ ...its, paused: false, aside });
+    expect(theWorker().secrets.KEY_HASH).toBe(await hashOf(aside.key));
+
+    // Deleted, nobody waits for what the one on the machine does, nor is that one paused.
+    standbys = [{ owes: true }];
+    writeFileSync(p().told, "{}");
+    const removed = await remove();
+    expect([removed.code, account.workers.size]).toEqual([EXIT.ok, 0]);
+    expect(removed.err).toContain("This machine's standby is the one on another of your machines now\n");
+    expect(removed.err).not.toContain("Waiting");
+    expect([read(p().starter), existsSync(p().told)]).toEqual([{ ...its, paused: false }, true]);
+  });
+
+  it("is in use until its user says otherwise, and the machine's is, once it is deleted", async () => {
+    await add();
+    const { address, key } = read(p().starter);
+    const its = phone();
+    keeps(p().starter, its);
+    expect(read(p().starter)).toMatchObject({ address, key, aside: its });
+    // Sent again, it is made ready, as it is in use.
+    expect((await add()).err).toContain("✓ It is ready: ");
+    standbys = [{ owes: true }, {}];
+    const removed = await remove();
+    expect(removed.err).toContain("Waiting for the standby to end its jobs");
+    expect(read(p().starter)).toEqual({ ...its, paused: false });
+    expect(removed.err).not.toContain("It is paused");
+  });
+
+  it("leaves the machine's paused, once it is deleted, when its user paused it", async () => {
+    await add();
+    const its = phone();
+    keeps(p().starter, its);
+    pauses(p().starter, true);
+    expect((await remove()).err).toContain("It is paused, as it was: `towerline router resume` has it take over again");
+    expect(read(p().starter)).toEqual({ ...its, paused: true });
+  });
+});
+
 describe("what `towerline router` takes", () => {
   it("is where and how, or the usage", async () => {
     for (const args of [
       ["add"],
       ["remove"],
-      ["add", "elsewhere"],
+      ["use"],
+      ["add", "-phone"],
+      ["add", "phone", "--force"],
+      ["use", "phone", "--yes"],
+      ["use", "another machine"],
+      ["remove", "a machine"],
+      ["remove", "phone", "--yes"],
       ["add", "cloudflare", "--force"],
       ["add", "cloudflare", "--account"],
       ["add", "cloudflare", "--account", "Acme"],

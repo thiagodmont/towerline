@@ -15,6 +15,7 @@ import { machines } from "../src/commands.ts";
 import { changeConfig, readConfig } from "../src/config.ts";
 import { configView, joinedText, joining } from "../src/configure.ts";
 import { readHome, writeHome } from "../src/home.ts";
+import { Hosted } from "../src/hosted.ts";
 import { join as joinRouter, Link, type RouterFile, reach, readRouter, routerSide } from "../src/link.ts";
 import {
   type About,
@@ -35,6 +36,7 @@ import { routerPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { MACHINE_NAME } from "../src/routing.ts";
 import type { StandbyLink, StandbyState } from "../src/standbylink.ts";
+import { readStarter } from "../src/starterfile.ts";
 import { realSystem, type System } from "../src/system.ts";
 import { systemd } from "../src/systemd.ts";
 import { VERSION } from "../src/version.ts";
@@ -1214,6 +1216,204 @@ describe("a runner that asks its router's standby too", () => {
       await link.stop();
       await mac.stop(true);
     }
+  });
+});
+
+describe("a machine that may host its router's standby", () => {
+  it("says at each ask what it hosts, and hosts what its router says: nothing once that one doesn't know it", async () => {
+    const hash = "a".repeat(64);
+    const says: (object | undefined)[] = [
+      ...[{}, { host: { hash } }, { host: { hash: "not one" } }, { host: 5 }, { host: null }, { host: { hash } }],
+      undefined,
+    ];
+    const heard: unknown[] = [];
+    const wanted: (string | undefined)[] = [];
+    const over = Promise.withResolvers<void>();
+    const { cert, key } = makeCertificate();
+    const mac = Bun.serve({
+      ...{ hostname: "127.0.0.1", port: 0, tls: { cert, key } },
+      fetch: async (req) => {
+        heard.push(((await req.json()) as { hosts?: unknown }).hosts);
+        if (says.length === 0) await over.promise;
+        const next = says.shift();
+        if (next === undefined) return Response.json({ error: "no machine has this key" }, { status: 401 });
+        return Response.json({ name: "phone", router: { name: "mac", about }, mayPush: false, labels: [], ...next });
+      },
+    });
+    const router = { address: `https://127.0.0.1:${mac.port}`, name: "phone", cert, key: "c".repeat(64) };
+    const its = { hash, cert: "", addresses: [] };
+    const link = new Link({
+      ...{ router, about: () => about, say: () => {}, work: { ask: () => ({ free: 1, jobs: [] }), take: () => {} } },
+      retryMs: 10,
+      hosting: {
+        get said() {
+          return wanted.at(-1) === undefined ? undefined : its;
+        },
+        wants: (of) => wanted.push(of),
+      },
+    });
+    try {
+      await until("it to have heard them all", () => heard.length === 8);
+      // What isn't known as an answer changes nothing.
+      expect(wanted).toEqual([hash, undefined, hash, undefined]);
+      expect(heard).toEqual([null, null, its, its, its, null, its, null]);
+    } finally {
+      over.resolve();
+      await link.stop();
+      await mac.stop(true);
+    }
+  });
+
+  it("hears that it is to host one until it says that it does, and stays one that may, as long as it does", async () => {
+    const p = paths(home("mac"));
+    mkdirSync(p.dir, { recursive: true });
+    const hosted = new Hosted({ p, say: () => {}, changed: () => {} });
+    let held = () => {};
+    const told: string[] = [];
+    const said: string[] = [];
+    const address = `127.0.0.1:${await freePort()}`;
+    const network = new Network({
+      ...{ paths: p, name: "mac", about: () => about, say: (line: string) => said.push(line), hosted },
+      addresses: async () => [],
+      work: {
+        next: (_: string, __: unknown, over?: AbortSignal) =>
+          over && new Promise<void>((done) => ((held = done), over.addEventListener("abort", () => done()))),
+        ...{ report: () => ({}), bundle: () => undefined, removed: () => {}, renamed: () => {}, limited: () => [] },
+        told: (name: string) => {
+          told.push(name);
+          held();
+        },
+      },
+    } as never);
+    try {
+      await network.follow({ listen: address });
+      const { code } = await network.add("phone");
+      const { key, cert } = await joinWith(code, { ...about, version: VERSION });
+      const asks = async (hosts?: unknown, its: Partial<About> = {}) => {
+        const cut = new AbortController();
+        const answer = fetch(`https://${address}/runner/v1/next`, {
+          ...{ method: "POST", headers: { authorization: `Bearer ${key}` }, signal: cut.signal },
+          body: JSON.stringify({
+            ...{ about: { ...about, version: VERSION, ...its }, free: 1, jobs: [], labels: [], wait: true, hosts },
+          }),
+          tls: { ca: cert, checkServerIdentity: () => undefined },
+        }).then(async (res) => ((await res.json()) as { host?: unknown }).host);
+        const first = await Promise.race([answer, Bun.sleep(150).then(() => "held")]);
+        cut.abort();
+        await answer.catch(() => {});
+        return first;
+      };
+      expect(() => network.host("tablet", true)).toThrow("no machine is called `tablet`");
+      expect(() => network.host("phone", true)).toThrow("phone isn't connected now");
+      expect([await asks(), await asks(null)]).toEqual(["held", "held"]);
+      await asks(null, { version: "0.1.0" });
+      expect(() => network.host("phone", true)).toThrow(
+        `phone has Towerline 0.1.0, and this machine ${VERSION}: both are to have the same`,
+      );
+      await asks(null);
+      network.change("phone", { projects: [] });
+      expect(() => network.host("phone", true)).toThrow(
+        "phone may run only some projects, and a standby hears of all: `towerline machines limit phone --off` first",
+      );
+      network.change("phone", { projects: null });
+
+      const waits = asks(null);
+      await Bun.sleep(50);
+      told.length = 0;
+      network.host("Phone", true);
+      expect(told).toEqual(["phone"]);
+      const hash = hosted.wants(network.standbyId("phone"))?.hash;
+      expect(await waits).toEqual({ hash });
+      // The answer may have been lost: it is said until that machine says that it hosts for this router.
+      expect(await asks(null)).toEqual({ hash });
+      const none = { cert: "", addresses: [] };
+      expect(await asks({ ...none, hash: "0".repeat(64) })).toEqual({ hash });
+      // One from before this says nothing of it: it is told nothing, and holds as any other.
+      expect(await asks()).toBe("held");
+      expect(hosted.state?.why).toBe("its Towerline is from before this: upgrade it");
+      expect(await asks({ ...none, hash, why: "its port is taken" })).toBe("held");
+      expect(hosted.state?.why).toBe("its port is taken");
+      const at = "https://10.0.0.7:7433";
+      expect(await asks({ hash, cert, addresses: [at] })).toBe("held");
+      expect(readStarter(p.starter)).toMatchObject({ address: at, machine: network.standbyId("phone") });
+
+      // It is the same one under another name, and can't be left without the standby knowing.
+      network.change("phone", { name: "pixel" } as never);
+      expect(network.nameOf(hosted.state?.machine ?? "")).toBe("pixel");
+      const first = "`towerline router remove pixel` first";
+      expect(() => network.remove("pixel")).toThrow(
+        `pixel hosts this machine's standby, so it can't be removed: ${first}`,
+      );
+      expect(() => network.change("pixel", { projects: [] })).toThrow(`it can't be limited to some projects: ${first}`);
+      network.host("pixel", false);
+      expect([hosted.state, readStarter(p.starter)]).toEqual([undefined, undefined]);
+      expect(await asks({ hash, cert, addresses: [at] })).toBeNull();
+      expect(said.slice(-2)).toEqual([expect.stringContaining("called"), "pixel hosts this machine's standby no more"]);
+      // With its key gone, it can't be told: nothing is kept of it here either.
+      network.host("pixel", true);
+      network.removeAll();
+      expect([hosted.state, existsSync(p.host)]).toEqual([undefined, false]);
+    } finally {
+      await network.stop();
+    }
+  });
+
+  it("hosts nothing once it leaves its router, or joins another, and asks the standby that it hosts", async () => {
+    const p = paths(home("phone"));
+    mkdirSync(p.dir, { recursive: true });
+    const [one, other] = ["https://127.0.0.1:1", "https://127.0.0.1:2"];
+    const joins = (address: string, key: string) =>
+      writeFileSync(p.router, JSON.stringify({ address, name: "phone", cert: makeCertificate().cert, key }));
+    let hash: string | undefined;
+    const wanted: unknown[] = [];
+    let stopped = false;
+    const network = new Network({
+      ...{ paths: p, name: "phone", about: () => about, say: () => {}, retryMs: 60_000, free: () => 1 },
+      worker: () => ({ jobs: [], weight: 0, weightOver: 0, take: () => {}, stop: async () => {} }),
+      asking: () => asksNone,
+      hosting: {
+        get said() {
+          return hash === undefined ? undefined : { hash, cert: "", addresses: [] };
+        },
+        wants: (of: string | undefined) => {
+          // An array that ends with another `undefined` is equal to one that doesn't, to a test.
+          wanted.push(of ?? "nobody");
+          hash = of;
+        },
+        stop: async () => void (stopped = true),
+      },
+    } as never);
+    joins(one, "k");
+    await network.follow({ router: one });
+    expect([wanted, network.asksStandby]).toEqual([[], false]);
+    hash = "a".repeat(64);
+    expect(network.asksStandby).toBe(true);
+    // The same router at another setting is no other one.
+    await network.follow({ router: one, labels: ["gpu"] });
+    expect(wanted).toEqual([]);
+    // Nor is it at another of its addresses, or while the file that says which one it is can't be read.
+    joins(other, "k");
+    await network.follow({ router: other });
+    writeFileSync(p.router, "{");
+    await network.follow({ router: other }, true);
+    joins(other, "k");
+    await network.follow({ router: other }, true);
+    expect(wanted).toEqual([]);
+    joins(one, "k2");
+    await network.follow({ router: one });
+    expect([wanted, network.asksStandby]).toEqual([["nobody"], false]);
+    // Another where that one was: it may say nothing of what is hosted here.
+    hash = "b".repeat(64);
+    joins(one, "k3");
+    await network.follow({ router: one }, true);
+    expect(wanted).toEqual(["nobody", "nobody"]);
+    hash = "b".repeat(64);
+    await network.follow({});
+    expect([wanted, network.asksStandby]).toEqual([["nobody", "nobody", "nobody"], false]);
+    await network.stop();
+    expect(stopped).toBe(true);
+    // One with no standby to have hosts none.
+    expect(() => network.host("tablet", true)).toThrow("this machine can have no standby");
   });
 });
 

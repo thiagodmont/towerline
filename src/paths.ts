@@ -90,6 +90,10 @@ export interface Paths {
   standby: string;
   /** On a router that has a standby: where the starter of that one is, and its key (`readStarter`). */
   starter: string;
+  /** On a router: which of its machines hosts its standby (`Hosted`). */
+  host: string;
+  /** On a machine that hosts its router's standby: all of it (`Hosting`). */
+  hosting: string;
   /** On a router: the repositories that its standby was told of (`readTold`). */
   told: string;
   /** On a router: which jobs its standby ran the last time that this machine was away (`readBack`). */
@@ -138,6 +142,8 @@ export function paths(dir: string): Paths {
     home: join(dir, "home.json"),
     standby: join(dir, "standby.json"),
     starter: join(dir, "starter.json"),
+    host: join(dir, "host.json"),
+    hosting: join(dir, "hosting"),
     told: join(dir, "told.json"),
     back: join(dir, "back.json"),
     cloudflare: join(dir, "cloudflare.json"),

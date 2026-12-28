@@ -69,10 +69,10 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `…log` | string or `null` | A log file's path or a URL, once it runs and keeps one. |
 | `recent[]` | array | The last jobs that ended, newest first, 5 at most. |
 | `recent[].again` | array or `null` | The targets one may run on when [`towerline rerun`](/docs/reference/cli#rerun) runs it again without a terminal; `null` when it passed, was replaced or needs one. Since 0.31.0. |
-| `standby` | object | This machine's [standby](/docs/reference/cli#router), when one is set up: `of` (this machine, by its name; since 0.33.0), `on` (`Cloudflare`, or `null`), `takes` (whether new pushes are this machine's), `is` (`ready`, `preparing`, `broken`, `paused`, `there` or `silent`), `since` when it is there, `why` it is broken, silent or doesn't work, `paused`, `lent` (since when you handed the pushes over to it, or `null`, also for the few minutes in which [what it did comes here](/docs/guides/standby#let-the-standby-route-and-keep-working-here); since 0.33.0), `jobs` (how many of its own are `running` and `waiting` while it is there, or `null`; since 0.33.0), `short` (how many projects its GitHub token isn't enough for) and `tokenEnds`. Absent otherwise. Since 0.32.0. |
+| `standby` | object | This machine's [standby](/docs/reference/cli#router), when one is set up: `of` (this machine, by its name; since 0.33.0), `on` (`Cloudflare`, or the name of the machine that it is on since 0.33.0; `null` when that isn't known), `takes` (whether new pushes are this machine's), `is` (`ready`, `preparing`, `broken`, `paused`, `there` or `silent`), `since` when it is there, `why` it is broken, silent or doesn't work, `paused`, `lent` (since when you handed the pushes over to it, or `null`, also for the few minutes in which [what it did comes here](/docs/guides/standby#let-the-standby-route-and-keep-working-here); since 0.33.0), `jobs` (how many of its own are `running` and `waiting` while it is there, or `null`; since 0.33.0), `short` (how many projects its GitHub token isn't enough for) and `tokenEnds`. Absent otherwise. Since 0.32.0. |
 | `back` | object | What the standby did while this machine was away, for an hour after it came back: `since` when it stood in, `at` (when its work was here), `ended` (how many of its jobs ended, without those that only waited there, for this machine or until a newer run replaced them) and `jobs`, 5 at most, those that didn't pass first, each as in `recent[]`, which leaves them out meanwhile. Absent otherwise. Since 0.32.0. |
 | `pushed` | object | The jobs [pushed from this machine](/docs/targets/machine#push-from-another-machine), which its router runs; in no count or list above. Since 0.33.0 also what a [standby](/docs/guides/standby) runs, on its router, for as long as it stands in. Absent on a machine that may not push, and on a router with no standby at work. Since 0.30.0. |
-| `pushed.router`, `pushed.why` | string, string or `null` | The router's name, or the standby's (`Cloudflare`), and why it can't be asked now: the lists are empty then. |
+| `pushed.router`, `pushed.why` | string, string or `null` | The router's name, or where the standby is (as `standby.on`), and why it can't be asked now: the lists are empty then. |
 | `pushed.waiting[]` | array | Pushes whose commit isn't on its remote yet: `project`, `what` (the set or the job), `commit`, `branch`, `at` (when the router took it). |
 | `pushed.jobs[]` | array | Those that run and wait, then the last 5 that ended, newest first: `id`, `project`, `name`, `state`, `target`, `machine`, `targets`, `weight`, `report`, `commit`, `branch`, `repo`, `pr`, `createdAt`, `startedAt`, `endedAt`, `exitCode`, `why`, `replacedBy`, `usualMs`, and `log` (`true` when the router keeps one, or its URL, or `false`). |
 | `pushed.toCome[]` | array | Those still to be queued: `project`, `name`, `commit`, and `after`, the names of the jobs they wait for. |
@@ -1180,6 +1180,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
   "takes": true,
   "standby": {
     "address": "https://towerline-mac-4f9c.acme.workers.dev",
+    "machine": null,
     "paused": false,
     "lent": null,
     "lends": true,
@@ -1197,7 +1198,8 @@ Whose the pushes of this machine's watched branches are now, and how its standby
     { "cloud": "instabox", "ends": null, "at": null }
   ],
   "hears": [{ "project": "web", "repo": "https://github.com/acme/web.git" }],
-  "missing": [{ "project": "docs", "why": "its `towerline.yml` watches no branch (`watch:`)" }]
+  "missing": [{ "project": "docs", "why": "its `towerline.yml` watches no branch (`watch:`)" }],
+  "places": [{ "machine": null, "inUse": true, "isThere": true, "why": null }]
 }
 ```
 
@@ -1206,6 +1208,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
 | `takes` | boolean | Whether new pushes are this machine's now. |
 | `standby` | object or `null` | Its standby, or `null` when none is set up. |
 | `standby.address` | string or `null` | Where its starter is. `null` when the file that says it can't be read. |
+| `standby.machine` | string or `null` | Which of your machines it is on, by its name. `null`: it is on Cloudflare. Since 0.33.0. |
 | `standby.paused` | boolean | Whether it takes over no more (`towerline router pause`). |
 | `standby.lent` | number or `null` | Since when you handed the pushes over to it (`towerline router hand-over`), or `null` when you didn't. Since 0.33.0. |
 | `standby.lends` | boolean | Whether its starter knows of that: one that was set up before 0.33.0 doesn't. Since 0.33.0. |
@@ -1217,9 +1220,10 @@ Whose the pushes of this machine's watched branches are now, and how its standby
 | `standby.owes` | boolean | Whether something of what the standby did isn't on this machine yet. |
 | `standby.prepared` | object or `null` | The `version` of Towerline it was prepared with, `sent`: by which `router add` (each has another), and `why` it can't start, or `null`. `null`: not yet. |
 | `standby.tokenEnds` | number or `null` | When its GitHub token ends. `null`: it has no end, or that isn't known yet. |
-| `keys` | array or `null` | The keys that the standby has on Cloudflare: the `cloud` each is for, the last 4 characters it `ends` with, and when it was sent (`at`). Both are `null` for one that was sent before 0.33.0, or that was being replaced when the sending failed: it may be either of the two then. `ends` alone is `null` for a key shorter than 16 characters. `null`: `router add cloudflare` wasn't run since 0.33.0, or nothing of it is on Cloudflare. Since 0.33.0. |
+| `keys` | array or `null` | The keys that the standby has on Cloudflare: the `cloud` each is for, the last 4 characters it `ends` with, and when it was sent (`at`). Both are `null` for one that was sent before 0.33.0, or that was being replaced when the sending failed: it may be either of the two then. `ends` alone is `null` for a key shorter than 16 characters. `null`: `router add cloudflare` wasn't run since 0.33.0, nothing of it is on Cloudflare, or the standby in use is on a machine, which has its own. Since 0.33.0. |
 | `hears[]` | array | The projects whose pushes the standby hears: each `project`, and its `repo`. |
 | `missing[]` | array | Those whose pushes it doesn't hear: each `project`, and `why`. Its `repo` too, when only [the standby's GitHub token](/docs/reference/cli#the-standbys-github-token) isn't enough for it. |
+| `places[]` | array | Where a standby is set up, or is to be, the one in use first: `machine` (its name, or `null` for Cloudflare), whether it is `inUse`, whether its starter `isThere`, and `why` not, or what else is wrong with that machine, or `null`. Since 0.33.0. |
 
 </Accordion>
 <Accordion title="agent status --json">

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { rmSync } from "node:fs";
-import { pauses, type RouterView, readStarter } from "../beats.ts";
+import type { RouterView } from "../beats.ts";
 import { hashOfKey } from "../celesto.ts";
 import { writeSecret } from "../certificate.ts";
 import { readConfig } from "../config.ts";
@@ -8,10 +8,12 @@ import { githubRepo, httpApi, REFUSED, tryToken } from "../githubtoken.ts";
 import { endOf, keyVarsOf } from "../keys.ts";
 import { takeLock } from "../lock.ts";
 import { ownName } from "../machines.ts";
-import { ownFolder, type Paths } from "../paths.ts";
+import type { Paths } from "../paths.ts";
 import { printable } from "../printable.ts";
 import { CELESTO, CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
+import { nothingToRun, onceIdle, readyView, staysAsItWas } from "../standbychanges.ts";
 import { hashOf } from "../starterapi.ts";
+import { forgets, isOn, keeps, pauses, readStarter, type StarterAt, setUpOn } from "../starterfile.ts";
 import type { System } from "../system.ts";
 import { VERSION } from "../version.ts";
 import { KEYS } from "./host.ts";
@@ -35,9 +37,6 @@ export interface SetUpOptions {
   waitMs?: number;
 }
 
-const POLL_MS = 3000;
-const WAIT_MS = 8 * 60_000;
-
 /** The machine that it is for, as whoever does this has it: with a terminal, or as its agent. */
 export interface Here {
   p: Paths;
@@ -53,19 +52,6 @@ export interface Here {
   /** Has the agent look now whether there is a standby. One that can't be asked does within a beat. */
   looks: () => Promise<void>;
   options: SetUpOptions;
-}
-
-/** Does `work` while nobody else on this machine changes what is there: what is kept of it here has one writer. */
-export async function alone<T>(p: Paths, work: () => Promise<T>): Promise<T> {
-  ownFolder(p);
-  const lock = takeLock(p.cloudflareLock, 0, "the standby's", "nothing sets one up or deletes it");
-  if (lock === undefined)
-    throw new Error("the standby is being set up or changed already, in another terminal or on the dashboard");
-  try {
-    return await work();
-  } finally {
-    lock.close();
-  }
 }
 
 /**
@@ -92,19 +78,6 @@ export async function withWrangler<T>(here: Here, work: (wrangler: Wrangler) => 
     return await work(wrangler);
   } finally {
     wrangler.close();
-  }
-}
-
-/** What comes of `waited`, unless `signal` ends the wait before, with its reason: a wait, or a question to a person. */
-export async function unlessStopped<T>(waited: Promise<T>, signal: AbortSignal): Promise<T> {
-  const stopped = Promise.withResolvers<never>();
-  const stop = () => stopped.reject(signal.reason);
-  signal.addEventListener("abort", stop);
-  try {
-    signal.throwIfAborted();
-    return await Promise.race([waited, stopped.promise]);
-  } finally {
-    signal.removeEventListener("abort", stop);
   }
 }
 
@@ -147,7 +120,7 @@ export async function wantedOf({ p, sys, router, targets }: Here, account?: stri
   if (readConfig(p).router !== undefined)
     throw new Error("this machine runs the jobs of another, its router: that one is to have a standby");
   const made = readMade(p.cloudflare);
-  const at = readStarter(p.starter);
+  const at = setUpOn(readStarter(p.starter), "cloudflare");
   if (at !== undefined && made === undefined)
     throw new Error(`this machine has a standby already, whose starter is at ${at.address} (\`${p.starter}\`)`);
   if (made !== undefined && account !== undefined && account !== made.account)
@@ -164,7 +137,7 @@ export async function wantedOf({ p, sys, router, targets }: Here, account?: stri
     ],
     missing: now.missing.filter(({ repo }) => repo === undefined),
   };
-  if (all.hears.length === 0) throw new Error(`a standby would have nothing to run: ${nothingToRun(all)}`);
+  if (all.hears.length === 0) throw new Error(`a standby would have nothing to run: ${nothingToRun(all.missing)}`);
   const clouds = (await targets()).filter((name) => CLOUD_NAMES.includes(name));
   if (clouds.length === 0)
     throw new Error("a standby runs jobs on your cloud targets, and none is on (`towerline config add targets …`)");
@@ -241,8 +214,8 @@ export async function send(
     Object.fromEntries(names.map((name) => [name, sent(name) ?? made?.keys?.[name] ?? UNKNOWN]));
   const its = { ...made, account: account.id, worker, celesto };
   const all = [...there, ...Object.keys(given).filter((name) => !there.includes(name))].filter(isKey);
-  const at = readStarter(p.starter);
-  if (at !== undefined) writeSecret(p.starter, `${JSON.stringify({ ...at, celesto })}\n`);
+  const at = setUpOn(readStarter(p.starter), "cloudflare");
+  if (at !== undefined) keeps(p.starter, { ...at, ...(celesto === undefined ? {} : { celesto }) });
   const before = keys(all, (name) => (name in given ? UNKNOWN : undefined));
   writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: made?.version ?? VERSION, keys: before })}\n`);
   const key = at?.key ?? randomBytes(32).toString("base64url");
@@ -269,22 +242,24 @@ export async function send(
     await wrangler.deleteSecrets(worker, over);
     keep(names);
   }
-  // As they are now: what was asked for as it was sent counts too.
-  const { paused = false, lent } = readStarter(p.starter) ?? {};
-  writeSecret(p.starter, `${JSON.stringify({ address, key, paused, lent, celesto })}\n`);
+  // What was asked for of it as it was sent stays so.
+  keeps(p.starter, { address, key, ...(celesto === undefined ? {} : { celesto }) });
   say(`✓ The Worker \`${worker}\` is there, at ${address}`);
-  if (paused) {
-    say("It is paused, as it was: `towerline router resume` has it take over again");
-    return true;
-  }
-  if (lent !== undefined) {
+  const used = readStarter(p.starter) as StarterAt;
+  if (isOn(used) === "machine") {
     say(
-      "It has your new pushes still, as you asked, and runs them as it was. Once `towerline router take-back` has given",
+      "This machine's standby is the one on another of your machines still: `towerline router use cloudflare` changes over",
     );
-    say("them back, it is made ready to take over with this Towerline");
     return true;
   }
-  const last = await readyView(here, sent);
+  if (staysAsItWas(used, say)) return true;
+  // As this sending of it says, not what one before it said.
+  const last = await readyView(here, {
+    isIts: (prepared) => prepared.sent === sent,
+    first: "Installing Towerline in a container there, to start from later (about a minute)…",
+    token: `it needs another GitHub token (\`${TOKEN_VAR}\`), or this one with more rights`,
+    on: "cloudflare",
+  });
   // A token that was kept is tried there, and nobody has heard yet what it lacks.
   for (const { project, why } of last?.missing.filter((one) => one.repo !== undefined && !isIn(heard.missing, one)) ??
     [])
@@ -299,44 +274,6 @@ const isIn = (all: RouterView["missing"], { project }: { project: string }) =>
   all.some((one) => one.project === project);
 
 /**
- * Waits until a container could start, as its starter says: as this sending of it does, not what one before it said. What there
- * is to say of it then, or nothing when none can.
- */
-async function readyView({ say, router, signal, options }: Here, sent: string): Promise<RouterView | undefined> {
-  say("Installing Towerline in a container there, to start from later (about a minute)…");
-  const until = performance.now() + (options.waitMs ?? WAIT_MS);
-  let view: RouterView;
-  for (;;) {
-    view = await router(true);
-    const { standby } = view;
-    const prepared = standby?.prepared?.sent === sent ? standby.prepared : undefined;
-    if (prepared?.why === null) break;
-    const why = prepared?.why ?? standby?.wrong;
-    if (prepared !== undefined || performance.now() > until) {
-      say(`It isn't ready: ${printable(why ?? "its starter doesn't say why")}`);
-      say(
-        "Its starter goes on trying. `towerline router` says how it is, and `towerline router remove cloudflare` deletes it",
-      );
-      return undefined;
-    }
-    await unlessStopped(Bun.sleep(options.pollMs ?? POLL_MS), signal);
-  }
-  if (view.hears.length === 0) {
-    say(
-      `It hears no push, so it takes over nothing: it needs another GitHub token (\`${TOKEN_VAR}\`), or this one with more rights`,
-    );
-    return view;
-  }
-  say(
-    "✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns",
-  );
-  say(
-    "`towerline router` says how it is. `router pause` has it take over no more, and `router remove cloudflare` deletes it",
-  );
-  return view;
-}
-
-/**
  * Deletes all that `send` made, once nothing of what the standby did is there only: at once with `force`. `anyway`: how whoever
  * asked for it has it done at once, as they are told.
  */
@@ -347,11 +284,17 @@ export async function removeAll(here: Here, force: boolean, anyway: string): Pro
   await withWrangler(here, async (wrangler) => {
     accountOf(await wrangler.accounts(), made.account);
     wrangler.account = made.account;
-    if (readStarter(p.starter) !== undefined) {
-      pauses(p.starter, true);
-      if (!force) await untilIdle(here, anyway);
-      // From here on this machine has none, and its agent says nothing more of it.
-      for (const file of [p.starter, p.told, p.back]) rmSync(file, { force: true });
+    const at = readStarter(p.starter);
+    if (setUpOn(at, "cloudflare") !== undefined) {
+      // From there on this machine has no such one, and its agent says nothing more of it.
+      const ends = () => forgets(p, "cloudflare");
+      // The one that isn't in use had nothing left as it was put aside.
+      const waits = !force && at !== undefined && isOn(at) === "cloudflare";
+      const left = waits ? await onceIdle(p.starter, here, anyway, ends) : ends();
+      if (left !== undefined) {
+        say("This machine's standby is the one on another of your machines now");
+        staysAsItWas(left, say);
+      }
       await here.looks();
     }
     say(`Deleting \`${made.worker}\`, its containers and what they start from…`);
@@ -404,22 +347,6 @@ export async function removeKey(here: Here, cloud: string): Promise<boolean> {
   });
 }
 
-/** Waits until the standby has ended its jobs and gone, and what it did is here. */
-async function untilIdle({ say, router, signal, options }: Here, anyway: string): Promise<void> {
-  for (let waits = false; ; waits = true) {
-    const { standby } = await router(true);
-    if (standby === null) return;
-    if (standby.wrong !== null)
-      throw new Error(
-        `its starter doesn't answer (${printable(standby.wrong)}): what its standby did last may not be here yet. ` +
-          `${anyway} deletes it all the same`,
-      );
-    if (!standby.owes) return;
-    if (!waits) say(`Waiting for the standby to end its jobs, and to give back what it did (${anyway} doesn't wait)…`);
-    await unlessStopped(Bun.sleep(options.pollMs ?? POLL_MS), signal);
-  }
-}
-
 const ACCOUNT_VAR = "CLOUDFLARE_ACCOUNT_ID";
 const PACKAGES_VAR = "TOWERLINE_NPM";
 
@@ -449,11 +376,6 @@ function workerName(machine: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return ["towerline", ...(its === "" ? [] : [its]), randomBytes(3).toString("hex")].join("-");
-}
-
-function nothingToRun({ missing }: Heard): string {
-  if (missing.length === 0) return "no project of this machine watches a branch (`watch:` in its `towerline.yml`)";
-  return missing.map(({ project, why }) => `${printable(project)}: ${printable(why)}`).join("; ");
 }
 
 /** How long a token made with `tokenPage` lives, in days: the longest that GitHub has, but for ever. */

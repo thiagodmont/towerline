@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lends, type RouterView } from "../src/beats.ts";
+import type { RouterView } from "../src/beats.ts";
 import { gitWith } from "../src/checkout.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming } from "../src/coming.ts";
 import type { Ended } from "../src/model.ts";
+import { lends } from "../src/starterfile.ts";
 import { Store } from "../src/store.ts";
 import { readTold } from "../src/takeback.ts";
 import { fetchCommit, startCommand } from "../src/watch.ts";

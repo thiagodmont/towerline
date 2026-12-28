@@ -11,7 +11,7 @@ import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { ownName } from "../src/machines.ts";
 import { paths } from "../src/paths.ts";
-import { routerText } from "../src/router.ts";
+import { router as inFolder, routerText } from "../src/router.ts";
 import { Keys, SavedKeys } from "../src/savedkeys.ts";
 import type { Answer, Beat } from "../src/starter.ts";
 import { hashOf } from "../src/starterapi.ts";
@@ -65,7 +65,7 @@ describe("towerline router", () => {
     const { out, ...rest } = await router("status", "--json");
     expect([rest, JSON.parse(out)]).toEqual([
       { code: EXIT.ok, err: "" },
-      { schema: 1, takes: true, standby: null, keys: null, hears: [], missing: [] },
+      { schema: 1, takes: true, standby: null, keys: null, hears: [], missing: [], places: [] },
     ]);
     for (const what of ["pause", "resume"])
       expect(await router(what)).toEqual({
@@ -442,6 +442,131 @@ describe("towerline router", () => {
     expect((await client.request("DELETE", "/v1/router")).status).toBe(405);
   });
 
+  it("asks the agent for one on a machine, once a person said yes to what that is", async () => {
+    starts();
+    const sys = { ...realSystem(), env: { TOWERLINE_HOME: dir }, terminal: () => true };
+    const asks = async (line: string | undefined, args = ["add", "phone"]) => {
+      let err = "";
+      const code = await cli(
+        ["router", ...args],
+        { out: () => {}, err: (t) => (err += t) },
+        {
+          ...sys,
+          line: async () => line,
+        },
+      );
+      return { code, err };
+    };
+    for (const no of ["n", "", undefined]) {
+      const { code, err } = await asks(no);
+      expect([code, err.split("Go on? [y/N] ")]).toEqual([
+        EXIT.error,
+        [
+          expect.stringContaining("This machine's standby is to be on phone: "),
+          "towerline router: nothing was changed\n",
+        ],
+      ]);
+      expect(err).toContain("  It hears the pushes of no project yet\n");
+    }
+    expect((await asks("y")).err).toEndWith(
+      "towerline router: a standby would have nothing to run: no project of this machine watches a branch (`watch:` in its `towerline.yml`)\n",
+    );
+    expect((await asks(undefined, ["use", "phone"])).err).toBe(
+      "towerline router: no standby is set up from this machine\n",
+    );
+    const alone = await router("add", "phone");
+    expect([alone.code, alone.err]).toEqual([
+      EXIT.error,
+      expect.stringContaining("towerline router: `--yes` says yes to that, where nobody can be asked\n"),
+    ]);
+  });
+
+  it("says how a change goes, stops it, and isn't taken for another's", async () => {
+    let stop = () => {};
+    const asked: unknown[] = [];
+    const missing = [
+      { project: "web", repo: "https://github.com/acme/web.git", why: "not yet" },
+      { project: "docs", why: "it watches none" },
+    ];
+    const view = { schema: 1, takes: true, standby: null, keys: null, hears: [], missing, places: [] };
+    const change = { what: "add", on: "phone", since: 5, lines: ["one"], ended: null } as object;
+    let answers: (object | number)[] = [];
+    old = Bun.serve({
+      unix: paths(dir).socket,
+      fetch: async (request) => {
+        const { pathname } = new URL(request.url);
+        if (pathname === "/v1/agent") return Response.json({ schema: 1, pid: 1, version: VERSION });
+        if (pathname === "/v1/router") return Response.json(view);
+        if (request.method === "POST") asked.push(await request.json());
+        const next = answers.length > 1 ? answers.shift() : answers[0];
+        return typeof next === "number" ? new Response("{}", { status: next }) : Response.json(next);
+      },
+    });
+    const sys = {
+      ...realSystem(),
+      env: { TOWERLINE_HOME: dir },
+      terminal: () => false,
+      onSignal: (handler: (signal: "SIGINT") => void) => {
+        stop = () => handler("SIGINT");
+        return () => {};
+      },
+    };
+    const add = async (...all: (object | number)[]) => {
+      let err = "";
+      answers = all;
+      const io = { out: () => {}, err: (t: string) => (err += t) };
+      const code = await inFolder(["add", "phone", "--yes"], io, sys, Date.now, { pollMs: 1 });
+      return { code, err };
+    };
+    const ended = (ok: boolean, why: string | null) => ({
+      change: { ...change, lines: ["one", "two"], ended: { ok, why } },
+    });
+    const going = add({ change }, { change }, ended(true, null));
+    expect(await going).toEqual({ code: EXIT.ok, err: expect.stringMatching(/nothing takes over\none\ntwo\n$/) });
+    expect((await going).err).toContain("  It hears the pushes of web\n  not those of docs: it watches none\n");
+    expect(await add(ended(false, null))).toEqual({ code: EXIT.error, err: expect.stringMatching(/one\ntwo\n$/) });
+    expect((await add(ended(false, "no way"))).err).toEndWith("two\ntowerline router: no way\n");
+    expect((await add({ change }, { change: { ...change, since: 6 } })).err).toEndWith(
+      "one\ntowerline router: something else is changed meanwhile, from another place\n",
+    );
+    expect((await add({ error: "busy" })).err).toEndWith("towerline router: busy\n");
+    expect((await add(500)).err).toEndWith("towerline router: the agent answered 500\n");
+    expect((await add(404)).err).toEndWith("the agent is from before this: `towerline agent restart`\n");
+    asked.length = 0;
+    const stopped = add({ change });
+    await until("it to go on", () => asked.length === 1);
+    stop();
+    await until("the agent to hear so", () => asked.length === 2);
+    answers = [ended(false, "stopped")];
+    expect((await stopped).err).toEndWith("towerline router: stopped\n");
+    expect(asked).toEqual([
+      { what: "add", on: "phone" },
+      { what: "stop", since: 5 },
+    ]);
+    // One that can't be told so leaves nothing unhandled.
+    answers = [500];
+    stop();
+    await until("the agent to be asked", () => asked.length === 3);
+    await Bun.sleep(5);
+    // Stopped before the agent said that it began, it is once that is known.
+    asked.length = 0;
+    answers = [{ change }, { change }, ended(false, "stopped")];
+    sys.onSignal = (handler) => {
+      handler("SIGINT");
+      return () => {};
+    };
+    let err = "";
+    const io = { out: () => {}, err: (t: string) => (err += t) };
+    await inFolder(["remove", "another machine"], io, sys, Date.now, { pollMs: 1 });
+    expect([asked, err]).toEqual([
+      [
+        { what: "remove", on: "another machine" },
+        { what: "stop", since: 5 },
+      ],
+      expect.stringMatching(/towerline router: stopped\n$/),
+    ]);
+  });
+
   it("says what it takes, and that an agent from before has to restart, or what it answers", async () => {
     for (const args of [["more"], ["status", "more"], ["pause", "--json"], ["--all"]])
       expect(await router(...args)).toEqual({
@@ -476,12 +601,12 @@ describe("what it says of a standby", () => {
   const HEARS = [{ project: "web", repo: "https://github.com/acme/web.git" }];
   const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
     ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
-    ...{ lent: null, lends: true, works: false, brings: false },
+    ...{ machine: null, lent: null, lends: true, works: false, brings: false },
     ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, tokenEnds: null, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
     routerText(
-      { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], ...more, standby: standby(change) },
+      { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], places: [], ...more, standby: standby(change) },
       NOW,
     );
 
@@ -539,6 +664,63 @@ describe("what it says of a standby", () => {
       [{ wrong: "it answers 500", stands }, "not known: its starter doesn't answer (it answers 500)"],
     ] as [Partial<StandbyView>, string][])
       expect(text(change).split("\n")[1]).toBe(`standby: ${said}`);
+  });
+
+  it("is on which machine, and what else is set up", () => {
+    const lines = (change: Partial<StandbyView> | null, places: RouterView["places"], made?: { version: string }) => {
+      const its = { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], places } as const;
+      const view: RouterView = { ...its, standby: change === null ? null : standby(change) } as never;
+      return routerText(view, NOW, made as never)
+        .split("\n")
+        .slice(1, -1);
+    };
+    const [phone, cloudflare] = [
+      { machine: "phone", inUse: true, isThere: true, why: null },
+      { machine: null, inUse: false, isThere: true, why: null },
+    ];
+    const starter = "starter: https://its.example, on phone, which answered 20 s ago";
+    const [ready, hears] = ["standby: ready, with Towerline 1.2.3", "hears: the pushes of web"];
+    expect(lines({ machine: "phone" }, [phone])).toEqual([ready, starter, hears]);
+    // The version of the one on Cloudflare is nothing of the one on a machine.
+    const old = { version: "0.1.0" };
+    expect(lines({ machine: "phone" }, [phone, cloudflare], old).join("\n")).not.toContain("0.1.0");
+    // With none in use there, something of it is there all the same.
+    const cut =
+      "one on Cloudflare was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
+    expect(lines({ machine: "phone" }, [phone], old)).toEqual([ready, starter, cut, hears]);
+    expect(lines(null, [{ ...phone, inUse: false, isThere: false }], old)).toEqual([
+      ...["standby on phone: it isn't there yet", cut],
+    ]);
+    expect(lines({ machine: "phone" }, [{ ...phone, why: "it left\n10.0.0.7" }, cloudflare])).toEqual([
+      ...[ready, starter, "on phone: it left?10.0.0.7"],
+      ...["also set up: one on Cloudflare, which `towerline router use cloudflare` changes over to", hears],
+    ]);
+    const asked = { ...phone, inUse: false, isThere: false };
+    expect(
+      lines({}, [
+        { ...cloudflare, inUse: true },
+        { ...asked, why: "it wasn't heard yet" },
+      ]),
+    ).toEqual([
+      ...[ready, "starter: https://its.example, which answered 20 s ago"],
+      ...["standby on phone: it isn't there yet: it wasn't heard yet", hears],
+    ]);
+    expect(
+      lines({}, [
+        { ...cloudflare, inUse: true },
+        { ...asked, isThere: true },
+      ]),
+    ).toContain("also set up: one on phone, which `towerline router use phone` changes over to");
+    // Asked for, and not there yet: there is no starter.
+    expect(lines(null, [asked])).toEqual(["standby on phone: it isn't there yet"]);
+    // An agent from before says neither which machine, nor where else.
+    const older = { ...standby(), machine: undefined };
+    const view = { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], standby: older } as never;
+    expect(routerText(view, NOW, { version: VERSION } as never)).not.toMatch(/undefined|phone|cut short/);
+    const day = 24 * 3600_000;
+    expect(lines({ machine: "phone", tokenEnds: NOW + day }, [phone]).at(-1)).toBe(
+      "its GitHub token ends in 24 h: renew it on phone",
+    );
   });
 
   it("is where its starter is, and which projects it doesn't hear", () => {

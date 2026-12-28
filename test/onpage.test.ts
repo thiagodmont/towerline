@@ -5,8 +5,9 @@ import { join } from "node:path";
 import type { RouterView, StandbyView } from "../src/beats.ts";
 import { sentKeys } from "../src/cloudflare/made.ts";
 import { type CloudflareView, OnPage } from "../src/cloudflare/onpage.ts";
-import { alone } from "../src/cloudflare/setup.ts";
+import { placesOf } from "../src/hosted.ts";
 import { paths } from "../src/paths.ts";
+import { alone } from "../src/standbychanges.ts";
 import { VERSION } from "../src/version.ts";
 import { Account } from "./fixtures/account.ts";
 import { until } from "./until.ts";
@@ -38,11 +39,12 @@ const secrets = () => worker()?.secrets ?? {};
 const sentLast = () => JSON.parse(worker()?.files["wrangler.json"] ?? "{}").vars?.SENT;
 
 const router = async (): Promise<RouterView> => {
-  const quiet = { heard: 1, wrong: null, stands: null, owes: false, prepared: null };
+  const quiet = { machine: null, heard: 1, wrong: null, stands: null, owes: false, prepared: null };
   const at = existsSync(p().starter) ? read(p().starter) : undefined;
   const prepared = standby.prepared && { version: VERSION, sent: sentLast(), ...standby.prepared };
   const there = at && { ...quiet, ...at, key: undefined, ...standby, ...(prepared && { prepared }) };
-  return { ...view, standby: there ?? null, keys: sentKeys(p().cloudflare) };
+  const places = placesOf(p().starter, undefined, () => undefined);
+  return { ...view, standby: there ?? null, keys: sentKeys(p().cloudflare), places };
 };
 
 beforeEach(() => {
@@ -54,7 +56,7 @@ beforeEach(() => {
     { project: "web", repo: WEB },
     { project: "api", repo: API },
   ];
-  view = { schema: 1, takes: true, standby: null, keys: null, hears, missing: [] };
+  view = { schema: 1, takes: true, standby: null, keys: null, hears, missing: [], places: [] };
   targets = ["instabox", "boat"];
   standby = { prepared: { why: null } };
   now = 1_800_000_000_000;

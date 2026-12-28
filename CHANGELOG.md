@@ -35,6 +35,11 @@ Each release's notes are its section here; the release workflow publishes them.
   On the dashboard you choose between the two under **Who routes** on the Router page, which says what changes first.
   `towerline ls`, the menu bar and the dashboard show what the standby runs meanwhile, and `status`, `logs`, `cancel` and `wait` work for it.
   [Let the standby route](https://towerline.dev/docs/guides/standby#let-the-standby-route-and-keep-working-here)
+- **Your standby can live on another machine of yours**, with no Cloudflare account: a small Linux server, a Mac in a drawer, a phone on its
+  charger. `towerline router add mini` has that machine host it, with nothing to do there and no key sent: it uses the sign-ins it has. It takes over
+  while this computer is away, gives everything back, and is handed your pushes or routes for good like the one on Cloudflare.
+  You can have both, and `towerline router use mini` or `use cloudflare` changes over.
+  [On a machine of yours](https://towerline.dev/docs/guides/standby#on-a-machine-of-yours)
 - **A standby is set up on the dashboard, without a terminal.** **Set up Cloudflare…** on the Router page has a field for the GitHub token and
   for each cloud's key, tries each as you save it, says what will be made and what Cloudflare charges for, and makes it. Later the same page lists
   its keys by their last 4 characters, puts another in the place of one, brings the standby up to date and removes it. The browser keeps no key.

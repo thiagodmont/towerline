@@ -8,6 +8,7 @@ import { paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { endPrograms, programsOf } from "./programs.ts";
 import { GITHUB } from "./routing.ts";
+import { keepsLost } from "./savedkeys.ts";
 import type { StandsFor } from "./standby.ts";
 import type { Host } from "./starter.ts";
 
@@ -33,6 +34,10 @@ export interface SignIns {
   github: string | undefined;
   /** Each cloud's key, by the variable that a standby looks for it in. */
   clouds: Record<string, string>;
+  /** The clouds whose key is saved there and can't be read now: a standby uses none of them, by another sign-in. */
+  lost?: readonly string[];
+  /** Which key of Celesto's a standby there has (`hashOfKey`): the one above, or its command line's own. */
+  celesto?: string;
 }
 
 export interface MachineHostOptions {
@@ -196,7 +201,8 @@ export class MachineHost implements Host {
   }
 
   async serve(): Promise<void> {
-    const { github, clouds } = await this.#o.signIns();
+    const { github, clouds, lost = [] } = await this.#o.signIns();
+    keepsLost(paths(this.home).keys, lost);
     const env = {
       ...{ ...agentEnv(this.home), TOWERLINE_NOTIFY: "0", ...clouds, ...this.#o.env },
       ...(github === undefined ? {} : { GH_TOKEN: github }),

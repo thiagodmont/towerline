@@ -48,6 +48,8 @@ describe("Towerline's folder", () => {
       home: "/d/home.json",
       standby: "/d/standby.json",
       starter: "/d/starter.json",
+      host: "/d/host.json",
+      hosting: "/d/hosting",
       told: "/d/told.json",
       back: "/d/back.json",
       cloudflare: "/d/cloudflare.json",

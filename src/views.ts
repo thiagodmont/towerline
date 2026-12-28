@@ -258,13 +258,13 @@ export interface LsBack {
   jobs: RecentJob[];
 }
 
-/** Which cloud a starter is on, by its address: nothing when that isn't known. */
-export const placeOf = (address: string | null): string | null =>
-  address !== null && new URL(address).hostname.endsWith(".workers.dev") ? "Cloudflare" : null;
+/** Where a standby is: the machine's name, or the cloud, as its starter's address says. Nothing when that isn't known. */
+export const placeOf = ({ address, machine }: Pick<StandbyView, "address" | "machine">): string | null =>
+  machine ?? (address !== null && new URL(address).hostname.endsWith(".workers.dev") ? "Cloudflare" : null);
 
 /** What there is to say in a line of the standby `of` this machine, as that is named. */
 export function lsStandby(standby: StandbyView, takes: boolean, short: number, of?: string): LsStandby {
-  const { address, paused, lent, brings, wrong, stands, prepared, tokenEnds } = standby;
+  const { paused, lent, brings, wrong, stands, prepared, tokenEnds } = standby;
   const [is, why]: [LsStandby["is"], string | null] =
     wrong !== null
       ? ["silent", wrong]
@@ -277,7 +277,7 @@ export function lsStandby(standby: StandbyView, takes: boolean, short: number, o
             : prepared.why !== null
               ? ["broken", prepared.why]
               : ["ready", null];
-  const on = placeOf(address);
+  const on = placeOf(standby);
   // What it said last of its jobs says nothing once it doesn't work.
   const there = { since: stands?.since ?? null, why, jobs: why === null ? (stands?.jobs ?? null) : null };
   // As its work comes here, it is as if this machine were back from being away.
@@ -306,10 +306,11 @@ export function jobsThere(jobs: LsStandby["jobs"]): string | undefined {
 /** How long before a standby's GitHub token ends it is said what to do. */
 export const TOKEN_SOON_MS = 14 * 24 * 3600_000;
 
-/** When its GitHub token ends, `left` ms from now, and what to do then. */
-export function tokenText(left: number): string {
-  const next = left < TOKEN_SOON_MS ? ": make another, and `towerline router add cloudflare` takes it" : "";
-  return `${left <= 0 ? "has ended" : `ends in ${ago(left)}`}${next}`;
+/** When its GitHub token ends, `left` ms from now, and what to do then. `machine`: the one that it is on, whose token it is. */
+export function tokenText(left: number, machine: string | null): string {
+  const again =
+    machine === null ? "make another, and `towerline router add cloudflare` takes it" : `renew it on ${machine}`;
+  return `${left <= 0 ? "has ended" : `ends in ${ago(left)}`}${left < TOKEN_SOON_MS ? `: ${again}` : ""}`;
 }
 
 /** A job that ended, as a menu shows it. */

@@ -3,11 +3,11 @@ import { endOf, unsaid } from "../keys.ts";
 import type { Paths } from "../paths.ts";
 import { CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
 import { keyProblem } from "../savedkeys.ts";
+import { alone } from "../standbychanges.ts";
 import type { System } from "../system.ts";
 import { VERSION } from "../version.ts";
 import { type Made, readMade } from "./made.ts";
 import {
-  alone,
   type Found,
   type Heard,
   type Here,
@@ -303,7 +303,7 @@ export class OnPage {
     const [given, heard] = [{ ...this.#given }, this.#heard ?? now];
     // One that was cut short is set up still.
     this.#begin(
-      now.standby === null ? "set-up" : "update",
+      now.places.some(({ machine }) => machine === null) ? "update" : "set-up",
       null,
       async (here) => {
         // As it is now, with nobody else changing it: something may have been made since the account was looked at.

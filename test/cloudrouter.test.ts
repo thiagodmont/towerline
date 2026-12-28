@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { lends } from "../src/beats.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import type { Ended, Job } from "../src/model.ts";
+import { lends } from "../src/starterfile.ts";
 import { realSystem } from "../src/system.ts";
 import { Pair } from "./fixtures/pair.ts";
 import type { Computer, Place } from "./fixtures/place.ts";
@@ -177,9 +177,11 @@ describe("a router whose standby routes for it", () => {
     const build = await until("its job on the cloud", () => place.cloud.started.find((job) => job.commit === next));
     place.cloud.end(build.id, passed("yes"));
     await until("it to have run there", () => named(pair.standbys[1], "ci/there")?.state === "passed");
+    // Another of its jobs may run still, and each is said a moment after its end.
+    const all = { build: "success", there: "success", ...OWN };
+    await until("both to be said", () => [commit, next].every((one) => Bun.deepEquals(place.last(one), all)));
     const { takes, standby } = await mac.router();
     expect([takes, standby?.lent, standby?.brings]).toEqual([false, 1, false]);
-    for (const one of [commit, next]) expect(place.last(one)).toEqual({ build: "success", there: "success", ...OWN });
     expect(await towerline(mac, "wait", "--commit", commit, "--timeout", "30s")).toContain("passed: 3 jobs");
   }, 120_000);
 

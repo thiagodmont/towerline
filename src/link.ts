@@ -5,6 +5,7 @@ import { hostPort, isAddress } from "./address.ts";
 import { fingerprintOf, trusting } from "./certificate.ts";
 import { type Code, MOST_ADDRESSES } from "./code.ts";
 import { findRouterAgain } from "./find.ts";
+import type { Hosting } from "./hosting.ts";
 import { labelsProblem, labelsText } from "./labels.ts";
 import type { Answer, Ask, GivenJob } from "./machine.ts";
 import { type About, keyHash, parseAbout } from "./machines.ts";
@@ -318,6 +319,7 @@ export class Link {
   readonly #say: (line: string) => void;
   readonly #kept: ((router: RouterFile) => void) | undefined;
   readonly #asksStandby: () => boolean;
+  readonly #hosting: Pick<Hosting, "said" | "wants"> | undefined;
   readonly #find: (keyHash: string, ports: readonly number[]) => Promise<string[]>;
   readonly #retryMs: number;
   readonly #work: LinkWork;
@@ -342,6 +344,8 @@ export class Link {
     find?: (keyHash: string, ports: readonly number[]) => Promise<string[]>;
     /** Whether this machine asks its router's standby for jobs too: then it hears of it, and else it forgets what it heard. */
     asksStandby?: () => boolean;
+    /** The standby that this machine hosts for its router, as that one wants it (`Hosting`). */
+    hosting?: Pick<Hosting, "said" | "wants">;
     retryMs?: number;
   }) {
     this.#router = options.router;
@@ -352,6 +356,7 @@ export class Link {
     this.#kept = options.kept;
     this.#find = options.find ?? findRouterAgain;
     this.#asksStandby = options.asksStandby ?? (() => false);
+    this.#hosting = options.hosting;
     this.#heardOf = options.router.standby?.id ?? "";
     if (options.router.paused === true) this.#state.paused = true;
     this.#retryMs = options.retryMs ?? 1000;
@@ -374,7 +379,8 @@ export class Link {
     const { connected, paused = false, lent = false } = this.#state;
     const heard = { labels: this.#heard, ...(connected ? { paused } : {}) };
     const standby = this.#asksStandby() ? { standby: this.#heardOf, lent } : {};
-    return JSON.stringify({ about: this.#about(), ...this.#work.ask(), ...heard, ...standby });
+    const hosts = this.#hosting === undefined ? {} : { hosts: this.#hosting.said ?? null };
+    return JSON.stringify({ about: this.#about(), ...this.#work.ask(), ...heard, ...standby, ...hosts });
   }
 
   async stop(): Promise<void> {
@@ -472,6 +478,13 @@ export class Link {
     return before?.id !== this.#router.standby?.id;
   }
 
+  /** Its router says for whom this machine is to host a standby, by the hash of that one's key; or for nobody. */
+  #hosts(said: unknown): void {
+    const hash = Object(said).hash as unknown;
+    if (said === null) this.#hosting?.wants(undefined);
+    else if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) this.#hosting?.wants(hash);
+  }
+
   /** One ask: why it failed, or nothing. `wait`: it may be held until there is a job. */
   async #ask(wait: boolean): Promise<string | undefined> {
     const timeout = AbortSignal.timeout(HOLD_MS + 10_000);
@@ -482,8 +495,13 @@ export class Link {
       const { address, addresses = [address] } = this.#router;
       if (!wait) this.#router.address = await this.#reach(addresses);
       const res = await ask(this.#router, "/next", { ...JSON.parse(held.said), wait }, signal, bearer(this.#router));
-      if (res.status === 401) return "it doesn't know this machine any more (removed there?): join it again";
+      if (res.status === 401) {
+        // Nobody could tell it that its standby isn't wanted any more.
+        this.#hosting?.wants(undefined);
+        return "it doesn't know this machine any more (removed there?): join it again";
+      }
       const {
+        host,
         router,
         job,
         mayPush,
@@ -494,6 +512,7 @@ export class Link {
         name: its,
         addresses: told,
       } = (await res.json()) as {
+        host?: unknown;
         name?: unknown;
         addresses?: unknown;
         router?: { name?: unknown; about?: unknown };
@@ -510,6 +529,7 @@ export class Link {
       }
       const name = String(router?.name);
       if (!this.#state.connected) this.#say(`connected to the router ${name}, at ${this.#router.address}`);
+      this.#hosts(host);
       const rests = paused === true;
       if (rests !== (this.#state.paused === true))
         this.#say(

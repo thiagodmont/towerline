@@ -161,7 +161,10 @@ Usage:
   towerline router add cloudflare                       set a standby up in your Cloudflare account: a second agent,
                                                         there while this machine is away, that runs what is pushed
                                                         meanwhile on your clouds (again: send it anew)
-  towerline router remove cloudflare                    delete it, once what it did is here
+  towerline router add <machine>                        have one of your machines host it instead: one that is
+                                                        always on, with its own sign-ins
+  towerline router use cloudflare|<machine>             with one set up on each, which of the two is in use
+  towerline router remove cloudflare|<machine>          delete the one there, once what it did is here
   towerline router keys                                 which keys it has there, by the end of each; \`keys
                                                         remove <cloud>\` deletes one
   towerline agent                                       run the agent here until stopped (the CLI starts it
@@ -314,14 +317,15 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
   const signIn = signInHome(paths(dir).boat);
   try {
     const agentOf = { env: sys.env, version: VERSION, dir };
-    // A standby has what its Worker gives it, and a folder that is lost whenever it stops.
-    const its = stands ? undefined : await savedIn(agentOf, sys.platform === "darwin" ? keychain(dir) : undefined);
+    // A standby has the keys that whatever hosts it gives it, or is told which can't be read, and saves none: its folder is lost.
+    const its = await savedIn(agentOf, sys.platform === "darwin" && !stands ? keychain(dir) : undefined);
     const clouds = cloudSettings(sys.env, dir);
-    const targets = await cloudTargets(sys.env, io, dir, { clouds, saving, keyOf: its?.keyOf });
+    const targets = await cloudTargets(sys.env, io, dir, { clouds, saving, keyOf: its.keyOf });
     running = startAgent({
       dir,
       targets,
-      keys: its?.keys,
+      keys: stands ? undefined : its.keys,
+      keyOf: its.keyOf,
       clouds,
       saving,
       self: sys.self,

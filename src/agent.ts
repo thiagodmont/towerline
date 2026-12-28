@@ -15,17 +15,7 @@ import {
   type ServiceName,
 } from "./api.ts";
 import { keepBack, readBack } from "./back.ts";
-import {
-  Beats,
-  type BeatsOptions,
-  heardOf,
-  lends,
-  pauses,
-  type RouterView,
-  readStarter,
-  standsForOf,
-  whyNotLent,
-} from "./beats.ts";
+import { Beats, type BeatsOptions, heardOf, type RouterView, standsForOf, whyNotLent } from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -42,9 +32,12 @@ import { aboutNow, type ConfigChanged, configView, joining, type Waiting } from 
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
 import { isCopy, keepWhere } from "./copy.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
+import { execWith } from "./exec.ts";
 import { HeardRepositories } from "./heard.ts";
 import { MIN_USUAL, USUAL_MS } from "./history.ts";
-import { withoutKeys } from "./keys.ts";
+import { Hosted, placesOf } from "./hosted.ts";
+import { Hosting, type HostingOptions } from "./hosting.ts";
+import { keysOf, type ProviderKey, withoutKeys } from "./keys.ts";
 import { labelList, labelsProblem } from "./labels.ts";
 import { saidIn } from "./link.ts";
 import { takeLock } from "./lock.ts";
@@ -70,11 +63,15 @@ import { KEY_NAMES, type Keys, type KeysHere, type KeyView, keyProblem, noneSave
 import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { commitFiles, readSettings, watchedBy } from "./settings.ts";
+import { signInsHere } from "./signins.ts";
 import { readStandsFor } from "./standby.ts";
+import { parseChange, StandbyChanges, type StandbyChangesOptions } from "./standbychanges.ts";
 import { StandbyJobs } from "./standbyjobs.ts";
 import { Reads, STANDBY_REPORT_MS, StandbyLink, type StandbyLinkOptions } from "./standbylink.ts";
 import { BETWEEN_MS, StandbyMachines, type StandbyMachinesOptions } from "./standbymachines.ts";
+import { lends, pauses, readStarter } from "./starterfile.ts";
 import { MoveRefused, type OpenRun, Store } from "./store.ts";
+import { Strangers } from "./strangers.ts";
 import { realSystem } from "./system.ts";
 import { type GivenBack, keepTold, readTold, setOf, takeBack as takeIn } from "./takeback.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
@@ -192,8 +189,12 @@ export interface AgentOptions {
   machineTimes?: Pick<MachineTargetOptions, "pushWaitMs" | "pushPollMs" | "takeMs" | "noTakerMs" | "lostMs">;
   /** How the dashboard's set-up of a standby on Cloudflare runs its programs, and what it asks, for tests. */
   cloudflare?: { exec?: OnPageOptions["sys"]["exec"] } & Pick<OnPageOptions, "options">;
-  /** The clock by which a router says that it is there, for tests. */
+  /** The clock by which a router says that it is there, and how often a change of its standby looks how it goes, for tests. */
   starterTimes?: Pick<BeatsOptions, "now" | "pace">;
+  changeTimes?: StandbyChangesOptions["options"];
+  /** Each cloud's key as it is now, for the standby that this machine hosts; and how that one is hosted, for tests. */
+  keyOf?: ((cloud: string) => ProviderKey) | undefined;
+  hosting?: Partial<HostingOptions>;
   /** How long a push's commit is waited for, and how often it is looked for. */
   pushTimes?: Pick<PushesOptions, "arrivesMs" | "lookMs">;
   /** Why it can make no container for a job now, or nothing when it can. */
@@ -313,6 +314,9 @@ export function startAgent({
   standbyTimes: { pace, ...standbyTimes } = {},
   pushTimes = {},
   starterTimes = {},
+  changeTimes,
+  keyOf = keysOf(env, dir),
+  hosting: hostingAs = {},
   cloudflare = {},
   sweepContainers = sweepHere,
   canContain = noContainersHere,
@@ -455,7 +459,7 @@ export function startAgent({
     let lookAtBranches = () => {};
     /** What there is to say of the branches it watches: nothing, until it watches any. */
     let routerView = async (_ask: boolean): Promise<RouterView> => ({
-      ...{ schema: 1, takes: standing?.takes !== false, standby: null, keys: null, hears: [], missing: [] },
+      ...{ schema: 1, takes: standing?.takes !== false, standby: null, keys: null, hears: [], missing: [], places: [] },
     });
     /** What was said of its standby lately, for its page. */
     const saidOfStandby: { at: number; line: string }[] = [];
@@ -466,6 +470,8 @@ export function startAgent({
     };
     /** Its standby on Cloudflare, as the dashboard sets it up and changes it. */
     let onPage: OnPage | undefined;
+    /** What changes which standby there is: only where there can be one. */
+    let changes: StandbyChanges | undefined;
     /** The same for a page, which asks each few seconds: the projects as they were last read. */
     let standbyPage = async (): Promise<RouterView | undefined> => undefined;
     const standing =
@@ -593,6 +599,17 @@ export function startAgent({
     });
     /** On a router: what asks its standby of the jobs there. */
     let standbyJobs: StandbyJobs | undefined;
+    // Which of its machines hosts its standby, on a router, and the one that this machine hosts for its own: none on a standby.
+    const isAgent = standsFor === undefined;
+    const hosted = isAgent ? new Hosted({ p, say: sayOfStandby, changed: () => beats?.soon() }) : undefined;
+    const hosting = isAgent
+      ? new Hosting({
+          ...{ folder: p.hosting, version: VERSION, self, say, strangers: new Strangers(say) },
+          signIns: () => signInsHere({ env, keyOf, say, exec: execWith(env.PATH) }),
+          changed: () => changed(),
+          ...hostingAs,
+        })
+      : undefined;
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
       paths: p,
@@ -611,6 +628,8 @@ export function startAgent({
       worker: (router, name) => works({ runs: p.runs, router, name }),
       asking: ({ name, ...its }) => asksOf(its, { name }),
       standby: () => (beats === undefined ? "unknown" : beats.there),
+      ...(hosted === undefined ? {} : { hosted }),
+      ...(hosting === undefined ? {} : { hosting }),
       addresses,
       // Its home address changed on the same network: as `config set listen` with the new one.
       follow: (listen) => configure({ listen }),
@@ -780,7 +799,7 @@ export function startAgent({
     const goIfEmpty = () => {
       if (leaving === undefined || stopping || isBusy() || pushes.busy || !queue.empty()) return;
       // A standby half set up, or half deleted, would be left so, and whoever is at its page not told why.
-      if (onPage?.busy === true) return;
+      if (onPage?.busy === true || changes?.busy === true) return;
       // Changed again since (the watcher hasn't looked yet): not into what may not run. The next look decides.
       if (leaving.why === "upgrade" && watch !== undefined && identity(watch.program) !== upgradeSeen) return;
       stopping = true;
@@ -1131,6 +1150,7 @@ export function startAgent({
           dashboard: openDashboard,
           configure,
           router: (ask) => routerView(ask),
+          changes: () => changes,
           network,
           addMachine,
           limitMachine,
@@ -1210,7 +1230,13 @@ export function startAgent({
         env,
         exec: realSystem().exec,
         idle: () =>
-          !stopping && leaving === undefined && !isBusy() && !pushes.busy && onPage?.busy !== true && queue.empty(),
+          !stopping &&
+          leaving === undefined &&
+          !isBusy() &&
+          !pushes.busy &&
+          onPage?.busy !== true &&
+          changes?.busy !== true &&
+          queue.empty(),
         changed: () => changed(),
         say,
         ...how,
@@ -1328,6 +1354,7 @@ export function startAgent({
           takeBack,
           onHolds: () => lookAtBranches(),
           settled: () => its.settled(),
+          nameOf: (id) => network.nameOf(id),
         });
         beats = said;
         const self = new ToldSelf(() => said.there);
@@ -1343,7 +1370,10 @@ export function startAgent({
             if (said.jobs === undefined || told === undefined) return { why: stands.why ?? "it isn't there yet" };
             return { told, since: stands.since, jobs: said.jobs };
           },
-          name: () => placeOf(said.view()?.address ?? null) ?? "standby",
+          name: () => {
+            const view = said.view();
+            return (view === null ? null : placeOf(view)) ?? "standby";
+          },
         });
         const asks: StandbyLink = asksOf(
           {
@@ -1363,15 +1393,23 @@ export function startAgent({
             ? undefined
             : lsStandby(view, said.takes, Object.keys(said.lacks).length, network.listedAs);
         };
-        const viewOf = (listed: Listed): RouterView => ({
-          ...{ schema: 1, takes: said.takes, standby: said.view(), keys: sentKeys(p.cloudflare) },
-          ...heardOf(listed, said.lacks),
-        });
+        const viewOf = (listed: Listed): RouterView => {
+          const standby = said.view();
+          // One on a machine was sent none: it has that machine's own.
+          const keys = standby?.machine == null ? sentKeys(p.cloudflare) : null;
+          const places = placesOf(p.starter, hosted?.state, (id) => network.nameOf(id));
+          return { schema: 1, takes: said.takes, standby, keys, places, ...heardOf(listed, said.lacks) };
+        };
         routerView = async (ask) => {
           if (ask) await said.asks();
           return viewOf(await its.list());
         };
         standbyPage = async () => viewOf(await its.lately());
+        changes = new StandbyChanges({
+          ...{ p, router: (ask) => routerView(ask), host: (name, on) => network.host(name, on) },
+          ...{ hosted: () => hosted?.state, nameOf: (id) => network.nameOf(id) },
+          ...(changeTimes === undefined ? {} : { options: changeTimes }),
+        });
         if (keys !== undefined)
           onPage = new OnPage({
             ...{ p, sys: { env, exec: cloudflare.exec ?? realSystem().exec }, options: cloudflare.options ?? {} },
@@ -1420,7 +1458,7 @@ export function startAgent({
         clearInterval(looksAtRouter);
         await upgrader?.stop(here);
         tidier.stop();
-        await onPage?.close();
+        await Promise.all([onPage?.close(), changes?.close()]);
         beats?.stop();
         watcher?.stop();
         load.stop();
@@ -1613,6 +1651,8 @@ interface Context {
   configure: (change: unknown) => Promise<ConfigChanged>;
   /** Whose what is pushed is, and how its standby is (`/v1/router`): once its starter was asked now, with `ask`. */
   router: (ask: boolean) => Promise<RouterView>;
+  /** What changes which standby there is (`/v1/router/standby`): only where there can be one. */
+  changes: () => StandbyChanges | undefined;
   /** The machines that share this queue (`/v1/machines`). */
   network: { view(): MachinesView } & Pick<
     Network,
@@ -1714,6 +1754,28 @@ const PUSHED = /^\/v1\/pushed(?:\/([A-Za-z0-9-]{1,64})(?:\/(log|cancel))?)?$/;
 const areWords = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((word) => typeof word === "string");
 
+/** Changes which standby this router has, and says how that goes: what is asked goes on after the answer, until it ended. */
+async function changeStandby(req: Request, changes: StandbyChanges | undefined): Promise<Response> {
+  if (changes === undefined) return json(409, { error: "this machine can have no standby" });
+  const said = (status: number) => json(status, { change: changes.view() });
+  if (req.method === "GET") return said(200);
+  if (req.method !== "POST") return notAllowed("GET, POST");
+  const value = await body(req);
+  const { what, since } = Object(value) as { what?: unknown; since?: unknown };
+  if (what === "stop") {
+    await changes.stop(typeof since === "number" ? since : undefined);
+    return said(200);
+  }
+  const asked = parseChange(value);
+  if (typeof asked === "string") return json(400, { error: asked });
+  try {
+    changes.begin(asked);
+    return said(202);
+  } catch (error) {
+    return json(409, { error: (error as Error).message });
+  }
+}
+
 async function route(req: Request, ctx: Context): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
@@ -1740,6 +1802,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     if (method !== "GET" && method !== "POST") return notAllowed("GET, POST");
     return json(200, await ctx.router(method === "POST"));
   }
+  if (path === "/v1/router/standby") return changeStandby(req, ctx.changes());
   if (path === "/v1/keys" && ctx.keys !== undefined)
     return method === "GET" ? json(200, ctx.keys.view()) : notAllowed("GET");
   const its = KEY.exec(path);
@@ -1820,9 +1883,13 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (machine !== null) {
     if (method !== "POST") return notAllowed("POST");
     const name = decodeURIComponent(machine[1] as string);
-    return ctx.network.remove(name)
-      ? json(200, ctx.network.view())
-      : json(404, { error: `no machine is called \`${name}\`` });
+    try {
+      return ctx.network.remove(name)
+        ? json(200, ctx.network.view())
+        : json(404, { error: `no machine is called \`${name}\`` });
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
   }
   const limited = LIMIT.exec(path);
   if (limited !== null) {

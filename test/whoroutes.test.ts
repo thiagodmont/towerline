@@ -128,6 +128,19 @@ describe("who routes, on the page", () => {
     expect(all.mac).toStartWith("Becomes one of its machines, with its 2 slots. What you start in a terminal,");
     expect(all.Cost).toContain('<a href="https://developers.cloudflare.com/');
     expect(says({ router: its() }, [{ ...mac, slots: 0 }]).mac).toStartWith("Has no slots, so it is given no job.");
+    // On another machine it costs nothing, sleeps as that one does, and is believed as whoever uses that one is.
+    const onPhone = { machine: "phone", address: "https://192.168.1.10:7433" };
+    const there = says({ router: its(onPhone) });
+    expect(there).not.toHaveProperty("Cost");
+    expect(there["Whom you trust"]).toStartWith(
+      "Whoever may use phone can then have mac run the jobs of your branches",
+    );
+    expect(read({ router: its(onPhone) }).slice(3, 5)).toEqual([
+      ...["phone", "It is another of your machines. mac is then one of the machines that it sends jobs to."],
+    ]);
+    expect(read({ router: its({ ...onPhone, lent: 1, works: true }, { takes: false }) }).join(" ")).toContain(
+      "It is another of your machines, and has the queue.",
+    );
     // What others charge isn't known.
     expect(says({ router: its({ address: "https://its.example" }) })).not.toHaveProperty("Cost");
     const queue = (running: number, queued: number) =>

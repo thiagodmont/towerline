@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { httpApi } from "../src/githubtoken.ts";
 import { MachineHost, type MachineHostOptions } from "../src/machinehost.ts";
 import { programsOf } from "../src/programs.ts";
+import { savedIn } from "../src/targets.ts";
 import { until } from "./until.ts";
 
 let root: string;
@@ -131,6 +132,26 @@ describe("a machine as a standby's host", () => {
     expect(programsOf(its.home)).toHaveLength(1);
     await Promise.all([its.stop(), its.stop()]);
     expect([programsOf(its.home), existsSync(its.home)]).toEqual([[], false]);
+  });
+
+  it("has it use no other sign-in for a cloud whose key is saved there and can't be read", async () => {
+    let lost: string[] = ["boat"];
+    const its = hosts({ signIns: async () => ({ github: "gho_x", clouds: {}, lost }) });
+    const env = { PATH: process.env.PATH };
+    const key = async (name: string) => {
+      await its.start("1.0.0");
+      await its.serve();
+      // As its agent reads them (`towerline agent`), with no Keychain.
+      const { keyOf } = await savedIn({ env, version: "1.0.0", dir: its.home });
+      return keyOf(name);
+    };
+    const [boat, instabox] = [await key("boat"), await key("instabox")];
+    expect(() => boat.value).toThrow("the key saved here can't be read: ");
+    expect(instabox.value).toBeUndefined();
+    // Read again as the next one starts.
+    lost = [];
+    expect((await key("boat")).value).toBeUndefined();
+    await its.stop();
   });
 
   it("says that one whose agent ended is over, and takes its folder away", async () => {
