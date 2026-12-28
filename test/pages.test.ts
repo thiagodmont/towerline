@@ -32,6 +32,7 @@ import {
 import type { PushedList } from "../src/pushed.ts";
 import { asJob } from "../src/pushed.ts";
 import type { KnownTarget } from "../src/routing.ts";
+import type { KeysView, KeyView } from "../src/savedkeys.ts";
 import { type Signal, type SignalsView, signalsView } from "../src/signals.ts";
 import { type LsTarget, lsStandby, lsView, statusView } from "../src/views.ts";
 import {
@@ -1188,7 +1189,70 @@ describe("the Router page", () => {
         ["Off", "1"],
       ],
     ]);
-    // A settings file that can't be read keeps nothing else from the page.
+  });
+
+  it("has a cloud's key saved, replaced and removed under its row, and shows its end alone", () => {
+    const keysOf = (its: Partial<KeyView> = {}, kept: KeysView["kept"] = "keychain"): KeysView => ({
+      ...{ schema: 1, kept },
+      keys: [
+        { name: "instabox", variable: "CI_INSTABOX_KEY", set: false, saved: { at: now, ends: "9e1c" }, on: false },
+        { name: "boat", variable: "CI_BOAT_KEY", set: false, saved: null, on: true, ...its },
+      ],
+    });
+    const saved = { at: now, ends: "7f3a" };
+    const part = (asked: Asked, targets: LsTarget[] = [own]) =>
+      page([mac], { clouds: cloudsOf(["boat"], [{ name: "boat" }]), keys: keysOf(), ...asked }, targets).split(
+        ' data-part="clouds"',
+      )[1] as string;
+    /** What is under Boat's row, as it is read. */
+    const under = (its: Partial<KeyView>, more: Asked = {}, targets?: LsTarget[]) => {
+      const html = part({ cloud: "boat", keys: keysOf(its), ...more }, targets);
+      return read(html, "<fieldset>", "</fieldset>").join(" ");
+    };
+    // Each that has a key has it to edit, on or off, but GitHub; none is a form until then.
+    const list = part({});
+    expect(list.match(/aria-label="Edit [^"]+"/g)).toEqual(['aria-label="Edit Instabox"', 'aria-label="Edit Boat"']);
+    expect(list).toContain('<span aria-hidden="true">•••• </span>9e1c</td>');
+    expect(list).not.toContain("<fieldset>");
+    // None saved: the field, whatever is asked of it. A browser is told to keep nothing of it, and that it isn't a password.
+    for (const change of [undefined, "replace", "remove"]) {
+      expect(under({}, { change })).toBe(
+        "Edit Boat Boat key Save Cancel A job must be able to run with it, or it isn't saved. It is kept in this Mac's Keychain, and this page never shows more than its last 4 characters.",
+      );
+    }
+    expect(part({ cloud: "boat" })).toContain('type="text" placeholder="Paste it here" autocomplete="off"');
+    expect(under({ set: true }, { keys: keysOf({ set: true }, "file") })).toContain(
+      "It is used instead of the one in CI_BOAT_KEY . It is kept in a file of this Mac that only you can read,",
+    );
+    // Saved: how it is, with what is done with it.
+    expect(under({ saved })).toBe(
+      "Edit Boat Key ends in •••• 7f3a ✓ Works. Saved [0 min], in this Mac's Keychain. Test Replace Remove Close",
+    );
+    expect(under({ saved: { at: now, ends: null } })).toStartWith("Edit Boat Key ✓ Works. Saved");
+    expect(under({ saved, unavailable: "no" })).toContain("7f3a Saved [0 min], in this Mac's Keychain. Test");
+    expect(under({ saved, on: false })).toContain("Keychain. It is used once Boat is on. Test");
+    expect(under({ saved: { at: null, ends: null, why: "`keys.json` is <odd>" } })).toContain(
+      "Key It can't be read: keys.json is &lt;odd&gt;. Test",
+    );
+    expect(under({ saved }, { change: "replace" })).toContain(
+      "It takes the place of the key that ends in 7f3a, once a job could run with it.",
+    );
+    // Removed: what is used then, and not while jobs run with it.
+    expect(under({ saved }, { change: "remove" })).toBe(
+      "Edit Boat Remove the Boat key that ends in 7f3a? Then no job runs there, unless its CLI is signed in on this Mac. The key itself goes on working until you end it at Boat. Remove it Keep it",
+    );
+    expect(under({ saved, set: true }, { change: "remove" })).toContain("Jobs there then use the one in CI_BOAT_KEY .");
+    const runs = (n: number) => under({ saved }, { change: "remove" }, [own, target("boat", n, 5)]);
+    expect(runs(1)).toEndWith("1 job runs there now with it: it can be removed once that one ends. Keep it");
+    expect(runs(2)).toEndWith("2 jobs run there now with it: it can be removed once they end. Keep it");
+    // Another one saved, or another thing asked, is another form: what was typed isn't kept for it.
+    const from = (asked: Asked) => / data-from="([^"]*)"/.exec(part({ cloud: "boat", ...asked }))?.[1];
+    expect([from({}), from({ keys: keysOf({ saved }) }), from({ change: "replace" })]).toEqual([
+      ...["boat  ", `boat  ${now}`, "boat replace "],
+    ]);
+  });
+
+  it("shows the rest when the settings file can't be read", () => {
     const wrong = page([mac], { clouds: { wrong: "`config.json` isn't <JSON>" } });
     expect(wrong).toContain('<p class="bad"><code>config.json</code> isn&#39;t &lt;JSON&gt;.</p>');
     expect(wrong).toContain("Routes now");

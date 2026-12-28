@@ -1772,7 +1772,7 @@ function keyPart(
     const now =
       saved !== null
         ? html`It takes the place of the key${ends}, once a job could run with it.`
-        : html`A job must be able to run with it, or it isn't saved. ${set ? html`It is used instead of the one in <code>${variable}</code>.` : ""}`;
+        : html`A job must be able to run with it, or it isn't saved.${set ? html` It is used instead of the one in <code>${variable}</code>.` : ""}`;
     return html`<label for="cloud-key">${cloud} key</label>
 <p class="do key"><input id="cloud-key" name="key" class="name secret" type="text" placeholder="Paste it here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="key-what key-said" data-first> <button class="b solid" name="save" aria-disabled="true">Save</button> <a class="b" href="${saved === null ? route(ROUTER) : back}">Cancel</a></p>
 <p class="quiet" id="key-what">${now} It is kept in ${where}, and this page never shows more than its last 4 characters.</p>`;
