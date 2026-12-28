@@ -104,7 +104,7 @@ Teammates without Instabox aren't affected: their machines skip it.
 | **Cost** | Nothing on the free plan. Pro is $20 a month, which includes $20 of use: $0.004 an hour for each vCPU, and $0.00225 for each GiB of memory. |
 | **System** | Linux on x64 (Debian). A `macos-*` job never goes there. |
 | **Tools** | [The versions your setup steps ask for](/docs/targets/cloud-jobs#the-tools-a-job-gets), since 0.30.0. Before, the box's own. |
-| **Shared folder** | On a paid plan, Instabox gives every box your workspace's [volume](https://instabox.sh/docs/machines/volume), at `/insta_volume`: a job can read and change what you keep there. Towerline puts nothing in it. The free plan has none. |
+| **Shared folder** | A job doesn't get it. On a paid plan, Instabox gives every box your workspace's [volume](https://instabox.sh/docs/machines/volume), at `/insta_volume`, and has no way to leave it out. Since 0.34.0, Towerline takes it off the box before anything of your commit is there, and Instabox's own program with it. A job doesn't run on a box where that fails, and its log says so. Before 0.34.0, a job could read and change what you keep there. |
 | **New boxes** | Instabox limits how many start per minute, hour and day (3, 50 and 100 on the free plan, 30, 200 and 500 on Pro). A job past that, or with no room, goes to its next target, or [waits](/docs/targets#when-a-target-cant-take-a-job) (since 0.30.0; before, it failed). |
 
 Prices and plans are Instabox's own, as read on 26 December 2026.

@@ -8,6 +8,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,6 +27,7 @@ import { gitWith } from "../src/checkout.ts";
 import {
   BOX_DIR,
   CANCEL_SCRIPT,
+  folderOff,
   InstaboxTarget,
   instaboxCli,
   instaboxPath,
@@ -174,6 +176,20 @@ describe("the instabox CLI", () => {
     await expect(fake({ create: { code: 1, out: "not json" } }).boxes.create("a", "j", "1h")).rejects.toThrow(
       "failed: exit 1",
     );
+  });
+
+  it("makes a box that never pauses on a paid plan", async () => {
+    const made = async (tier?: unknown) => {
+      const whoami = { code: 0, out: { org: { tier } } };
+      const { boxes, asked } = fake({ usage: { code: 0, out: {} }, whoami, create: { code: 0, out: { id: "m_1" } } });
+      await boxes.plan();
+      asked.length = 0;
+      await boxes.create("tl-j1", "j1", "3h");
+      return asked[0]?.join(" ").includes(" --auto-suspend 0 --delete-after 3h ");
+    };
+    expect([await made("pro"), await made("team")]).toEqual([true, true]);
+    // The free plan refuses that.
+    expect([await made("free"), await made()]).toEqual([false, false]);
   });
 
   it("tells a refusal, which made no box, from every other failure", async () => {
@@ -757,8 +773,10 @@ describe("the Instabox target", () => {
     expect(bundled).toEqual([`${request.repo} ${COMMIT} job/j1`]);
     expect(asked).toEqual(["create tl-j1 j1", `push m_1 ${BOX_DIR}`, `start m_1 bash ${BOX_DIR}/job.sh`]);
     const files = (boxes.get("m_1") as { files: Record<string, string> }).files;
-    expect(Object.keys(files).sort()).toEqual(["commit", "job.bundle", "job.sh", "repo", "spec.json", "version"]);
-    expect(files["job.sh"]).toBe(JOB_SCRIPT);
+    expect(Object.keys(files).sort()).toEqual([
+      ...["commit", "first.sh", "job.bundle", "job.sh", "repo", "spec.json", "version"],
+    ]);
+    expect([files["job.sh"], files["first.sh"]]).toEqual([JOB_SCRIPT, folderOff()]);
     expect(JSON.parse(files["spec.json"] as string)).toEqual({ ...steps.spec, result: `${BOX_DIR}/result.json` });
     expect([files.version, files.commit, files.repo]).toEqual(["1.2.3", COMMIT, request.repo as string]);
     const other = target();
@@ -1430,6 +1448,83 @@ describe("the Instabox target", () => {
   });
 });
 
+describe("what takes the shared folder off a box", () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "tl-folder-"));
+    for (const folder of ["bin", "proc", "usr/local/bin", "insta_volume", "stored"])
+      mkdirSync(join(root, folder), { recursive: true });
+    writeFileSync(join(root, "stored", "model"), "kept");
+    writeFileSync(join(root, "usr/local/bin/instabox"), "");
+    symlinkSync(join(root, "insta_volume"), join(root, "insta_drive"));
+    /** A command that does it to what is in this folder alone, never to this machine. */
+    const command = (name: string, does: string) =>
+      writeFileSync(join(root, "bin", name), `#!/bin/bash\ncd "${root}" || exit 1\n${does}\n`, { mode: 0o755 });
+    command(
+      "sudo",
+      `echo "$*" >> asked; [ "$1" = -n ] && [ ! -f refuses ] || exit 1; shift
+case "$1" in
+  rm | rmdir) case "\${@: -1}" in "${root}"/*) exec "/bin/$1" "\${@:2}" ;; esac ;;
+  umount) [ -f stuck ] || { grep -v " $3 " proc/mounts > left; mv left proc/mounts; } ;;
+  pkill) rm -f runs ;;
+esac`,
+    );
+    // What mounts it runs before the folder is there.
+    command("pgrep", `[ -f runs ] || exit 1\n[ ! -f late ] || { cat late >> proc/mounts; rm late; }`);
+  });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+  const disk = "/dev/vda / ext4 rw 0 0\n";
+  const folder = () => `volume:web ${join(root, "insta_volume")} fuse.volume rw,nosuid,nodev 0 0\n`;
+  const off = (mounts: string) => {
+    writeFileSync(join(root, "proc/mounts"), mounts);
+    const env = { PATH: `${join(root, "bin")}:/usr/bin:/bin` };
+    const done = Bun.spawnSync(["bash", "-c", folderOff(root)], { env });
+    const asked = readFileSync(join(root, "asked"), "utf8").trimEnd().split("\n");
+    const left = readFileSync(join(root, "proc/mounts"), "utf8");
+    return { code: done.exitCode, out: `${done.stdout}${done.stderr}`, asked, left };
+  };
+  const there = (path: string) => existsSync(join(root, path));
+
+  it("takes what mounts it first, then the folder, and never what is in it", () => {
+    writeFileSync(join(root, "runs"), "");
+    const { code, out, asked, left } = off(disk + folder());
+    expect([code, out, left]).toEqual([0, "", disk]);
+    expect(asked[0]).toBe(`-n rm -f ${join(root, "usr/local/bin/instabox")}`);
+    expect(asked[1]).toBe(`-n umount -l ${join(root, "insta_volume")}`);
+    expect(["usr/local/bin/instabox", "insta_drive", "insta_volume", "runs"].filter(there)).toEqual([]);
+    expect(readFileSync(join(root, "stored", "model"), "utf8")).toBe("kept");
+  });
+
+  it("takes one that comes while it looks, wherever it is", () => {
+    writeFileSync(join(root, "runs"), "");
+    writeFileSync(join(root, "late"), "volume:web /mnt/other fuse.volume rw 0 0\n");
+    const { code, asked, left } = off(disk);
+    expect([code, left]).toEqual([0, disk]);
+    expect(asked).toContain("-n umount -l /mnt/other");
+  });
+
+  it("leaves a box without one as it is", () => {
+    const { code, out, asked, left } = off(disk);
+    expect([code, out, left]).toEqual([0, "", disk]);
+    expect(asked.filter((what) => /umount|pkill/.test(what))).toEqual([]);
+  });
+
+  it("says why the job doesn't run on a box where it stays, and leaves what is there", () => {
+    const said =
+      "towerline: your workspace's shared folder couldn't be taken off this box, so the job doesn't run on it\n";
+    writeFileSync(join(root, "stuck"), "");
+    // It looks for some 10 s: no time passes here.
+    writeFileSync(join(root, "bin", "sleep"), "#!/bin/bash\n", { mode: 0o755 });
+    const stuck = off(disk + folder());
+    expect([stuck.code, stuck.out, stuck.left]).toEqual([1, said, disk + folder()]);
+    expect(there("insta_volume")).toBe(true);
+    // Nor on one where its user may not.
+    rmSync(join(root, "stuck"));
+    writeFileSync(join(root, "refuses"), "");
+    expect(off(disk + folder()).code).toBe(1);
+  });
+});
+
 describe("the script a box runs", () => {
   const git = gitWith(process.env);
   let dir: string;
@@ -1563,6 +1658,19 @@ echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0)
     expect(readdirSync(base).filter((name) => name.startsWith("log"))).toEqual([]);
     rmSync(base, { recursive: true });
     expect(sh(cutScript(base, 1_000))).toBe("");
+  });
+
+  it("runs what its provider's boxes need before its commit is there, and none of it where that fails", async () => {
+    writeFileSync(join(base, "first.sh"), 'echo "first: $(ls | grep -c "^job$") checkouts"\n');
+    await start().exited;
+    expect(log()).toContain("first: 0 checkouts\n");
+    expect(log()).toContain('"result":"success"');
+    rmSync(join(base, "job"), { recursive: true });
+    for (const name of ["done", "log", "result.json", "exit"]) rmSync(join(base, name));
+    writeFileSync(join(base, "first.sh"), "echo 'towerline: not here'; exit 7\n");
+    await start().exited;
+    expect(log()).toEndWith('towerline: not here\ntowerline-result: {"v":1,"exitCode":null}\n');
+    expect(existsSync(join(base, "job"))).toBe(false);
   });
 
   it("says the steps' exit code, and null when they never ran", async () => {
