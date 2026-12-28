@@ -26,7 +26,7 @@ towerline machines add
 
 It finds this machine's addresses, on your network and on Tailscale when that runs, starts listening there if it didn't yet, and prints a command with a code. To choose the other machine's name yourself, say it: `towerline machines add phone`.
 
-Or open the dashboard's Machines page (`towerline dashboard`) and choose **Add a machine**: it shows the same command, waits there, and has you type the number of a machine that joins by name. You can rename and remove your machines there too. Since 0.22.0.
+Or open the dashboard's Router page (`towerline dashboard router`; Machines before 0.33.0) and choose **Add a machine**: it shows the same command, waits there, and has you type the number of a machine that joins by name. You can rename and remove your machines there too. Since 0.22.0.
 
 </Step>
 <Step>
@@ -68,7 +68,7 @@ The code works once, and opens nothing after that. The first machine waits meanw
 
 ### Check that it's connected
 
-`towerline machines` lists them at any time, and so does the dashboard's Machines page:
+`towerline machines` lists them at any time, and so does the dashboard's Router page:
 
 ```text
 NAME        STATUS           SLOTS   NOW
@@ -115,7 +115,7 @@ Nothing changes in your projects when you add a machine. A job goes there when i
 Either way it runs a pushed commit: a job on your working tree with changes, or on a commit you haven't pushed, stays here, or fails when this machine doesn't have its labels. A push's own run (`--detach --report`, as in [the hook](/docs/add-to-your-project)) goes there as its commit arrives. In a terminal, a run's jobs take turns in your folder, so a set spreads when it runs in the background, as a push does (`--detach`).
 
 - **To keep a job on this machine**: `targets: [here]`.
-- **When it needs what only some of them have**, such as Chrome or a sign-in: give the job [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have), and say which machines have them with `towerline machines label`, or on the dashboard's Machines page (since 0.32.0).
+- **When it needs what only some of them have**, such as Chrome or a sign-in: give the job [`labels`](/docs/reference/towerline-yml#what-a-machine-must-have), and say which machines have them with `towerline machines label`, or on the dashboard's Router page (since 0.32.0).
 - **When the processor matters**: a job may ask for one, `runs-on: [linux, x64]`. Without it, a job for Linux may go to an ARM machine. On GitHub, `ubuntu-latest` is x64.
 - **A job isn't moved once it starts.** A slow machine with a free slot gets a job that this one would have run sooner after a short wait. Leave heavy jobs `[here]`, or give the slow machine no more than one slot.
 
@@ -275,7 +275,7 @@ towerline machines limit phone web api      # these two: it replaces the list
 towerline machines limit phone --off        # every project again
 ```
 
-Or on the dashboard's Machines page, click what it may run. While you add a machine there, choose it above the command: it is kept at each click.
+Or on the dashboard's Router page, click what it may run. While you add a machine there, choose it above the command: it is kept at each click.
 
 To limit one before its first job, add it so: `towerline machines add tablet --only web`. Give `--only` once for each project. Since 0.23.0.
 

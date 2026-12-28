@@ -493,7 +493,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
         // It asks for the page again then, and that is dealt with a moment after.
         await until("the answer", async () => ((await page.js("after")) as number) > 0);
         await Bun.sleep(200);
-        expect([await page.text(button), await page.value("input[name='labels']")]).toEqual(["Pause", "docker"]);
+        expect([await ticked(), await page.value("input[name='labels']")]).toEqual([true, "docker"]);
         await page.sees(deaf, ".standby");
         expect(starter.beats.at(-1)?.stand).toBe(true);
         // Nor on a page that a refresh put there, as its tab wasn't seen when it was gone to.

@@ -78,7 +78,7 @@ when it has room, and the question waits there until there is one.
 
 ### The machines, in one list
 
-`towerline machines` (and `--json`), and the dashboard's Machines page, from the same answer:
+`towerline machines` (and `--json`), and the dashboard's Router page, from the same answer:
 
 ```
 NAME        STATUS                     SLOTS   NOW
@@ -127,7 +127,7 @@ project it may not run.
   changes.
 - **A new job that only machines could run, and none may, is refused** as it is queued, with why. With `local` or a cloud
   among its targets it goes there.
-- **On the dashboard's Machines page** too: what each machine may run is a column, and opens the choice under its row, of
+- **On the dashboard's Router page** too: what each machine may run is a column, and opens the choice under its row, of
   the repositories jobs ran of here. While a machine is added the same choice comes first and is kept at each click, by the
   add's id, since the machine may join at any moment; one that joined meanwhile is limited itself. "Only these"
   with none ticked yet means no project at all, never all of them.
@@ -250,7 +250,7 @@ Each is a pull request. Nothing is released between 1 and 2: a setting the agent
 than none.
 
 1. Connecting: `listen`, the certificate, the `router` setting, and the machines in one list, in the CLI (`towerline
-   machines`, `add`, `remove`) and on the dashboard (the Machines page, and both settings on the Settings page).
+   machines`, `add`, `remove`) and on the dashboard (the Router page, and both settings on the Settings page).
 2. Jobs: the `machine` target, the runner's side, cancel, loss, limits.
 3. Seeing which machine ran a job: `ls`, a run's page and the queue on the dashboard, the status on the commit, the menu
    bar.

@@ -104,7 +104,7 @@ This asks the agent for the dashboard, prints its address, and opens it in your 
 
 | Option | What it does |
 | --- | --- |
-| A page's name, such as `machines` | Opens that page: `runs`, `queue`, `performance`, `signals`, `machines` or `settings`. Since 0.32.0. |
+| A page's name, such as `router` | Opens that page: `runs`, `queue`, `performance`, `signals`, `router` or `settings`. Since 0.32.0; the Router page was `machines` before 0.33.0, which still opens it. |
 | `--no-open` | Prints the address without opening the browser. |
 | `--no-start` | Starts no agent: with none, it says so and exits with 1. The menu bar's Open dashboard uses it. |
 
@@ -115,7 +115,12 @@ This asks the agent for the dashboard, prints its address, and opens it in your 
 - **Queue**: each target's slots as lanes over a stretch (1 hour to 7 days, 6 hours by default), with lanes for each of your machines under Local, each job on as many lanes as its weight takes (one of weight 0 on a lane beside this machine's slots, and on one lane anywhere else), colored by project and marked in red when it failed. Below them, how many jobs waited at once. Point at a job, or move to it with Tab, to read what it is.
 - **Performance**: each project's time, then each job's runs, failures, times and trend, the longest total first. Jobs with fewer than 5 passed runs are listed apart: too few to compare.
 - **Signals**: `towerline signals` as a page, the signal that cost the most time first, with its jobs and the runs it counts.
-- **Machines**: `towerline machines` as a page: every machine that shares this queue, which is the router and which are runners, and what each does. Since 0.18.0. On the router, it adds, renames and removes them, and approves one that joins by name: you type the number that machine shows (since 0.22.0). It also has [which projects each may run](/docs/targets/machine#limit-a-machine-to-some-projects), and changes that (since 0.23.0), and [the labels of each](/docs/reference/towerline-yml#what-a-machine-must-have), this one's too: before you take one away, it says which waiting jobs could run nowhere without it (since 0.32.0). A machine that may push is still added in a terminal (`towerline machines add --may-push`). Since 0.32.0, it has this machine's [standby](/docs/reference/cli#router) too: how it is, which projects' pushes it hears and why not the others', and a button that pauses it or has it take over again.
+- **Router**: who sends your jobs where. Before 0.33.0 it was the Machines page, with your machines and the standby only.
+  - A picture first: your projects, the machine that routes, its [standby](/docs/guides/standby) beside it, and a line for each of your machines and clouds with how much of it is in use. The yellow station is the one that has your pushes. A dotted line gets no job now, and the words above it say why: it is offline, say, or needs an upgrade.
+  - **Who routes** says which machine has the queue. With a standby, a box there has it take over while this machine is away, or not: what `towerline router pause` and `resume` do.
+  - **The standby**: how it is, which projects' pushes it hears and why not the others', and for an hour what it did last.
+  - **Your machines**: every machine that shares this queue, and what each does. On the router you add, rename and remove them, and approve one that joins by name: you type the number that machine shows. You choose [which projects each may run](/docs/targets/machine#limit-a-machine-to-some-projects), and [the labels of each](/docs/reference/towerline-yml#what-a-machine-must-have), this one's too: before you take one away, it says which waiting jobs could run nowhere without it. A machine that may push is still added in a terminal (`towerline machines add --may-push`).
+  - **Your clouds**: whether each is ready and why not, how many of its jobs run and how many can, and the variable its key is in. You change them on the Settings page.
 - **Settings**: this machine's role and slots, its cloud targets and the variables their keys are in, to see and to change. New slots are taken at once. For the rest, the page gives you the command that restarts the agent; the dashboard closes with it, so open it again after. Since 0.15.0.
 
 A push shows how its jobs went in one row. Runs of uncommitted changes have a row of their own. It starts folded when they all passed, and open when one failed, was lost or was slow. What you open or fold stays so.

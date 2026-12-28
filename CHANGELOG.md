@@ -2,6 +2,14 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **The dashboard's Machines page is now its Router page**, and shows who sends your jobs where in one picture: your projects, this
+  machine or the one that is its router, your standby beside it, and a line for each of your machines and clouds, dotted while it
+  gets no job. Below it are who routes and whether your standby takes over, the standby itself with what it did last, your
+  machines with all that the page could do before, and your clouds: how each is, how many of its jobs run, and where its key is.
+  `towerline dashboard router` opens it, and `machines` still does.
+
 ## 0.32.1
 
 A standby takes your pushes sooner while a Mac sleeps with its lid closed, and setting one up says more.
