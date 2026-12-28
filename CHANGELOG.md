@@ -31,6 +31,7 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Cloudflare can be your router, and this computer one of its machines.** `towerline router hand-over --keep-working` gives the standby
   every new push, for as long as you like, and this computer goes on running its own jobs, which the standby gives it. It works out
   itself what it runs, from the branch's newest commit. `take-back` makes this computer the router again, with nothing to move.
+  `towerline ls`, the menu bar and the dashboard show what the standby runs meanwhile, and `status`, `logs`, `cancel` and `wait` work for it.
   [Let the standby route](https://towerline.dev/docs/guides/standby#let-the-standby-route-and-keep-working-here)
 - **A standby is set up on the dashboard, without a terminal.** **Set up Cloudflare…** on the Router page has a field for the GitHub token and
   for each cloud's key, tries each as you save it, says what will be made and what it costs, and makes it. Later the same page lists

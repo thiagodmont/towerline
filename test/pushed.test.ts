@@ -158,7 +158,7 @@ describe("what a router says of the jobs pushed to it", () => {
     } as never);
     const bare = asJob({
       ...job,
-      ...{ commit: null, branch: null, repo: null, pr: null, target: "local", log: "https://ci/1" },
+      ...{ commit: null, branch: null, repo: null, pr: null, target: "local", machine: null, log: "https://ci/1" },
       ...{ why: "stopped", replacedBy: OTHER },
     });
     expect(bare).toMatchObject({ log: "https://ci/1", why: "stopped", replacedBy: OTHER });

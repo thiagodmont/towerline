@@ -2,7 +2,9 @@ import { type GivenJob, parseAsk, parseReport, type RunnersWork } from "./machin
 import { type About, type MachineView, parseAbout } from "./machines.ts";
 import type { Placed } from "./model.ts";
 import { type AskedJob, arePlain, type Needs } from "./ownjob.ts";
+import type { PushedAsk } from "./pushed.ts";
 import { isObject, machinesAway, type StandsFor } from "./standby.ts";
+import { carried, parsePushedAsk } from "./standbyjobs.ts";
 import { VERSION } from "./version.ts";
 
 /*
@@ -99,20 +101,28 @@ export class StandbyMachines {
 
   /**
    * What a machine asked by way of the starter, which says which it is. `workOf`: what gives the router itself its jobs, or the
-   * others theirs. Throws, saying why, when it isn't what one asks.
+   * others theirs. `pushed`: what the router is told of the jobs here. Throws, saying why, when it isn't what one asks.
    */
   async hear(
     value: unknown,
     workOf: (isRouter: boolean) => Pick<RunnersWork, "next" | "report">,
     over: AbortSignal,
+    pushed?: (asked: PushedAsk) => Promise<Response>,
   ): Promise<object> {
     const { machine, asked } = Object(value) as Record<string, unknown>;
     const name = this.#names.get(String(machine));
     if (name === undefined || typeof asked !== "string") throw new Error("no machine of its router's asks so");
-    const work = workOf(machine === this.#o.standsFor.router.asks);
+    const isRouter = machine === this.#o.standsFor.router.asks;
+    const work = workOf(isRouter);
     const said: unknown = JSON.parse(asked);
     if (!isObject(said)) throw new Error("a machine says an object");
     const { ask, id } = said;
+    // What all of the jobs here are is its router's to know, and no other machine's.
+    if (ask === "pushed" && isRouter && pushed !== undefined) {
+      const its = parsePushedAsk(said);
+      if (its === undefined) throw new Error("its router asks of all jobs, or of one");
+      return carried(await pushed(its));
+    }
     if (ask === "report") {
       const report = parseReport(said);
       if (typeof report === "string" || typeof id !== "string") throw new Error(`a report isn't one: ${report}`);

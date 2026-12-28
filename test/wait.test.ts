@@ -446,6 +446,16 @@ describe("towerline wait", () => {
       expect(nothing.err).toEndWith(
         `the router mac took the push of ${sha.slice(0, 12)} and ran no job: its agent's log says why\n`,
       );
+      // The standby has the pushes, and may take one later than a router would.
+      answer = (path) => Response.json(path === "/v1/pushed" ? { pushed: there } : { ...own, standby: true });
+      const began = performance.now();
+      const later = await waiting({ firstMs: 500 }).done;
+      expect(later.code).toBe(3);
+      expect(later.err).toEndWith(
+        `no job of ${sha.slice(0, 12)} came within 1 s: is it pushed, and does a hook or \`watch:\` run its jobs?\n`,
+      );
+      expect(performance.now() - began).toBeGreaterThan(990);
+      answer = (path) => Response.json(path === "/v1/pushed" ? { pushed: there } : own);
       // Another router than the one it was pushed to; and one that may not be asked any more.
       there = { ...none, router: "nas" };
       expect((await waiting().done).err).toEndWith(`run \`towerline wait --commit ${sha}\` on mac\n`);

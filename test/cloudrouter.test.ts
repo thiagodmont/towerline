@@ -76,6 +76,13 @@ const log = (job: Job | undefined) => (job?.log == null || !existsSync(job.log) 
 const OWN = { "towerline/own/check": "success" };
 const opens = (which = "") => writeFileSync(`${gate}${which}`, "");
 
+/** How a command ended, when that isn't as it should be. */
+async function code(computer: Computer, ...args: string[]): Promise<[number, string]> {
+  let out = "";
+  const sys = { ...realSystem(), env: { TOWERLINE_HOME: computer.p.dir }, terminal: () => false };
+  return [await cli(args, { out: (t) => (out += t), err: (t) => (out += t) }, sys), out];
+}
+
 /** The router, which hears its project and has a standby that is ready. */
 async function ready(): Promise<Computer> {
   const head = place.push(files(gate));
@@ -123,6 +130,52 @@ describe("a router whose standby routes for it", () => {
     ]);
     // All of the commit is this machine's to say, though its standby gave it one of the jobs.
     expect(await towerline(mac, "wait", "--commit", commit, "--timeout", "30s")).toContain("passed: 3 jobs");
+  }, 120_000);
+
+  it("shows what goes on there as it does its own, with the logs, and ends it", async () => {
+    const mac = await ready();
+    expect(await towerline(mac, "ls")).not.toContain("pushed from here");
+    await towerline(mac, "router", "hand-over", "--keep-working");
+    await until("the pushes to be the standby's", () => pair.standbys.length === 1);
+    const commit = place.push({ "x.txt": "1" });
+    place.cloud.end((await place.started("ci/build")).id, passed("yes"));
+    // The list is asked for now and then: once all is as it stays for a while.
+    await until("the rest to have ended", () =>
+      ["own/check", "ci/build"].every((name) => named(pair.standbys[0], name)?.state === "passed"),
+    );
+    const lines = async () => (await towerline(mac, "ls")).split("\n");
+    const has = (line: RegExp) => async () => (await lines()).some((one) => line.test(one));
+    await until("it to be listed", has(/^ {2}running {2}web › ci\/there +j\w+ {2}for \d+ s on mac {2}main$/));
+    expect(await lines()).toContain("pushed from here, on the router standby");
+    const { pushed } = JSON.parse(await towerline(mac, "ls", "--json"));
+    expect(pushed.jobs.map((job: { name: string; state: string }) => [job.name, job.state]).sort()).toEqual([
+      ["ci/build", "passed"],
+      ["ci/there", "running"],
+      ["own/check", "passed"],
+    ]);
+    const { id } = named(pair.standbys[0], "ci/there") as Job;
+    const status = await towerline(mac, "status", id);
+    for (const line of [/^router +standby, which runs what is pushed from here$/m, /^started +\d+ s ago, on mac$/m])
+      expect(status).toMatch(line);
+    await until("its log to be there", async () =>
+      (await towerline(mac, "logs", id)).includes(`at ${commit}, for local`),
+    );
+    expect(await towerline(mac, "logs", (named(pair.standbys[0], "own/check") as Job).id)).toContain(
+      `checked ${commit}`,
+    );
+    expect(await code(mac, "logs", `${id.slice(0, -4)}none`)).toEqual([EXIT.error, expect.stringContaining("no job")]);
+
+    expect(await towerline(mac, "cancel", id)).toContain(`canceled ${id}`);
+    await until("it to have ended here", () => named(mac, "ci/there")?.state === "canceled");
+    expect(place.last(commit)).toEqual({ build: "success", there: "error", ...OWN });
+    // Everything of that commit has ended there: that is known here, with nothing taken back.
+    const [ended, said] = await code(mac, "wait", "--commit", commit, "--timeout", "60s");
+    expect(ended).toBe(EXIT.error);
+    expect(said).toMatch(/^canceled +web › ci\/there/m);
+    expect(said).toContain(`rerun --failed --commit ${commit}\` once its work is back here`);
+    const [no, why] = await code(mac, "rerun", "--failed", "--commit", commit);
+    expect([no, why.includes("none of its jobs is here")]).toEqual([EXIT.error, true]);
+    expect((await mac.router()).takes).toBe(false);
   }, 120_000);
 
   it("is given nothing until its user says that it goes on running jobs, and its own jobs hold the same locks", async () => {

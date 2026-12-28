@@ -1,3 +1,4 @@
+import { ONCE_BACK } from "./again.ts";
 import type { CommitHere } from "./api.ts";
 import { gitWith } from "./checkout.ts";
 import { EXIT, type Io } from "./cli.ts";
@@ -269,6 +270,8 @@ export async function wait(
   /** The jobs it has, and whether one of the commit's never ran there. */
   let idsThere = new Set<string>();
   let neverThere = false;
+  /** That router is this machine's standby: what it ran comes here, and nobody types there. */
+  let isStandby = false;
   /** Ends it: with the jobs' result, or with why it can't be said. */
   const end = (why?: string): number => {
     const view = waitView(commit, now, why, router);
@@ -285,8 +288,8 @@ export async function wait(
         else {
           for (const job of own) say(`\`towerline rerun ${job.id}\` runs ${title(job)} again, which ran here`);
           if (view.jobs.some((job) => idsThere.has(job.id) && job.state !== "passed" && !job.allowed) || neverThere) {
-            const on = `on ${printable(router)}, in the repository`;
-            say(`\`towerline rerun --failed --commit ${commit}\` ${on}, runs those that didn't pass again`);
+            const on = isStandby ? ONCE_BACK : `on ${printable(router)}, in the repository,`;
+            say(`\`towerline rerun --failed --commit ${commit}\` ${on} runs those that didn't pass again`);
           }
         }
       }
@@ -331,6 +334,7 @@ export async function wait(
     if (here !== undefined) {
       if (startedAt !== undefined && startedAt !== here.startedAt) say("the agent started again: going on");
       startedAt = here.startedAt;
+      isStandby = here.standby === true;
       away = undefined;
       if (here.router !== null && there === undefined) {
         now = commitNow(here);
@@ -381,14 +385,16 @@ export async function wait(
       const none = now.jobs.length + now.neverRan.length === 0;
       // What this machine ran of the commit says nothing of a push that its router ran nothing of.
       if (now.over && now.came && !nothingThere) return end();
-      if (now.over && Date.now() - began >= firstMs) {
-        if (nothingThere) {
+      // A standby lets a push lie for a moment, in case a hook runs it here, and is looked at now and then only.
+      const patience = isStandby ? 2 * firstMs : firstMs;
+      if (now.over && Date.now() - began >= patience) {
+        if (nothingThere && !isStandby) {
           return end(
             `the router ${printable(`${router}`)} took the push of ${short} and ran no job: its agent's log says why`,
           );
         }
         return end(
-          `no job of ${short} came within ${duration(firstMs)}: is it pushed, and does a hook or \`watch:\` run its jobs?`,
+          `no job of ${short} came within ${duration(patience)}: is it pushed, and does a hook or \`watch:\` run its jobs?`,
         );
       }
       const left = now.jobs.filter((job) => !FINAL.has(job.state));

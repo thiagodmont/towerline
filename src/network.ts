@@ -37,6 +37,7 @@ import type { Push } from "./pushes.ts";
 import { shownRepository } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
+import type { StandbyJobs } from "./standbyjobs.ts";
 import type { StandbyLink, StandbyLinkOptions, StandbyState } from "./standbylink.ts";
 import { Strangers } from "./strangers.ts";
 import { tailscaleName } from "./tailnames.ts";
@@ -187,6 +188,7 @@ export class Network {
   #asked: { at: number; nth: number; link: unknown; answer: Promise<PushedThere | undefined> } | undefined;
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
   readonly #standby: () => There;
+  readonly #ofStandby: StandbyJobs["ask"] | undefined;
   readonly #asking: (its: AsksStandby) => StandbyLink;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
@@ -238,6 +240,8 @@ export class Network {
     pushed: PushedJobs;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
     asking: (its: AsksStandby) => StandbyLink;
+    /** What asks this router's standby of the jobs that it has, as a machine asks its router of what it pushed. */
+    ofStandby?: StandbyJobs["ask"];
     /** This router's standby, for those of its machines that ask that one too: none, or one that is paused, is nothing. */
     standby?: () => There;
     /** Where others may reach this machine (`ownAddresses`). */
@@ -268,6 +272,7 @@ export class Network {
       worker,
       asking,
       standby,
+      ofStandby,
       addresses,
       onTailscale,
       gateway,
@@ -287,6 +292,7 @@ export class Network {
     this.#pushed = pushed;
     this.#worker = worker;
     this.#standby = standby ?? (() => undefined);
+    this.#ofStandby = ofStandby;
     this.#asking = asking;
     this.#addresses = addresses ?? ownAddresses;
     this.#onTailscale = onTailscale ?? ((address) => tailscaleName(address));
@@ -440,7 +446,7 @@ export class Network {
 
   /**
    * Asks its router about the jobs pushed from here: its name, with its answer or why it can't be asked. Nothing on a
-   * machine that has none, or that may not push.
+   * machine that may not push. One that is the router itself asks its standby, while one stands in for it.
    */
   async askPushed(
     path: string,
@@ -449,7 +455,8 @@ export class Network {
   ): Promise<({ router: string } & ({ res: Response } | { why: string })) | undefined> {
     const joined = this.#link;
     const { connected, why, mayPush = joined?.router.mayPush } = joined?.link.state ?? { connected: false };
-    if (joined === undefined || mayPush !== true) return undefined;
+    if (joined === undefined) return this.#ofStandby?.(path, body as object, ms);
+    if (mayPush !== true) return undefined;
     const router = this.routerName() as string;
     // One that isn't there isn't waited for.
     if (!connected) return { router, why: `not connected: ${why}` };

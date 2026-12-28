@@ -4,7 +4,8 @@ import type { RunToCome } from "./coming.ts";
 import { logPart } from "./dashboard.ts";
 import { type Job, type JobState, STATES } from "./model.ts";
 import type { Queue } from "./queue.ts";
-import { MACHINE, machineOf } from "./routing.ts";
+import { machineOf } from "./routing.ts";
+import { MoveRefused } from "./store.ts";
 
 /*
  * What a machine may ask its router about the jobs it pushed (docs/plan/machines.md › The jobs pushed from a runner):
@@ -69,23 +70,29 @@ export interface PushedCommit {
   fetching: boolean;
 }
 
-/** Which jobs are a machine's to ask about: those it pushed (`by`), of the repositories it may run now. */
-export interface Pusher {
-  by: string;
+/** Which jobs whoever asks may hear of: those that it pushed (`by`), of the repositories it may run now. */
+export interface Asker {
+  /** Nothing for the router of a standby: all that this one runs is for it (docs/plan/cloud-router.md › Seen from the computer). */
+  by: string | undefined;
   may: (repo: string | undefined) => boolean;
 }
+/** A machine that may push. */
+export interface Pusher extends Asker {
+  by: string;
+}
+export const ITS_ROUTER: Asker = { by: undefined, may: () => true };
 
 /** How many jobs that ended a list has, and among how many of the asker's they are looked for (its limit may leave some out). */
 const ENDED = 5;
 const LOOKED_AT = 50;
 
 export interface PushedOptions {
-  queue: Pick<Queue, "list" | "recentOf" | "get" | "cancel" | "history">;
+  queue: Pick<Queue, "list" | "recent" | "recentOf" | "get" | "cancel" | "history">;
   /** The folder of the logs: nothing else is read (`logPart`). */
   logs: string;
   /** The runs connected now, with the jobs they are still to queue. */
   runs: () => readonly RunToCome[];
-  waiting: (who: Pusher) => PushWaiting[];
+  waiting: (who: Asker) => PushWaiting[];
   /** The usual time of each of these jobs that has one, by id. */
   usual: (jobs: readonly Job[]) => Readonly<Record<string, number>>;
   /** What there is of a commit, whoever's it is. */
@@ -100,11 +107,10 @@ export class PushedJobs {
     this.#o = options;
   }
 
-  list(who: Pusher): PushedList {
+  list(who: Asker): PushedList {
     const { queue, usual, runs, waiting } = this.#o;
     const going = queue.list("running", "queued").filter((job) => isTheirs(job, who));
-    const ended = queue
-      .recentOf(who.by, LOOKED_AT)
+    const ended = (who.by === undefined ? queue.recent(LOOKED_AT) : queue.recentOf(who.by, LOOKED_AT))
       .filter((job) => isTheirs(job, who))
       .slice(0, ENDED);
     const times = usual(going);
@@ -120,7 +126,7 @@ export class PushedJobs {
   }
 
   /** What there is of a commit that the asker pushed: its own jobs and runs alone, as in `list`. */
-  commit(who: Pusher, commit: string): PushedCommit {
+  commit(who: Asker, commit: string): PushedCommit {
     const { jobs, runs } = this.#o.commit(commit);
     return {
       now: Date.now(),
@@ -135,7 +141,7 @@ export class PushedJobs {
   }
 
   /** The job this names, by its id or the start of it, among the asker's own: none, or several. */
-  find(who: Pusher, ref: string): PushedJob | "none" | "several" {
+  find(who: Asker, ref: string): PushedJob | "none" | "several" {
     const exact = this.#theirs(who, ref);
     const found =
       exact === undefined
@@ -146,7 +152,7 @@ export class PushedJobs {
   }
 
   /** A part of a job's log, from this byte (`logPart`); nothing when it isn't theirs, or the router keeps none. */
-  log(who: Pusher, id: string, from: number): Response | undefined {
+  log(who: Asker, id: string, from: number): Response | undefined {
     const { queue, logs } = this.#o;
     if (this.#theirs(who, id) === undefined) return undefined;
     const part = logPart({ queue, logs }, id, String(from));
@@ -154,26 +160,69 @@ export class PushedJobs {
     return part.ok ? part : undefined;
   }
 
-  async cancel(who: Pusher, id: string): Promise<PushedJob | undefined> {
+  async cancel(who: Asker, id: string): Promise<PushedJob | undefined> {
     if (this.#theirs(who, id) === undefined) return undefined;
     return this.#told(who, await this.#o.queue.cancel(id));
   }
 
-  #told(who: Pusher, job: Job, usualMs?: number): PushedJob {
+  #told(who: Asker, job: Job, usualMs?: number): PushedJob {
     const { replacedBy } = job;
     // Another's job replaced it: its id isn't the asker's to know.
     const its = replacedBy !== undefined && this.#theirs(who, replacedBy) !== undefined;
     return { ...told(job, usualMs), replacedBy: its ? replacedBy : null };
   }
 
-  #theirs(who: Pusher, id: string): Job | undefined {
+  #theirs(who: Asker, id: string): Job | undefined {
     const job = this.#o.queue.get(id);
     return job !== undefined && isTheirs(job, who) ? job : undefined;
   }
 }
 
-const isTheirs = ({ pushedBy, repo }: Pick<Job, "pushedBy" | "repo">, { by, may }: Pusher): boolean =>
-  pushedBy !== undefined && pushedBy === by && may(repo);
+const isTheirs = ({ pushedBy, repo }: Pick<Job, "pushedBy" | "repo">, { by, may }: Asker): boolean =>
+  (by === undefined || pushedBy === by) && may(repo);
+
+/** What is asked: all of it, or of one commit; a job (`ref`), a part of its log, or its end. */
+export interface PushedAsk {
+  ref?: string | undefined;
+  what?: string | undefined;
+  from?: unknown;
+  commit?: unknown;
+}
+
+/** Answers what a machine asks of what it pushed. A job that isn't its own is one there isn't, as far as it is told. */
+export async function answerPushed(
+  pushed: PushedJobs,
+  who: Asker,
+  { ref, what, from = 0, commit }: PushedAsk,
+  canceled: (job: PushedJob) => void,
+): Promise<Response> {
+  const says = (status: number, body: object) => Response.json(body, { status });
+  if (ref === undefined) {
+    if (commit === undefined) return says(200, pushed.list(who));
+    if (typeof commit !== "string") return says(400, { error: "`commit` is a commit's full id" });
+    return says(200, pushed.commit(who, commit));
+  }
+  const none = () => says(404, { error: "no such job" });
+  if (what === "log") {
+    if (!Number.isSafeInteger(from) || (from as number) < 0) return says(400, { error: "`from` is a byte, from 0" });
+    return pushed.log(who, ref, from as number) ?? none();
+  }
+  if (what === "cancel") {
+    try {
+      const job = await pushed.cancel(who, ref);
+      if (job === undefined) return none();
+      canceled(job);
+      return says(200, { job });
+    } catch (error) {
+      // It ended already.
+      if (error instanceof MoveRefused) return says(409, { error: error.message });
+      throw error;
+    }
+  }
+  const job = pushed.find(who, ref);
+  if (job === "several") return says(409, { error: "several jobs' ids start so" });
+  return job === "none" ? none() : says(200, { job });
+}
 
 /** What a target said, without the router's folders: a file system's error names them. A URL stays. */
 export const withoutPaths = (why: string): string =>
@@ -310,7 +359,8 @@ export function asJob({ machine, log, why, ...job }: PushedJob): Job {
     ...(pr === null ? {} : { pr }),
     ...(replacedBy === null ? {} : { replacedBy }),
     ...(why === null ? {} : { why }),
-    ...(machine === null || job.target !== MACHINE ? {} : { remote: { id: machine } }),
+    // Of a standby's, `local` is its router: another than the one that is asked.
+    ...(machine === null ? {} : { remote: { id: machine } }),
     log: typeof log === "string" ? log : null,
   };
 }
