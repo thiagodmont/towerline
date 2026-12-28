@@ -199,8 +199,8 @@ describe("Celesto's computers", () => {
   });
 
   it("run as many at once as its plan says, and the trial's 10 when that isn't known", async () => {
-    const plan = (body: unknown, status = 200) =>
-      celesto({ "GET /billing/usage-overview": { status, body } }).boxes.plan();
+    const plan = async (body: unknown, status = 200) =>
+      (await celesto({ "GET /billing/usage-overview": { status, body } }).boxes.plan()).boxes;
     expect(await plan({ state: "active", running_limit: 50 })).toBe(50);
     expect(await plan({ state: "trial", running_limit: 50 })).toBe(10);
     expect(await plan({ state: "active", running_limit: "many" })).toBe(10);

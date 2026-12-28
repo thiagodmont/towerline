@@ -114,7 +114,7 @@ describe("the boat CLI", () => {
   });
 
   it("says how many boxes its plan runs at once", async () => {
-    const plan = (out: unknown, code = 0) => fake({ limits: { code, out } }).boxes.plan();
+    const plan = async (out: unknown, code = 0) => (await fake({ limits: { code, out } }).boxes.plan()).boxes;
     expect(await plan({ currentLimits: { activeSandboxes: 2 } })).toBe(2);
     expect(await plan({ currentLimits: { activeSandboxes: 0 } })).toBeUndefined();
     expect(await plan({})).toBeUndefined();
@@ -321,7 +321,7 @@ describe("the Boat target", () => {
     const lifetimes: string[] = [];
     const boxes: Boxes = {
       ready: async () => undefined,
-      plan: async () => 2,
+      plan: async () => ({ boxes: 2 }),
       create: async (_name, _job, lifetime) => {
         lifetimes.push(lifetime);
         return "bx_1";
@@ -369,7 +369,7 @@ describe("the Boat target", () => {
     const asked: string[] = [];
     const boxes: Boxes = {
       ready: async () => undefined,
-      plan: async () => 2,
+      plan: async () => ({ boxes: 2 }),
       create: async () => "bx_1",
       tagged: async () => [],
       info: async () => ({ job: "j1", state: "idle" }),

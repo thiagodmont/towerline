@@ -40,7 +40,7 @@ said to be `lost` (its container went as it was being started), and the two hold
 The unit is a **push**: a commit on a branch, with all the jobs of its set. A push is the router's or the standby's, never
 both's. Not a job: a set's jobs need each other's outputs, and two routers would each have half of them.
 
-- **The router says it is there every 30 seconds** (one request, over https), with: its version, its cloud targets, and of
+- **The router says it is there every 30 seconds** (one request, over https), with: its version, its cloud targets and their limits, and of
   each repository it watches the project, the address, its `watch:` and the last head it dealt with on each branch. The
   labels of its machines too.
 - **Silent for 2 minutes, it is away.** The container starts, and deals with the heads that are newer than those.

@@ -319,6 +319,14 @@ export interface Target {
   readonly systems?: readonly string[] | undefined;
   /** How many jobs it runs at once, when it runs them itself (its provider's limit, or its own): said, not obeyed. */
   readonly room?: number;
+  /**
+   * Its user's own limit, and its provider's, once known (`room` is the lower one); the sizes its account may have there,
+   * and the one that its user chose.
+   */
+  readonly most?: number | undefined;
+  readonly plan?: number | undefined;
+  readonly sizes?: readonly string[] | undefined;
+  readonly size?: string | undefined;
   /** Where its provider's key is (else its CLI's own sign-in is used). */
   readonly key?: KeyPlace | undefined;
   /**

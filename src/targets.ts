@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { BOAT_SYSTEMS, boatTarget, signInHome } from "./boat.ts";
 import { CELESTO_SYSTEMS, celestoTarget } from "./celesto.ts";
+import type { CloudSettings } from "./clouds.ts";
 import { GITHUB_SYSTEMS, GitHubTarget } from "./github.ts";
 import { githubApi } from "./githubapi.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
@@ -19,6 +20,8 @@ export interface ForAgent {
   keyOf: (name: string) => ProviderKey;
   /** Where `boat` keeps its sign-in with a key (`signInHome`, by default). */
   home?: string;
+  /** What this machine's settings say of each cloud, as they are at each moment; nothing by default. */
+  clouds?: Pick<CloudSettings, "most" | "size">;
   /** Waits until what is written down here is saved elsewhere too (`Saving`), for a standby. */
   saved?: (() => Promise<void>) | undefined;
 }
@@ -38,27 +41,30 @@ export interface CloudTargetKind {
 export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.freeze({
   [GITHUB]: {
     systems: GITHUB_SYSTEMS,
-    make: ({ env, version }) => new GitHubTarget({ api: githubApi({ ...env }), version }),
+    make: ({ env, version, clouds }) =>
+      new GitHubTarget({ api: githubApi({ ...env }), version, room: () => clouds?.most(GITHUB) }),
   },
   [INSTABOX]: {
     systems: INSTABOX_SYSTEMS,
-    make: ({ env, version, dir, keyOf }) => {
+    make: ({ env, version, dir, keyOf, clouds }) => {
       const { mirrors, files } = paths(dir);
-      return instaboxTarget({ env, version, mirrors, files, key: keyOf(INSTABOX) });
+      const its = { room: () => clouds?.most(INSTABOX), size: () => clouds?.size(INSTABOX) };
+      return instaboxTarget({ env, version, mirrors, files, key: keyOf(INSTABOX), ...its });
     },
   },
   [BOAT]: {
     systems: BOAT_SYSTEMS,
-    make: ({ env, version, dir, keyOf, home = signInHome(paths(dir).boat) }) => {
+    make: ({ env, version, dir, keyOf, clouds, home = signInHome(paths(dir).boat) }) => {
       const { mirrors, files } = paths(dir);
-      return boatTarget({ env, version, mirrors, files, home, key: keyOf(BOAT) });
+      return boatTarget({ env, version, mirrors, files, home, key: keyOf(BOAT), room: () => clouds?.most(BOAT) });
     },
   },
   [CELESTO]: {
     systems: CELESTO_SYSTEMS,
-    make: ({ env, version, dir, keyOf, saved }) => {
+    make: ({ env, version, dir, keyOf, clouds, saved }) => {
       const { mirrors, files, celesto } = paths(dir);
-      return celestoTarget({ env, version, mirrors, files, folder: celesto, key: keyOf(CELESTO), saved });
+      const its = { key: keyOf(CELESTO), saved, room: () => clouds?.most(CELESTO) };
+      return celestoTarget({ env, version, mirrors, files, folder: celesto, ...its });
     },
   },
 });

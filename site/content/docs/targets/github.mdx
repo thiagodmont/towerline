@@ -103,7 +103,7 @@ The dispatcher's run is GitHub's own check on the default branch's commit, not o
 
 | What | On GitHub |
 | --- | --- |
-| **Jobs at once** | 20. GitHub's Free plan runs 5 macOS ones at once. `max_jobs` can lower it. |
+| **Jobs at once** | 20. GitHub's Free plan runs 5 macOS ones at once. `max_jobs` can lower it for a project. Since 0.33.0, `towerline config set most.github 40` sets another for a paid plan. |
 | **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
 | **Cost** | Nothing for a public repository. For a private one, [what your plan includes](https://docs.github.com/en/billing/concepts/product-billing/github-actions) ($12 a month on Free), then $0.006 a minute on Linux and $0.062 on macOS. |
 | **System** | Linux on x64, and macOS. |

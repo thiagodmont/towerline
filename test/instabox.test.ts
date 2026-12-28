@@ -106,14 +106,14 @@ describe("the instabox CLI", () => {
   });
 
   it("says how many boxes its plan runs at once", async () => {
-    const plan = (out: unknown, code = 0, tier?: string) => {
+    const plan = async (out: unknown, code = 0, tier?: string) => {
       // As `whoami` said it on 2026-12-26: the Free plan isn't among them.
       const plans = [
         { tier: "pro", monthlyFeeUSD: 20, maxMachines: 500, maxRunning: 100 },
         { tier: "team", monthlyFeeUSD: 500, maxMachines: 0, maxRunning: 500 },
       ];
       const whoami = tier === undefined ? {} : { org: { tier }, plans };
-      return fake({ usage: { code, out }, whoami: { code: 0, out: whoami } }).boxes.plan();
+      return (await fake({ usage: { code, out }, whoami: { code: 0, out: whoami } }).boxes.plan()).boxes;
     };
     expect(await plan({ limits: { maxMachines: 3 } })).toBe(3);
     expect(await plan({ limits: { maxMachines: 0 } })).toBeUndefined();
@@ -127,6 +127,21 @@ describe("the instabox CLI", () => {
     await expect(plan({}, 1)).rejects.toThrow("`instabox usage` failed");
     const half = fake({ usage: { code: 0, out: { limits: { maxMachines: 500 } } }, whoami: { code: 1 } });
     await expect(half.boxes.plan()).rejects.toThrow("`instabox whoami` failed");
+  });
+
+  it("says the sizes its plan has, its own first, and makes a box of one", async () => {
+    const sizes = async (allowedSpecs: unknown) => {
+      const { boxes } = fake({ usage: { code: 0, out: {} }, whoami: { code: 0, out: { allowedSpecs } } });
+      return (await boxes.plan()).sizes;
+    };
+    const spec = (vcpus: number, memMiB: number) => ({ vcpus, memMiB, persistentDiskGiB: 20 });
+    // As `whoami` says them on the Pro plan.
+    expect(await sizes([spec(4, 8192), spec(2, 4096), spec(8, 16384)])).toEqual(["4x8", "2x4", "8x16"]);
+    expect(await sizes([spec(4, 8192), spec(4, 8192), spec(1, 512), {}, null])).toEqual(["4x8"]);
+    expect([await sizes([]), await sizes(undefined), await sizes("4x8")]).toEqual([undefined, undefined, undefined]);
+    const { boxes, asked } = fake({ create: { code: 0, out: { id: "m_1" } } });
+    await boxes.create("tl-j1", "j1", "3h", "8x16");
+    expect(asked[0]?.join(" ")).toContain(" --delete-after 3h --vcpus 8 --mem-mib 16384 --meta ");
   });
 
   it("makes a box with none of its user's credentials, tagged with its job", async () => {
@@ -186,6 +201,7 @@ describe("the instabox CLI", () => {
     expect(await refusal(1, { code: "no_capacity", retryable: false })).toEqual([why, false, undefined]);
     expect(await refusal(5, { code: "credit_exhausted" })).toEqual([why, false, undefined]);
     expect(await refusal(5, { code: "spend_limit_reached" })).toEqual([why, false, undefined]);
+    expect(await refusal(5, { code: "spec_not_allowed" })).toEqual([why, false, undefined]);
     // It may have made one: an answer that was lost, or that says nothing of it, whatever the exit code.
     expect(await refusal(75, { code: "internal", retryable: true })).toBe(why);
     expect(await refusal(75, { code: "host_unavailable", retryable: true })).toBe(why);
@@ -511,10 +527,10 @@ function fakeBoxes() {
     },
     async plan() {
       failing("plan");
-      return 1;
+      return { boxes: 1 };
     },
-    async create(name, job) {
-      asked.push(`create ${name} ${job}`);
+    async create(name, job, _, size) {
+      asked.push(`create ${name} ${job}${size === undefined ? "" : ` ${size}`}`);
       failing("create");
       const id = `m_${++made}`;
       boxes.set(id, { job, files: {}, state: "new" });
@@ -631,12 +647,12 @@ describe("the Instabox target", () => {
   it("runs as many boxes at once as its plan does, or fewer when told", async () => {
     const at = async (plan: number | undefined, room?: number) => {
       const fake = fakeBoxes();
-      fake.api.plan = async () => plan;
+      fake.api.plan = async () => (plan === undefined ? {} : { boxes: plan });
       const instabox = new InstaboxTarget({
         boxes: fake.api,
         commits: { bundle: async () => true },
         version: "1",
-        ...(room === undefined ? {} : { room }),
+        room: () => room,
       });
       // One until its plan is known.
       expect(instabox.room).toBe(1);
@@ -648,22 +664,67 @@ describe("the Instabox target", () => {
     expect(paid.hasRoom(job(), [job(), job(), job(), job()])).toBe(true);
     expect(paid.hasRoom(job(), [job(), job(), job(), job(), job()])).toBe(false);
     expect((await at(5, 2)).room).toBe(2);
-    expect((await at(undefined)).room).toBe(1);
+    // A plan that doesn't say is one box, or as many as the user says: never said to be what the plan has.
+    const unsaid = await at(undefined);
+    expect([unsaid.room, unsaid.plan, (await at(undefined, 3)).room]).toEqual([1, undefined, 3]);
     expect((await at(1)).room).toBe(1);
+  });
+
+  it("makes boxes of the size its user chose, as it is at each start, while its plan has it", async () => {
+    const fake = fakeBoxes();
+    let [size, sizes]: [string | undefined, string[] | undefined] = [undefined, undefined];
+    const instabox = new InstaboxTarget({
+      boxes: { ...fake.api, plan: async () => ({ boxes: 1, ...(sizes === undefined ? {} : { sizes }) }) },
+      commits: { bundle: async () => true },
+      version: "1",
+      size: () => size,
+    });
+    await instabox.check();
+    await instabox.start(job({ id: "j1" }));
+    size = "8x16";
+    await instabox.start(job({ id: "j2" }));
+    expect(fake.asked.filter((what) => what.startsWith("create")).map((what) => what.split(" ").slice(2))).toEqual([
+      ["j1"],
+      ["j2", "8x16"],
+    ]);
+    // Not known yet whether it has it, or it does: jobs may go there.
+    expect(instabox.unavailable()).toBeUndefined();
+    sizes = ["4x8", "8x16"];
+    await instabox.check();
+    expect([instabox.unavailable(), instabox.sizes, instabox.size]).toEqual([undefined, sizes, "8x16"]);
+    sizes = ["4x8"];
+    await instabox.check();
+    expect(instabox.unavailable()).toBe(
+      "its plan has no box of 8 processors, 16 GB: choose another size (`towerline config set size.instabox 4x8`), or unset it",
+    );
+    size = undefined;
+    expect(instabox.unavailable()).toBeUndefined();
   });
 
   it("believes the check that began last, as its key may have changed since the others did", async () => {
     const answers: ((why: string | undefined) => void)[] = [];
     const { api } = fakeBoxes();
     api.ready = () => new Promise((resolve) => answers.push(resolve));
+    const plans = [
+      { boxes: 9, sizes: ["4x8", "8x16"] },
+      { boxes: 2, sizes: ["4x8"] },
+    ];
+    api.plan = async () => plans.shift() ?? { boxes: 1 };
     const instabox = new InstaboxTarget({ boxes: api, commits: { bundle: async () => true }, version: "1" });
     const [before, after] = [instabox.check(), instabox.check()];
     await Bun.sleep(0);
     answers[1]?.(undefined);
     await after;
-    answers[0]?.("the key was refused");
+    expect([instabox.plan, instabox.sizes]).toEqual([9, ["4x8", "8x16"]]);
+    // Nor what the plan of that key has.
+    answers[0]?.(undefined);
     await before;
-    expect(instabox.unavailable()).toBeUndefined();
+    expect([plans.length, instabox.unavailable(), instabox.plan, instabox.sizes]).toEqual([
+      0,
+      undefined,
+      9,
+      ["4x8", "8x16"],
+    ]);
     // But one that takes longer than the time between two still counts: the next hasn't answered.
     const [slow, next] = [instabox.check(), instabox.check()];
     await Bun.sleep(0);

@@ -6,12 +6,13 @@ import { type Agent, startAgent } from "../../src/agent.ts";
 import { withoutGitEnv } from "../../src/checkout.ts";
 import { cli } from "../../src/cli.ts";
 import { AgentClient } from "../../src/client.ts";
+import { CloudSettings } from "../../src/clouds.ts";
 import { Access, startDashboard } from "../../src/dashboard.ts";
 import { findRouters } from "../../src/find.ts";
 import { joinRouter } from "../../src/join.ts";
 import { placeOfKey } from "../../src/keys.ts";
 import type { MachinesView } from "../../src/machines.ts";
-import type { Target } from "../../src/model.ts";
+import type { Job, JobRequest, Status, Target } from "../../src/model.ts";
 import { paths } from "../../src/paths.ts";
 import type { PushedJob } from "../../src/pushed.ts";
 import { Keys, SavedKeys, type Vault } from "../../src/savedkeys.ts";
@@ -61,7 +62,7 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
 /** An agent of a machine called `name`, with no cloud target: none asks for a credential of this machine's user. */
 function machine(name: string, dashboardPort = 0, more: Partial<Parameters<typeof startAgent>[0]> = {}): Agent {
   const network = { name, addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20 };
-  const targets = { targets: [], targetsFrom: "TOWERLINE_TARGETS" };
+  const targets = { targets: [], clouds: new CloudSettings({ TOWERLINE_TARGETS: "" }, {}, "") };
   const agent = startAgent({ dir: home(name), dashboardPort, self, ...targets, network, ...more });
   agents.push(agent);
   return agent;
@@ -593,12 +594,12 @@ for (const hand of ["pointer", "keyboard"] as const) {
       ).toEqual(["text", "off", false, "disc"]);
       // Refused: said, with what was typed there to be put right.
       await page.press("Enter");
-      await page.sees("Boat refused this key. Nothing was changed.", "#key-said.refused");
+      await page.sees("Boat refused this key. Nothing was changed.", "#cloud-said.refused");
       expect([await page.value(FIELD), await page.focus(), saved.saved("boat")]).toEqual([wrong, "key", undefined]);
       expect(await page.js(`document.querySelector("${FIELD}").getAttribute("aria-invalid")`)).toBe("true");
       // What is being typed stays, whatever a refresh brings.
       await page.fill(FIELD, first);
-      expect(await page.text("#key-said")).toBe("");
+      expect(await page.text("#cloud-said")).toBe("");
       await page.look();
       await Bun.sleep(100);
       expect(await page.value(FIELD)).toBe(first);
@@ -608,7 +609,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.js(`void (window.field = document.querySelector("${FIELD}"))`);
       await page.use(SAVE);
       await page.sees("Testing…", SAVE);
-      expect([await off(), await page.shown("form[data-cloud='boat'] a.b")]).toEqual(["true", false]);
+      expect([await off(), await page.shown("form[data-cloud='boat'] .do a.b")]).toEqual(["true", false]);
       await page.press("Enter");
       expect(await page.js("window.field.readOnly")).toBe(true);
       // Left meanwhile, within this page too, it isn't saved.
@@ -619,7 +620,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
       delete takes.wait;
       await page.use("header nav a[data-page='router']");
       await page.use("a[href='#/router?cloud=boat']");
-      await page.sees("Boat key", "form[data-cloud='boat'] label");
+      await page.sees("Boat key", "label[for='cloud-key']");
       expect([saved.saved("boat"), await page.value(FIELD), await page.js("window.field.value")]).toEqual([
         undefined,
         "",
@@ -636,20 +637,20 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await nowhere();
       // Tried again, as it is now: what it said stays there.
       await page.use("form[data-cloud='boat'] [name='test']");
-      await page.sees("It works: a job could run there at ", "#key-said");
+      await page.sees("It works: a job could run there at ", "#cloud-said");
       takes.delete(first);
       await page.use("form[data-cloud='boat'] [name='test']");
-      await page.sees(": Boat refused this key.", "#key-said.refused");
-      expect(await page.text("#key-said")).toMatch(
+      await page.sees(": Boat refused this key.", "#cloud-said.refused");
+      expect(await page.text("#cloud-said")).toMatch(
         /^It didn't work at [0-9]{2}:[0-9]{2}:[0-9]{2}: Boat refused this key\.$/,
       );
       await page.sees("Can't run jobs now", ".clouds");
-      await page.sees(": Boat refused this key.", "#key-said.refused");
+      await page.sees(": Boat refused this key.", "#cloud-said.refused");
       // Another in its place.
       takes.add(second);
-      await page.use("a[href='#/router?cloud=boat&key=replace']");
+      await page.use("a[href='#/router?cloud=boat&do=replace']");
       await page.sees("It takes the place of the key that ends in 7f3a", "#key-what");
-      expect([await page.text("#key-said"), await page.focus()]).toEqual(["", "key"]);
+      expect([await page.text("#cloud-said"), await page.focus()]).toEqual(["", "key"]);
       await page.fill(FIELD, second);
       await page.press("Enter");
       await page.sees("9e1c", ".its-key .ends");
@@ -657,17 +658,156 @@ for (const hand of ["pointer", "keyboard"] as const) {
       expect(await page.address()).toBe("/#/router?cloud=boat");
       await nowhere();
       // Removed, once it was asked: not by leaving it.
-      await page.use("a[href='#/router?cloud=boat&key=remove']");
+      await page.use("a[href='#/router?cloud=boat&do=remove']");
       await page.sees("Remove the Boat key that ends in 9e1c?", "form[data-cloud='boat']");
       await page.use("form[data-cloud='boat'] a.b");
       await page.sees("9e1c", ".its-key .ends");
-      await page.use("a[href='#/router?cloud=boat&key=remove']");
+      await page.use("a[href='#/router?cloud=boat&do=remove']");
       await page.use("form[data-cloud='boat'] [name='remove']");
       await until("it to be forgotten", () => saved.saved("boat") === undefined);
-      await page.sees("Boat key", "form[data-cloud='boat'] label");
+      await page.sees("Boat key", "label[for='cloud-key']");
       await page.use("form[data-cloud='boat'] a.b");
       await until("it to be closed", async () => !(await page.shown("form[data-cloud='boat']")));
       await nowhere();
+    });
+
+    it("what is changed of a cloud isn't lost, whatever else is asked meanwhile", async () => {
+      const { page, takes, file } = await withBoat(hand);
+      const [MOST, KEY] = ["input[name='most']", "input[name='key']"];
+      const SAVE = "form[data-cloud='boat'] [name='save']";
+      const isHeld = () => page.js(`document.querySelector("${MOST}").readOnly`);
+      takes.add("bk-live-1234");
+      const tried = Promise.withResolvers<void>();
+      takes.wait = tried.promise;
+      await page.use("a[aria-label='Edit Boat']");
+      await until("its field", () => page.shown(KEY));
+      await page.fill(KEY, "bk-live-1234");
+      await page.use(SAVE);
+      await page.sees("Testing…", SAVE);
+      expect(await isHeld()).toBe(true);
+      tried.resolve();
+      await page.sees("Works. Saved", ".its-key");
+      expect(await isHeld()).toBe(false);
+      // Enter saves, with a key to test beside it.
+      await page.fill(MOST, "2");
+      await page.press("Enter");
+      await until("it to be saved", () => file().most?.boat === 2);
+      // Another cloud turned on meanwhile is said in its row, and what is typed stays.
+      await page.use("a[aria-label='Edit Boat']");
+      await until("its panel", () => page.shown(MOST));
+      await page.fill(MOST, "1");
+      await page.use("button[data-on='instabox']");
+      await page.sees("Ready 0 100 -", "tr:has([aria-label='Edit Instabox'])");
+      expect(file().targets).toEqual(["boat", "instabox"]);
+      expect(await page.js("document.activeElement.getAttribute('aria-label')")).toBe("Turn off Instabox");
+      expect(await page.value(MOST)).toBe("1");
+      await page.use(SAVE);
+      await until("its panel to be closed", async () => !(await page.shown(MOST)));
+      expect(file()).toEqual({ targets: ["boat", "instabox"], most: { boat: 1 } });
+    });
+
+    it("a cloud is turned on and off, limited and given a size, by its row", async () => {
+      const { page, agent, sizes, file } = await withBoat(hand);
+      const row = (name: string) => `tr:has([aria-label='Edit ${name}'])`;
+      const MOST = "input[name='most']";
+      const SAVE = "form[data-cloud='instabox'] [name='save']";
+      const isOff = () => page.js(`document.querySelector("${SAVE}").getAttribute("aria-disabled")`);
+      const at = () =>
+        page.js<string>("document.activeElement.getAttribute('aria-label') ?? document.activeElement.name");
+      // On at once, and what turns it off again has the focus.
+      await page.sees("Off", row("Instabox"));
+      await page.use("button[data-on='instabox']");
+      await page.sees("Ready 0 100 -", row("Instabox"));
+      expect([await at(), file()]).toEqual(["Turn off Instabox", { targets: ["boat", "instabox"] }]);
+      // Off once asked; not by leaving it.
+      await page.use("a[aria-label='Turn off Boat']");
+      await page.sees("Turn Boat off? No new job goes there. Turn off Cancel", "form[data-cloud='boat'] .ask");
+      await page.use("form[data-cloud='boat'] .do a.b");
+      await until("it to be closed", async () => !(await page.shown("form[data-cloud='boat']")));
+      expect([file().targets, await at()]).toEqual([["boat", "instabox"], "Turn off Boat"]);
+      await page.use("a[aria-label='Turn off Boat']");
+      await page.use("form[data-cloud='boat'] [name='off']");
+      await page.sees("Off - -", row("Boat"));
+      expect([file().targets, await at()]).toEqual([["instabox"], "Edit Boat"]);
+      // One that lacks its key says so in its row, while another is being changed.
+      await page.use("a[aria-label='Edit Instabox']");
+      await until("its panel", () => page.shown(MOST));
+      await page.fill(MOST, "1");
+      await page.use("button[data-on='boat']");
+      await page.sees("Can't run jobs now: it isn't signed in", row("Boat"));
+      expect([await page.address(), await page.value(MOST)]).toEqual(["/#/router?cloud=instabox", "1"]);
+      await page.use("a[aria-label='Turn off Boat']");
+      await page.use("form[data-cloud='boat'] [name='off']");
+      await page.sees("Off - -", row("Boat"));
+      // Else it opens its panel, at that field.
+      await page.use("button[data-on='boat']");
+      await page.sees("Can't run jobs now: it isn't signed in", row("Boat"));
+      await until("its panel", () => page.shown("form[data-cloud='boat'] input[name='key']"));
+      expect([await page.address(), await at()]).toEqual(["/#/router?cloud=boat", "key"]);
+      // Its limit and its size are saved together, and stay as they are typed whatever a refresh brings.
+      await page.use("a[aria-label='Edit Instabox']");
+      await page.sees("as many as its plan runs, 100 now", "form[data-cloud='instabox']");
+      expect([await isOff(), await at()]).toEqual(["true", "Edit Instabox"]);
+      await page.fill(MOST, "1");
+      expect(await isOff()).toBe("false");
+      await page.fill(MOST, "");
+      expect(await isOff()).toBe("true");
+      const choose = (size: string) =>
+        page.js(`void ((el) => { el.value = "${size}"; el.dispatchEvent(new Event("input", { bubbles: true })); })
+          (document.querySelector("select[name='size']"))`);
+      await choose("8x16");
+      expect(await isOff()).toBe("false");
+      await page.js("document.activeElement.blur()");
+      await post("/v1/config", { labels: ["chrome"] });
+      await page.look();
+      await page.sees("chrome", "tr[data-key='mac'] .labels");
+      expect(await page.value("select[name='size']")).toBe("8x16");
+      // Not a number that it may be: the browser says so, and nothing is asked.
+      await page.fill(MOST, "0");
+      await page.press("Enter");
+      expect(await page.js(`document.querySelector("${MOST}").matches(":user-invalid")`)).toBe(true);
+      await page.fill(MOST, "1");
+      sizes.pop();
+      await page.press("Enter");
+      await page.sees(
+        "Its plan has no box of 8 processors, 16 GB: it has 4x8, 2x4. Nothing was changed.",
+        "#cloud-said.refused",
+      );
+      sizes.push("8x16");
+      await page.use(SAVE);
+      await page.sees("Ready 0 1 -", row("Instabox"));
+      expect([file().most, file().size, await at()]).toEqual([{ instabox: 1 }, { instabox: "8x16" }, "Edit Instabox"]);
+      // What runs there ends as asked, and what waits for it alone is said.
+      const steps = { spec: {}, runsOn: ["ubuntu-latest"] } as unknown as NonNullable<JobRequest["steps"]>;
+      const [one, two] = ["one", "two"].map((name) =>
+        agent.queue.submit(
+          { project: "web", name, command: ["true"], weight: 1, targets: ["instabox"], background: true, steps },
+          () => {},
+        ),
+      );
+      await until("it to run", () => agent.queue.get(one?.id as string)?.state === "running");
+      await page.look();
+      await page.sees("Ready 1 1 -", row("Instabox"));
+      await page.use("a[aria-label='Turn off Instabox']");
+      await page.sees("1 job runs there now.", "form[data-cloud='instabox'] .ask");
+      await page.use("form[data-cloud='instabox'] [name='off']");
+      await page.sees(`web › two waits, and can run nowhere now: towerline cancel ${two?.id}.`, "#clouds-said");
+      await page.sees("Off. What runs there goes on to its end 1", row("Instabox"));
+      expect(agent.queue.get(one?.id as string)?.state).toBe("running");
+      await page.use("button[data-on='instabox']");
+      await page.sees("Ready 1 1 -", row("Instabox"));
+      expect(await page.text("#clouds-said")).toBe("");
+      await page.use("a[aria-label='Turn off Instabox']");
+      await page.use("form[data-cloud='instabox'] [name='end']");
+      await until("it to be ended", () => agent.queue.get(one?.id as string)?.state === "canceled");
+      await page.sees("Off - -", row("Instabox"));
+      // Emptied, both are its plan's and its provider's again: on or off.
+      await page.use("a[aria-label='Edit Instabox']");
+      await page.sees("as many as its plan runs", "form[data-cloud='instabox']");
+      await page.fill(MOST, "");
+      await choose("");
+      await page.use(SAVE);
+      await until("both to be gone", () => file().most === undefined && file().size === undefined);
     });
 
     it("what is said of a cloud's key stays while the page is refreshed, and is of that key alone", async () => {
@@ -696,33 +836,33 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.js(`document.querySelector("${TEST}").getAttribute("aria-disabled")`),
       ]).toEqual(["Testing…", "true"]);
       held.reject(new Error("Boat didn't answer"));
-      await page.sees("Boat didn't answer.", "#key-said.refused");
+      await page.sees("Boat didn't answer.", "#cloud-said.refused");
       await post("/v1/config", { labels: ["db"] });
       await page.look();
       await page.sees("db", "tr[data-key='mac'] .labels");
-      expect([await page.text("#key-said"), await page.text(TEST)]).toEqual(["Boat didn't answer.", "Test"]);
+      expect([await page.text("#cloud-said"), await page.text(TEST)]).toEqual(["Boat didn't answer.", "Test"]);
       // Another in its place since, by the command line: what came of trying the one before is over.
       delete takes.wait;
       await page.use(TEST);
-      await page.sees("It works: a job could run there at ", "#key-said");
+      await page.sees("It works: a job could run there at ", "#cloud-said");
       await Bun.sleep(2);
       await saved.save("boat", second);
       await page.look();
       await page.sees("9e1c", ".its-key .ends");
-      expect(await page.text("#key-said")).toBe("");
+      expect(await page.text("#cloud-said")).toBe("");
       // It is used no more, and the Keychain has it still: that is said where its field is again.
-      await page.use("a[href='#/router?cloud=boat&key=remove']");
+      await page.use("a[href='#/router?cloud=boat&do=remove']");
       await page.use("form[data-cloud='boat'] [name='remove']");
-      await page.sees("Boat key", "form[data-cloud='boat'] label");
-      expect(await page.text("#key-said")).toStartWith("It isn't used any more, but it is in the Keychain still");
-      expect(await page.shown("#key-said.refused")).toBe(true);
+      await page.sees("Boat key", "label[for='cloud-key']");
+      expect(await page.text("#cloud-said")).toStartWith("It isn't used any more, but it is in the Keychain still");
+      expect(await page.shown("#cloud-said.refused")).toBe(true);
       await page.fill("input[name='key']", "b");
       await page.fill("input[name='key']", "");
       await page.js("document.activeElement.blur()");
       await post("/v1/config", { labels: ["gpu"] });
       await page.look();
       await page.sees("gpu", "tr[data-key='mac'] .labels");
-      expect(await page.text("#key-said")).toBe("");
+      expect(await page.text("#cloud-said")).toBe("");
     });
 
     it("the page that the reader goes to while something is changed is shown, whenever its answer comes", async () => {
@@ -859,7 +999,24 @@ for (const hand of ["pointer", "keyboard"] as const) {
 }
 
 /** The Router page of a machine with Boat on: a pretend one, that takes the keys in `takes`, once `wait` is over. */
+/** What a cloud does with its jobs: each runs until it is canceled. */
+const ended = new Set<string>();
+const running = {
+  runsJobs: true,
+  fits: () => true,
+  hasRoom: (_: unknown, _its: readonly unknown[]) => true,
+  start: async (job: Job) => ({ log: null, remote: { id: job.id } }),
+  status: async (job: Job): Promise<Status> =>
+    ended.has(job.id) ? { state: "canceled", exitCode: null } : { state: "running" },
+  logs: async () => null,
+  cancel: async (job: Job) => void ended.add(job.id),
+};
+
 async function withBoat(hand: Hand, vault?: Vault) {
+  const { config } = paths(home("mac"));
+  mkdirSync(home("mac"), { mode: 0o700 });
+  writeFileSync(config, '{"targets": ["boat"]}');
+  const clouds = new CloudSettings({}, { targets: ["boat"] }, config);
   const saved = new SavedKeys(join(root, "keys.json"), { vault });
   await saved.load();
   const takes: Set<string> & { wait?: Promise<void> } = new Set<string>();
@@ -892,21 +1049,38 @@ async function withBoat(hand: Hand, vault?: Vault) {
     get key() {
       return placeOfKey(key);
     },
-    fits: () => true,
-    hasRoom: () => true,
+    ...running,
+    get most() {
+      return clouds.most("boat");
+    },
     unavailable: () => why,
     check: async () => {
       why = refuses(key.value);
     },
-    start: async () => ({ log: null }),
-    status: async () => ({ state: "running" }),
-    logs: async () => null,
-    cancel: async () => {},
+    off: () => !clouds.isOn("boat"),
   };
-  machine("mac", 0, { targets: [boat], keys });
+  const sizes = ["4x8", "2x4", "8x16"];
+  const instabox: Target = {
+    name: "instabox",
+    ...running,
+    hasRoom: (_, its) => its.length < (clouds.most("instabox") ?? 100),
+    ...{ plan: 100, sizes },
+    get room() {
+      return clouds.most("instabox") ?? 100;
+    },
+    get most() {
+      return clouds.most("instabox");
+    },
+    get size() {
+      return clouds.size("instabox");
+    },
+    off: () => !clouds.isOn("instabox"),
+  };
+  const agent = machine("mac", 0, { targets: [boat, instabox], clouds, keys, followMs: 10 });
   const page = await open((await dashboard("router")).open, hand);
   await page.sees("Your clouds");
-  return { page, takes, saved, asked, left };
+  const file = () => JSON.parse(readFileSync(config, "utf8"));
+  return { page, takes, saved, asked, left, agent, sizes, file };
 }
 
 /** A person at the terminal of another machine: what it says, and what they type when it asks. */

@@ -365,13 +365,17 @@ towerline config remove targets <name>
 | Setting | Value | Taken |
 | ------- | ----- | ----- |
 | `slots` | A whole number, 0 or more. With 0, this machine [only routes jobs](/docs/guides/slots-and-locks#no-slots-a-router-only) (since 0.17.0). | At once, by the agent that runs |
-| `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list: `add` and `remove` change one. | Once the agent restarts |
+| `targets` | Every cloud target to turn on, with commas (`github,boat`), or `none`. It replaces the list: `add` and `remove` change one. | At once (before 0.33.0, once the agent restarts) |
+| `most.github`, `most.instabox`, `most.boat`, `most.celesto` | How many jobs run at once at most on that cloud, 1 to 1000. Never more than its plan runs, which is the default; on `github` the default is 20. Since 0.33.0. | At once |
+| `size.instabox` | The size of the boxes made for jobs, as processors and GB (`8x16`), one of those your plan has. Since 0.33.0. | At once |
 | `listen` | This machine's address, as your other machines reach it, and a port (`192.168.1.10:7433`; 7433 when you give none), or several with commas (since 0.22.0). They can then run its jobs. Since 0.18.0. Given no address, it finds this machine's (since 0.19.0), the one on Tailscale too (since 0.22.0). | At once |
 | `router` | The code `towerline machines add` makes on another machine: this one then runs that one's jobs, as [`towerline join`](#join) does. It can't be set with `listen`, or with 0 slots. Since 0.18.0. | At once |
 | `upgrade` | `router`: this machine goes to its router's version by itself, when that is a newer release ([how](/docs/targets/machine#let-a-runner-upgrade-itself)). `unset` it to upgrade by hand, the default. Refused where Homebrew or npm installed Towerline. Since 0.30.0. | At once |
 | `keys.instabox`, `keys.boat`, `keys.celesto` | The name of the variable the provider's API key is in, never the key. | Once the agent restarts |
 
 `add targets boat` turns a cloud target on, and `remove targets boat` turns it off. Both leave the others as they are, with nothing set too: `github`, the default, stays. Several go with commas. One that is on already, or off, is said so on stderr, with exit code 0. Since 0.30.0; before, `set targets` with the whole list is the way.
+
+Since 0.33.0, the command says of each target it turned on whether it can run jobs, and if not, why. A target you turn off gets no new job, and what runs there goes on to its end: those jobs are listed on stderr, and so are those that wait and can run nowhere now.
 
 `unset` puts a setting back to its default. A change is refused, with nothing written, when the value is wrong, when `config.json` is wrong already, or when a waiting job needs more slots than you ask for. When the agent must restart to take a change, the command says so on stderr.
 

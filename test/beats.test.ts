@@ -92,7 +92,8 @@ describe("what a standby would need", () => {
       machine({ name: "new", here: false, system: null }),
     ];
     const seen = { "/web\nmain": HEAD, "/web\n*": WATCHED, "/web2\nmain": "b".repeat(40), "/we\nx": HEAD };
-    const its = standsForOf(about({ watched, machines: [machine(), ...others], seen }));
+    const limits = { most: { instabox: 2 }, size: { instabox: "8x16" } };
+    const its = standsForOf(about({ watched, machines: [machine(), ...others], seen, limits }));
     expect(its).toEqual({
       router: { name: "mac", system: "darwin", arch: "arm64", slots: 2, containers: true, labels: ["chrome"] },
       machines: [
@@ -102,6 +103,7 @@ describe("what a standby would need", () => {
         },
       ],
       targets: ["instabox"],
+      ...limits,
       repositories: [
         { project: "web", repo: REPO, watch: { main: "all", "*": "ci" }, heads: { main: HEAD, "*": WATCHED } },
       ],

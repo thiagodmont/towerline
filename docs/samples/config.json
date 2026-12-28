@@ -9,6 +9,13 @@
     "boat": { "value": "MY_BOAT_KEY", "set": true, "running": null },
     "celesto": { "value": "CI_CELESTO_KEY", "set": false, "running": null }
   },
+  "most": {
+    "github": { "value": 5, "set": true, "running": 5 },
+    "instabox": { "value": null, "set": false, "running": null },
+    "boat": { "value": null, "set": false, "running": null },
+    "celesto": { "value": null, "set": false, "running": null }
+  },
+  "size": { "instabox": { "value": null, "set": false, "running": null } },
   "listen": { "value": "192.168.1.10:7433", "set": true, "running": "192.168.1.10:7433" },
   "router": { "value": null, "set": false, "running": null },
   "upgrade": { "value": null, "set": false, "running": null },

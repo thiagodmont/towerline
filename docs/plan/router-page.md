@@ -22,10 +22,23 @@ router and itself: which others that one has isn't known there. When `config.jso
 - **Each part is put in place alone** at a refresh, so what is being typed in one stays: every part is there whatever it has to
   say. Its one link to another site, the standby's guide, opens a tab of its own: a join's code is in this one's memory.
 
+## A cloud's row (TOW-125)
+
+Its row turns a cloud on, or off once asked, and opens its panel (`?cloud=boat`), as in the mockup. Each machine has its own agent's
+clouds, so a runner's page has them too. What comes of each: `docs/plan/targets.md` › A cloud's settings.
+
+- **One panel, and one Save**, for all that can be changed of it: how many jobs at most, the size of a box, its key. The key goes
+  first, as it may be refused, and then nothing was changed. Testing a saved key is there, not in the row: it is asked for
+  seldom.
+- **One turned on that can't run jobs opens its panel**, at the field for what it lacks.
+- **Turned off, it is asked first** what becomes of the jobs that run there: left to their end, or ended now. So whoever has the
+  dashboard's key can end a cloud's jobs, the first that it can end: each is asked for by a cloud's name, never by a job's.
+- **The settings page keeps the variables' names**, which need a restart. The rest of a cloud is here alone.
+
 ## A cloud's key (TOW-124)
 
-What `towerline keys` does, in the cloud's row: its panel (`?cloud=boat`) has the field for a key, or the one saved with how it is,
-to test, replace or remove, the last once asked again. Each machine has its own agent's clouds, so a runner's page has it too.
+What `towerline keys` does, in the cloud's panel: it has the field for a key, or the one saved with how it is, to test, replace or
+remove, the last once asked again.
 
 - **The key is in its field alone**, from when it is pasted until it is saved: it goes to the agent once, in a request's body, and no
   answer, address, log or storage of the browser has it. What is wrong with a request never repeats its body. What the page is

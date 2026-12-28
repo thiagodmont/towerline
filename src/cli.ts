@@ -3,6 +3,7 @@ import { type Agent, AlreadyRunning, startAgent } from "./agent.ts";
 import type { AgentInfo } from "./api.ts";
 import { forgetSignIns, signInHome } from "./boat.ts";
 import { AgentClient, ensureAgent, jobsText, stopAgent, unansweringText } from "./client.ts";
+import { CHECK_MS, CloudSettings, sizeText, TARGETS_VAR } from "./clouds.ts";
 import { command, dashboard, machines, report } from "./commands.ts";
 import { readConfig } from "./config.ts";
 import { configure } from "./configure.ts";
@@ -23,7 +24,7 @@ import { pullRequest } from "./pulls.ts";
 import { rerun } from "./rerun.ts";
 import { roleOf, roleText } from "./role.ts";
 import { router } from "./router.ts";
-import { CLOUD_NAMES, cloudTargetNames, fullText, keysHere, LOCAL } from "./routing.ts";
+import { CLOUD_NAMES, fullText, type KnownTarget, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
 import { Saving } from "./saving.ts";
 import {
@@ -42,7 +43,7 @@ import {
 } from "./service.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
-import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind, savedIn } from "./targets.ts";
+import { CLOUD_TARGETS, type CloudTargetKind, savedIn } from "./targets.ts";
 import { VERSION } from "./version.ts";
 import { wait } from "./wait.ts";
 
@@ -108,9 +109,11 @@ Usage:
   towerline config [--json]                             this machine's settings (config.json): its slots, its
                                                         cloud targets, and the variables its providers' keys
                                                         are in
-  towerline config set slots 2                          change one: slots (taken at once), targets (a list:
-                                                        github,boat; none) or keys.<provider> (a variable's
-                                                        name); targets and keys need an agent restart
+  towerline config set slots 2                          change one: slots, targets (a list: github,boat;
+                                                        none), most.<target> (how many jobs at once),
+                                                        size.instabox (8x16), all taken at once, or
+                                                        keys.<provider> (a variable's name), which needs an
+                                                        agent restart
   towerline config add targets boat                     turn a cloud target on, leaving the others as they are
                                                         (\`remove\`: off)
   towerline keys [--json]                               each provider's API key that this machine has: where it
@@ -238,13 +241,14 @@ async function agent(args: readonly string[], io: Io, sys: System): Promise<numb
   }
 }
 
-/** How long the agent waits, as it starts, to know whether a target can run jobs (it checks again later). */
-const CHECK_MS = 5000;
+/** What an agent's environment and its `config.json` say of its clouds, now. */
+const cloudSettings = (env: System["env"], dir: string) =>
+  new CloudSettings(env, readConfig(paths(dir)), paths(dir).config);
 
 /**
- * The targets the agent has besides this machine: those `TOWERLINE_TARGETS` names (empty: none), else those its
- * `config.json` names, else `github`; each checked once before it takes jobs, all at once: the run that started the
- * agent waits for it.
+ * The targets the agent has besides this machine: one for each cloud that Towerline has, there while `clouds` say that it
+ * is on, so that one can be turned on or off as the agent runs. Those that are on are checked once before it takes jobs,
+ * all at once: the run that started the agent waits for it.
  */
 export async function cloudTargets(
   env: System["env"],
@@ -252,39 +256,33 @@ export async function cloudTargets(
   dir: string,
   {
     kinds = CLOUD_TARGETS,
+    clouds = cloudSettings(env, dir),
     saving,
     keyOf = keysOf(env, dir),
   }: {
     kinds?: Readonly<Record<string, CloudTargetKind>>;
+    clouds?: CloudSettings;
     saving?: Saving | undefined;
     keyOf?: ((name: string) => ProviderKey) | undefined;
   } = {},
 ): Promise<Target[]> {
-  const targets: Target[] = [];
-  const config = readConfig(paths(dir));
-  for (const name of cloudTargetNames(env, config.targets)) {
-    const kind = cloudTargetKind(name, kinds);
-    if (kind === undefined) {
-      io.err(
-        `towerline agent: no target is called \`${name}\` (TOWERLINE_TARGETS, or config.json's targets): left out\n`,
-      );
-      continue;
-    }
-    const saved = saving === undefined ? {} : { saved: () => saving.saved() };
-    targets.push(kind.make({ env, version: VERSION, dir, keyOf, ...saved }));
+  for (const name of clouds.names()) {
+    if (Object.hasOwn(kinds, name)) continue;
+    io.err(`towerline agent: no target is called \`${name}\` (${TARGETS_VAR}, or config.json's targets): left out\n`);
   }
-  await Promise.race([Promise.all(targets.map((target) => target.check?.())), Bun.sleep(CHECK_MS)]);
-  for (const target of targets) {
+  const saved = saving === undefined ? {} : { saved: () => saving.saved() };
+  const targets = Object.entries(kinds).map(([name, kind]) => {
+    const target = kind.make({ env, version: VERSION, dir, keyOf, clouds, ...saved });
+    target.off = () => !clouds.isOn(name);
+    return target;
+  });
+  const on = targets.filter((target) => target.off?.() !== true);
+  await Promise.race([Promise.all(on.map((target) => target.check?.())), Bun.sleep(CHECK_MS)]);
+  for (const target of on) {
     const why = target.unavailable?.();
     if (why !== undefined) io.err(`towerline agent: \`${target.name}\` can't run jobs now: ${why}\n`);
   }
   return targets;
-}
-
-/** Where the cloud targets' names come from (`cloudTargets`), as the agent says it (`AgentInfo.targetsFrom`). */
-function targetsFrom(env: System["env"], dir: string): string {
-  if (env.TOWERLINE_TARGETS !== undefined) return "TOWERLINE_TARGETS";
-  return readConfig(paths(dir)).targets === undefined ? "default" : paths(dir).config;
 }
 
 /**
@@ -309,12 +307,13 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
     const agentOf = { env: sys.env, version: VERSION, dir };
     // A standby has what its Worker gives it, and a folder that is lost whenever it stops.
     const its = stands ? undefined : await savedIn(agentOf, sys.platform === "darwin" ? keychain(dir) : undefined);
-    const targets = await cloudTargets(sys.env, io, dir, { saving, keyOf: its?.keyOf });
+    const clouds = cloudSettings(sys.env, dir);
+    const targets = await cloudTargets(sys.env, io, dir, { clouds, saving, keyOf: its?.keyOf });
     running = startAgent({
       dir,
       targets,
       keys: its?.keys,
-      targetsFrom: targetsFrom(sys.env, dir),
+      clouds,
       saving,
       self: sys.self,
       env: sys.env,
@@ -375,36 +374,40 @@ function slotsFrom(info: AgentInfo): string {
   return `from ${info.slotsFrom}`;
 }
 
+/** A cloud as its agent has it: ready, and with what sign-in, or why it can't run jobs and what to do. */
+export function cloudText(t: KnownTarget): string {
+  if (t.unavailable !== undefined) return `${t.name}: can't run jobs now: ${printable(t.unavailable)}`;
+  const { saved, set, variable } = t.key ?? {};
+  const by =
+    saved !== undefined
+      ? `, with ${savedText(saved)}`
+      : set === undefined
+        ? ""
+        : set
+          ? `, with the key in \`${variable}\``
+          : ", with its CLI's own sign-in";
+  const each = t.size === undefined ? "" : `, each with ${sizeText(t.size)}`;
+  const most = t.room === undefined ? "" : `, at most ${t.room} at a time${each}`;
+  const full = (t.full ?? []).map((one) => printable(fullText(one, Date.now())));
+  // For all its jobs, or for those of some repositories, which it says beside.
+  if (t.full?.some((one) => one.repo === undefined)) return `${t.name}: ${full.join("; ")}${most}`;
+  return `${t.name}: ${[`ready${by}${most}`, ...full].join("; ")}`;
+}
+
 /**
- * The agent's cloud targets, a line each: ready, and with what sign-in, or why it can't run jobs and what to do. Then
+ * The agent's cloud targets, a line each. Then
  * those Towerline has that this machine didn't turn on. Nothing for an agent that doesn't say its targets.
  */
 function targetsText(info: AgentInfo, env: System["env"]): string {
   if (info.targets === undefined) return "";
   const cloud = keysHere(info.targets, env, serviceOf(info)).filter((t) => t.name !== LOCAL);
-  const lines = cloud.map((t) => {
-    if (t.unavailable !== undefined) return `target ${t.name}: can't run jobs now: ${printable(t.unavailable)}\n`;
-    const { saved, set, variable } = t.key ?? {};
-    const by =
-      saved !== undefined
-        ? `, with ${savedText(saved)}`
-        : set === undefined
-          ? ""
-          : set
-            ? `, with the key in \`${variable}\``
-            : ", with its CLI's own sign-in";
-    const most = t.room === undefined ? "" : `, at most ${t.room} at a time`;
-    const full = (t.full ?? []).map((one) => printable(fullText(one, Date.now())));
-    // For all its jobs, or for those of some repositories, which it says beside.
-    if (t.full?.some((one) => one.repo === undefined)) return `target ${t.name}: ${full.join("; ")}${most}\n`;
-    return `target ${t.name}: ${[`ready${by}${most}`, ...full].join("; ")}\n`;
-  });
+  const lines = cloud.map((t) => `target ${cloudText(t)}\n`);
   const off = CLOUD_NAMES.filter((name) => !cloud.some((t) => t.name === name));
   if (off.length > 0) {
     const how =
-      info.targetsFrom === "TOWERLINE_TARGETS"
+      info.targetsFrom === TARGETS_VAR
         ? "the agent was started with TOWERLINE_TARGETS, which names those that are"
-        : `\`towerline config add targets ${off.length === 1 ? off[0] : "<name>"}\` turns ${off.length === 1 ? "it" : "one"} on, then restart the agent`;
+        : `\`towerline config add targets ${off.length === 1 ? off[0] : "<name>"}\` turns ${off.length === 1 ? "it" : "one"} on`;
     lines.push(`not turned on: ${off.join(", ")} (${how})\n`);
   }
   return lines.join("");

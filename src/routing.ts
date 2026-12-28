@@ -137,6 +137,9 @@ export const HERE = "here";
 /** GitHub's machines (TOW-10). */
 export const GITHUB = "github";
 
+/** How many jobs run at once on GitHub's machines, unless their user says: what a GitHub Free account has. */
+export const GITHUB_ROOM = 20;
+
 /** Instabox's boxes (TOW-27). */
 export const INSTABOX = "instabox";
 
@@ -222,6 +225,9 @@ export const KEY_VARS: KeyVars = Object.freeze({
 /** The cloud targets a machine may turn on (`src/targets.ts`). */
 export const CLOUD_NAMES: readonly string[] = Object.freeze([GITHUB, INSTABOX, BOAT, CELESTO]);
 
+/** The clouds whose machines have a size to choose (`Config.size`). */
+export const SIZED: readonly string[] = Object.freeze([INSTABOX]);
+
 /** The targets Towerline has: this machine, the user's others, and the cloud targets. */
 export const TARGET_NAMES: readonly string[] = Object.freeze([LOCAL, MACHINE, ...CLOUD_NAMES]);
 
@@ -247,7 +253,7 @@ export function noTargetHere(key: string, targets: readonly string[], here: read
   const cloud = skipped.filter((name) => name !== MACHINE);
   if (cloud.length === 0) return `${key}: none of its targets is on this machine: ${listens}; ${there}`;
   const list = cloud.map((name) => `\`${name}\``).join(", ");
-  return `${key}: none of its targets is on this machine: ${list} ${cloud.length === 1 ? "isn't" : "aren't"} turned on here (\`towerline config add targets ${cloud.join(",")}\`, then restart the agent, unless TOWERLINE_TARGETS says its targets; ${there})${cloud.length === skipped.length ? "" : `; ${listens}`}`;
+  return `${key}: none of its targets is on this machine: ${list} ${cloud.length === 1 ? "isn't" : "aren't"} turned on here (\`towerline config add targets ${cloud.join(",")}\`, unless TOWERLINE_TARGETS says its targets; ${there})${cloud.length === skipped.length ? "" : `; ${listens}`}`;
 }
 
 /**
@@ -578,8 +584,14 @@ export interface KnownTarget {
    * With `repo`, no job of that repository: one for each it is so for.
    */
   full?: { why: string; again: number; repo?: string }[];
-  /** How many jobs a target that runs them itself runs at once (its provider's limit, or its own). */
+  /** How many jobs a target that runs them itself runs at once: its provider's limit, or the user's when that is fewer. */
   room?: number;
+  /** The user's own limit, when they gave one, and its provider's, when it is known. */
+  most?: number;
+  plan?: number;
+  /** The sizes its machines may have there, its provider's own first, and the one the user chose (`4x8`). */
+  sizes?: string[];
+  size?: string;
   /** Where its provider's key is, and whether the agent has it (else it uses its CLI's own sign-in). */
   key?: KeyPlace;
 }

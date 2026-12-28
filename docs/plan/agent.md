@@ -50,9 +50,9 @@ Part of [the plan](../PLAN.md). Read it before you change the agent's process, i
   agent that runs makes it (`POST /v1/config`); with none, or one from before it, the CLI does. The whole file is
   checked as the agent reads it, then put in place in one step; one that is wrong already is never written over. The
   agent takes new slots at once: more start what waits, fewer let what runs go on. Fewer than a waiting job needs, with
-  no other target to take it, are refused, saying the job: it would never start. The targets and their keys are made as
-  the agent starts, so a change to them, or to the file by hand, needs `towerline agent restart`, which is said. The
-  agent leaves its providers' keys out of the environment of the runs it starts, by the names it started with: the file
+  no other target to take it, are refused, saying the job: it would never start. A cloud's settings count at once too
+  (`docs/plan/targets.md` › A cloud's settings). The variables that keys are in are read as the agent starts, so a change to
+  them, or to the file by hand, needs `towerline agent restart`, which is said. The agent leaves its providers' keys out of the environment of the runs it starts, by the names it started with: the file
   may name others by then.
 - **One cloud target on or off** (TOW-66): `towerline config add targets boat` and `config remove targets boat` leave the
   others as the file has them (`github`, when it says none). The CLI works out the new list and sends it whole, as `set

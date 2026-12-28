@@ -85,7 +85,7 @@ here, in the code or on a card, is the section of that name: this list says whic
 - [targets](plan/targets.md): before you change what every target shares, a start that is refused, or the providers'
   keys.
   › Cloud targets · › A start that is refused · › Providers' keys, and what a machine says of its targets ·
-  › Keys saved here · › What a user is told
+  › Keys saved here · › A cloud's settings · › What a user is told
 - [github](plan/github.md): before you change the dispatcher (`.github/workflows/towerline.yml`), or the checks of pull
   requests from outside.
   › GitHub's machines · › Pull requests
@@ -111,7 +111,7 @@ here, in the code or on a card, is the section of that name: this list says whic
 - [cloudflare](plan/cloudflare.md): before you change `src/cloudflare/`, or how `towerline router` sets it up.
   › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up
 - [router-page](plan/router-page.md): before you change the dashboard's Router page.
-  › What it has · › A cloud's key
+  › What it has · › A cloud's row · › A cloud's key
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
   `menubar/`.
   › The command line · › The dashboard · › The menu bar · › The standby

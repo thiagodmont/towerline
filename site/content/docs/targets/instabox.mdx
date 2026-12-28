@@ -33,8 +33,9 @@ No browser on that machine, such as a server? [Save a key instead](/docs/targets
 
 ```sh
 towerline config add targets instabox
-towerline agent restart
 ```
+
+It counts at once. Before 0.33.0, run `towerline agent restart` after it.
 
 The places you turned on before stay on. Since 0.30.0.
 
@@ -98,7 +99,7 @@ Teammates without Instabox aren't affected: their machines skip it.
 
 | What | On Instabox |
 | --- | --- |
-| **Jobs at once** | What your plan allows: 1 on the free plan, 100 on Pro. A box you made by hand takes one of them. `max_jobs` can lower it. |
+| **Jobs at once** | What your plan allows: 1 on the free plan, 100 on Pro. A box you made by hand takes one of them. `max_jobs` can lower it for a project. So can you, for all your projects (`towerline config set most.instabox 5`), since 0.33.0. |
 | **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
 | **Cost** | Nothing on the free plan. Pro is $20 a month, which includes $20 of use: $0.004 an hour for each vCPU, and $0.00225 for each GiB of memory. |
 | **System** | Linux on x64 (Debian). A `macos-*` job never goes there. |

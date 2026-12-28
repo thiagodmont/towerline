@@ -1,5 +1,6 @@
 import type { RouterView } from "./beats.ts";
 import { RIGHT } from "./byname.ts";
+import { sizeText } from "./clouds.ts";
 import { isRelativePath } from "./codehost.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import type { ConfigView } from "./configure.ts";
@@ -19,7 +20,6 @@ import {
   trendText,
   waitedMs,
 } from "./history.ts";
-import { savedText } from "./keys.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
 import { type MachinesView, type MachineView, machineStatus, mayRunText } from "./machines.ts";
 import type { Job } from "./model.ts";
@@ -31,6 +31,7 @@ import {
   CLOUD_NAMES,
   fullText,
   GITHUB,
+  GITHUB_ROOM,
   KEY_VARS,
   type KnownTarget,
   LOCAL,
@@ -122,7 +123,7 @@ const QUERY = [
   "rename",
   "remove",
   "cloud",
-  "key",
+  "do",
 ] as const;
 type Query = { [K in (typeof QUERY)[number]]?: string | undefined };
 
@@ -1247,49 +1248,21 @@ function quoted(text: string): Part {
   return text.split("`").map((piece, i) => (i % 2 === 1 ? html`<code>${piece}</code>` : piece));
 }
 
-/** How a cloud target is: the agent's words for one it has, else what becomes of it once the agent restarts. */
-function targetText(on: boolean, over: boolean, known: KnownTarget | undefined): Part {
-  if (known === undefined) return on && !over ? "On once the agent restarts" : "Not turned on";
-  const last = on || over ? "" : ". Off once the agent restarts";
-  if (known.unavailable !== undefined) return ["Can't run jobs now: ", quoted(known.unavailable), last];
-  const by =
-    known.key === undefined
-      ? ""
-      : known.key.saved !== undefined
-        ? `, with ${savedText(known.key.saved)}`
-        : known.key.set
-          ? html`, with the key in <code>${known.key.variable}</code>`
-          : ", with its CLI's own sign-in";
-  return ["Ready", by, known.room === undefined ? "" : `, at most ${plural(known.room, "job")} at a time`, last];
-}
-
 /**
  * This machine's settings, each part a form the page's script sends when it is saved (`data-setting`). A refresh
  * replaces each `data-part` alone, but a form being changed; what a save said (`role="status"`) is no part: it stays.
  */
-export function settingsPage(
-  view: ConfigView,
-  known: readonly KnownTarget[],
-  used: number,
-  network: NetworkStatus = {},
-): Html {
-  const { slots, targets, keys, listen, router } = view;
-  const over = view.targetsOver !== null;
+export function settingsPage(view: ConfigView, used: number, network: NetworkStatus = {}): Html {
+  const { slots, keys, listen, router } = view;
   const save = html`<button name="save" class="save" aria-disabled="true">Save</button>`;
   const row = (name: string) => {
-    const on = targets.value.includes(name);
     const key = keys[name];
     const usual = KEY_VARS[name];
-    return html`<li><label class="turn"><input type="checkbox" name="targets" value="${name}"${on ? html` checked` : ""}><span class="dot ${targetClass(name)}"></span>${targetName(name)}</label>
-<p class="quiet">${targetText(
-      on,
-      over,
-      known.find((t) => t.name === name),
-    )}</p>
+    return html`<li><p class="turn"><span aria-hidden="true" class="dot ${targetClass(name)}"></span>${targetName(name)}</p>
 ${
   key === undefined
     ? html`<p class="sub">Its token is in <code>GH_TOKEN</code> or <code>GITHUB_TOKEN</code></p>`
-    : html`<label class="key">Variable its API key is in <input name="keys.${name}" value="${key.value}" data-usual="${usual}" placeholder="${usual}" aria-describedby="targets-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`
+    : html`<label class="key"><span>Variable <span class="sr">${targetName(name)}'s</span><span aria-hidden="true">its</span> API key is in</span> <input name="keys.${name}" value="${key.value}" data-usual="${usual}" placeholder="${usual}" aria-describedby="targets-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`
 }</li>`;
   };
   return html`<div class="bar top"><h1 tabindex="-1">Settings</h1></div>
@@ -1304,11 +1277,9 @@ ${
 <p class="quiet" data-part="role">Now: ${roleText(view.role)}</p>
 <div class="slots"><form data-setting="slots" data-part="slots" aria-labelledby="slots-title"><div class="stepper"><button type="button" name="fewer" data-step="-1" aria-label="One slot fewer">−</button><input name="slots" value="${slots.value}" inputmode="numeric" pattern="[0-9]+" title="A whole number, 0 or more" required aria-labelledby="slots-title" aria-describedby="slots-what slots-said" autocomplete="off"><button type="button" name="more" data-step="1" aria-label="One slot more">+</button></div>${save}</form><p class="quiet" data-part="use">${slotsUsed(used, slots.running ?? slots.value)}</p></div>
 <p class="said" id="slots-said" role="status"></p></section>
-<section class="setting" aria-labelledby="targets-title"><h2 id="targets-title">Cloud targets</h2>
-<p class="quiet">Where else this machine may send jobs. A change here needs an agent restart.${
-    over ? html` The agent was started with <code>${view.targetsOver}</code>, which says its targets over these.` : ""
-  }</p>
-<form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${CLOUD_NAMES.map(row)}</ul>${save}<p class="quiet">Name the variable, never the key. To save the key itself: <a href="${route(ROUTER)}">Your clouds</a>.</p></form>
+<section class="setting" aria-labelledby="targets-title"><h2 id="targets-title">Clouds</h2>
+<p class="quiet">Turn them on and off, limit them and save their keys in <a href="${route(ROUTER)}">Your clouds</a>. Here you only name the variable that a key is in, when it isn't saved there. A change here needs an agent restart.</p>
+<form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${CLOUD_NAMES.map(row)}</ul>${save}<p class="quiet">Name the variable, never the key.</p></form>
 <p class="said" id="targets-said" role="status"></p></section>
 <section class="setting" aria-labelledby="among-title"><h2 id="among-title">Other machines</h2>
 <p class="quiet">Your other computers can run this one's jobs, or this one can run another's: not both. <a href="${route(ROUTER)}">See the machines</a></p>
@@ -1336,8 +1307,10 @@ export interface RouterAsked {
   back?: BackJobs;
   /** The settings of the clouds, and how the agent has each; or why `config.json` can't be read. */
   clouds?: Clouds | { wrong: string };
-  /** Their API keys, when this page may change them; the cloud being edited, and what of its key (`replace`, `remove`). */
+  /** Whether this page may turn them on and off, and edit them; and their API keys, when it may change those. */
+  edits?: boolean;
   keys?: KeysView;
+  /** The cloud being edited; or what else is asked of it: another key, or no key (`replace`, `remove`), or to turn it `off`. */
   cloud?: string;
   change?: string | undefined;
   join?: { id: string; joining: Joining };
@@ -1351,7 +1324,7 @@ export interface RouterAsked {
 
 /** The clouds, as this machine's settings and its agent have them. */
 export interface Clouds {
-  config: Pick<ConfigView, "targets" | "targetsOver">;
+  config: Pick<ConfigView, "targets" | "targetsOver" | "most" | "size">;
   known: readonly KnownTarget[];
 }
 
@@ -1702,18 +1675,19 @@ function standbyWords({ takes, paused, is, since, why }: LsStandby, now: number,
   return isDeaf ? html`<b class="bad">It hears no push,</b> so it takes over nothing.` : html`<b>Ready.</b>`;
 }
 
-/** The clouds that jobs can go to: how each is, how many of its jobs run, and where its key is. */
+/** The clouds that jobs can go to: how each is, how many of its jobs run, and where its key is; and the one being edited. */
 function cloudsPart(
   view: MachinesView,
   ls: Pick<LsView, "targets">,
   now: number,
   clock: Clock,
-  { clouds, keys, cloud, change }: RouterAsked,
+  { clouds, edits = false, keys, cloud, change }: RouterAsked,
 ): Html {
   const router = view.machines.find((m) => m.role.router);
   const here = itself(view.machines.find((m) => m.here));
-  const settings = html`<a href="${route("/settings")}">Settings</a>`;
-  const edited = keys?.keys.find((key) => key.name === cloud);
+  const edited = edits && clouds !== undefined && !("wrong" in clouds) && CLOUD_NAMES.includes(cloud ?? "");
+  const saved = keys?.keys.find((key) => key.name === cloud)?.saved;
+  const over = clouds !== undefined && "config" in clouds ? clouds.config.targetsOver : null;
   const table = () => {
     if (clouds === undefined) return "";
     if ("wrong" in clouds) return html`<p class="bad">${quoted(clouds.wrong)}.</p>`;
@@ -1722,73 +1696,135 @@ function cloudsPart(
     const row = (name: string) => {
       const its = known.find((t) => t.name === name);
       const on = config.targets.value.includes(name);
-      const over = config.targetsOver !== null;
       const running = ls.targets.find((t) => t.name === name)?.running.length ?? 0;
       const key = keys?.keys.find((one) => one.name === name);
-      const edit =
-        keys === undefined
+      const turn =
+        over !== null
           ? ""
-          : key === undefined
-            ? html`<td class="acts none"></td>`
-            : html`<td class="acts"><a class="act" href="${route(ROUTER, { cloud: name })}" aria-label="Edit ${targetName(name)}">Edit</a></td>`;
-      return html`<tr${its === undefined ? html` class="quiet"` : ""}><td><span aria-hidden="true" class="${its === undefined ? "mark" : `dot ${targetClass(name)}`}"></span><b>${targetName(name)}</b></td><td>${cloudStatus(on, over, its, now)}</td>${cell(its === undefined && running === 0 ? undefined : running)}${cell(its?.room)}${cell(cloudKey(name, its, key))}${edit}</tr>${
-        keys === undefined || key === undefined || key !== edited
-          ? ""
-          : html`<tr class="ask choose" data-key="${name} edit"><td colspan="6"><fieldset><legend>Edit ${targetName(name)}</legend>
-${keyPart(key, change, { running, clock, here, where: keys.kept === "keychain" ? `${here}'s Keychain` : `a file of ${here} that only you can read` })}
-<p class="said" id="key-said" role="status"></p></fieldset></td></tr>`
+          : on
+            ? html` <a class="act" href="${route(ROUTER, { cloud: name, do: "off" })}" aria-label="Turn off ${targetName(name)}">Turn off</a>`
+            : html` <button type="button" class="act" data-on="${name}" aria-label="Turn on ${targetName(name)}">Turn on</button>`;
+      const acts = edits
+        ? html`<td class="acts"><a class="act" href="${route(ROUTER, { cloud: name })}" aria-label="Edit ${targetName(name)}">Edit</a>${turn}</td>`
+        : "";
+      return html`<tr${its === undefined ? html` class="quiet"` : ""}><td><span aria-hidden="true" class="${its === undefined ? "mark" : `dot ${targetClass(name)}`}"></span><b>${targetName(name)}</b></td><td>${cloudStatus(on, over !== null, its, running, now)}</td>${cell(its === undefined && running === 0 ? undefined : running)}${cell(its?.room)}${cell(cloudKey(name, its, key))}${acts}</tr>${
+        edited && name === cloud
+          ? html`<tr class="ask choose" data-key="${name} edit"><td colspan="6"><fieldset>${editPart(name, { config, its, on: on && over === null, key, change, running, clock, here, keychain: keys?.kept === "keychain" })}
+<p class="said" id="cloud-said" role="status"></p></fieldset></td></tr>`
+          : ""
       }`;
     };
     return html`<div class="scroll"><table class="rows clouds"><thead><tr><th scope="col">Cloud</th><th scope="col">Status</th><th scope="col">In use</th><th scope="col">At most</th><th scope="col">Key</th>${
-      keys === undefined ? "" : html`<th scope="col"><span class="sr">Change</span></th>`
+      edits ? html`<th scope="col"><span class="sr">Change</span></th>` : ""
     }</tr></thead><tbody>${CLOUD_NAMES.map(row)}</tbody></table></div>`;
   };
-  // A cloud being edited, the list is a form whose field stays while it is typed in: what it is of is in `data-from`.
-  const list =
-    edited === undefined
-      ? html`<div data-part="clouds">${table()}</div>`
-      : html`<form data-part="clouds" data-cloud="${edited.name}" data-from="${[edited.name, change, edited.saved?.at].join(" ")}">${table()}</form>`;
+  // A cloud being edited, the list is a form whose fields stay while they are changed: what it is of is in `data-from`.
+  const list = edited
+    ? html`<form data-part="clouds" data-cloud="${cloud}" data-from="${[cloud, change, saved?.at].join(" ")}">${table()}</form>`
+    : html`<div data-part="clouds">${table()}</div>`;
   return html`<section class="routing" aria-labelledby="clouds-title"><h2 id="clouds-title">Your clouds</h2>
+<p class="said" id="clouds-said" role="status"></p>
 ${list}
-<p class="quiet">${
-    router?.here === false ? `For the queue of ${here}: the router has its own. ` : ""
-  }Turn one on or off, and name the variable that its key is in, in ${settings}.</p></section>`;
+<p class="quiet">${router?.here === false ? `For the queue of ${here}: the router has its own. ` : ""}${
+    over === null ? "" : html`The agent was started with <code>${over}</code>, which says which ones are on. `
+  }The variable that a key is in, when it isn't saved here, is named in <a href="${route("/settings")}">Settings</a>.</p></section>`;
+}
+
+/** What the panel of a cloud is made of. */
+interface Edited {
+  config: Clouds["config"];
+  its: KnownTarget | undefined;
+  /** Whether it is on, and this page may turn it off. */
+  on: boolean;
+  key: KeyView | undefined;
+  change: string | undefined;
+  running: number;
+  clock: Clock;
+  here: string;
+  keychain: boolean;
+}
+
+/** The panel under a cloud's row: all that can be changed of it, with one Save; or what is asked before one of the rest. */
+function editPart(name: string, edited: Edited): Html {
+  const { its, on, key, change, running, here, keychain } = edited;
+  const cloud = targetName(name);
+  const back = route(ROUTER, { cloud: name });
+  if (change === "off" && on) {
+    const [end, now] = running === 1 ? ["let it end", "end it now"] : ["let them end", "end them now"];
+    return html`<legend>Turn ${cloud} off?</legend>
+<p data-first tabindex="-1">No new job goes there.${running === 0 ? "" : ` ${plural(running, "job runs", "jobs run")} there now.`}${key?.saved == null ? "" : " The key stays saved, for when you turn it on again."}</p>
+<p class="do">${
+      running === 0
+        ? html`<button class="b solid" name="off">Turn off</button>`
+        : html`<button class="b solid" name="off">Turn off, ${end}</button> <button class="b red" name="end">Turn off, ${now}</button>`
+    } <a class="b" href="${route(ROUTER)}">Cancel</a></p>`;
+  }
+  const where = keychain ? `${here}'s Keychain` : `a file of ${here} that only you can read`;
+  if (change === "remove" && key?.saved != null) {
+    return html`<legend>Edit ${cloud}</legend>
+${removeKey(key, { running, here, back })}`;
+  }
+  // What is missing for it to run jobs is asked for first.
+  const wantsKey =
+    key !== undefined && (change === "replace" || (key.saved === null && its?.unavailable !== undefined));
+  return html`<legend>Edit ${cloud}</legend>
+${cloudFields(name, edited, !wantsKey)}
+${
+  key === undefined
+    ? name === GITHUB
+      ? html`<p class="quiet">Its token is in <code>GH_TOKEN</code> or <code>GITHUB_TOKEN</code>, else it is the sign-in of <code>gh</code>.</p>`
+      : ""
+    : keyPart(key, { replaces: change === "replace", isFirst: wantsKey, clock: edited.clock, where })
+}
+<p class="do"><button class="b solid" name="save" aria-disabled="true">Save</button> <a class="b" href="${change === "replace" ? back : route(ROUTER)}">Cancel</a></p>`;
+}
+
+/** How many jobs run on a cloud at most, and the size of its machines where there are some to choose from. */
+function cloudFields(name: string, { config, its }: Edited, isFirst: boolean): Html {
+  const [most, size] = [config.most[name]?.value ?? null, config.size[name]?.value ?? null];
+  const plan = name === GITHUB ? GITHUB_ROOM : its?.plan;
+  const [own, ...others] = its?.sizes ?? [];
+  const choices = [
+    // Its provider's own is what there is with none chosen; and one chosen may be the same, now.
+    ["", own === undefined || size === own ? `${targetName(name)}'s own` : sizeText(own)],
+    ...others.map((one) => [one, sizeText(one)]),
+    ...(size === null || others.includes(size)
+      ? []
+      : [[size, `${sizeText(size)}${own === undefined || size === own ? "" : ", which its plan hasn't"}`]]),
+  ] as [string, string][];
+  return html`<div class="fields"><p><label for="cloud-most">At most, at once</label><input id="cloud-most" name="most" class="name" type="text" value="${most ?? ""}" placeholder="${plan ?? ""}" inputmode="numeric" pattern="[1-9][0-9]{0,2}|1000" title="A whole number, 1 to 1000, or nothing" autocomplete="off" aria-describedby="cloud-most-what cloud-said"${isFirst ? html` data-first` : ""}></p>${
+    choices.length === 1
+      ? ""
+      : html`<p><label for="cloud-size">Size of a box</label><select id="cloud-size" name="size" class="name" aria-describedby="cloud-said">${choices.map(
+          ([value, words]) =>
+            html`<option value="${value}"${value === (size ?? "") ? html` selected` : ""}>${words}</option>`,
+        )}</select></p>`
+  }</div>
+<p class="quiet" id="cloud-most-what">With no number: ${
+    name === GITHUB
+      ? `${GITHUB_ROOM}, as many as GitHub Free runs.`
+      : `as many as its plan runs${plan === undefined ? "" : `, ${plan} now`}.`
+  }</p>`;
 }
 
 /**
- * A cloud's API key, under its row: the field that one is pasted in, the one saved with what is done with it, or whether to
- * remove it. No more of it than its end is ever here. The field isn't a password's (its letters are hidden by the page's
- * style), so that no browser offers to keep what is in it.
+ * A cloud's API key, in its panel: the field that one is pasted in, or the one saved with what is done with it. No more of
+ * it than its end is ever here. The field isn't a password's (its letters are hidden by the page's style), so that no
+ * browser offers to keep what is in it.
  */
 function keyPart(
   { name, variable, set, saved, on, unavailable }: KeyView,
-  change: string | undefined,
-  { running, clock, here, where }: { running: number; clock: Clock; here: string; where: string },
+  { replaces, isFirst, clock, where }: { replaces: boolean; isFirst: boolean; clock: Clock; where: string },
 ): Html {
   const cloud = targetName(name);
-  const back = route(ROUTER, { cloud: name });
-  const ends = saved?.ends == null ? "" : html` that ends in ${saved.ends}`;
-  if (saved === null || change === "replace") {
+  if (saved === null || replaces) {
     const now =
       saved !== null
-        ? html`It takes the place of the key${ends}, once a job could run with it.`
+        ? html`It takes the place of the key${endsIn(saved)}, once a job could run with it.`
         : html`A job must be able to run with it, or it isn't saved.${set ? html` It is used instead of the one in <code>${variable}</code>.` : ""}`;
     return html`<label for="cloud-key">${cloud} key</label>
-<p class="do key"><input id="cloud-key" name="key" class="name secret" type="text" placeholder="Paste it here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="key-what key-said" data-first> <button class="b solid" name="save" aria-disabled="true">Save</button> <a class="b" href="${saved === null ? route(ROUTER) : back}">Cancel</a></p>
+<p class="do key"><input id="cloud-key" name="key" class="name secret" type="text" placeholder="Paste it here" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="key-what cloud-said"${isFirst ? html` data-first` : ""}></p>
 <p class="quiet" id="key-what">${now} It is kept in ${where}, and this page never shows more than its last 4 characters.</p>`;
-  }
-  if (change === "remove") {
-    return html`<p data-first tabindex="-1"><b>Remove the ${cloud} key${ends}?</b> ${
-      set
-        ? html`Jobs there then use the one in <code>${variable}</code>.`
-        : `Then no job runs there, unless its CLI is signed in on ${here}.`
-    } The key itself goes on working until you end it at ${cloud}.</p>
-${
-  running === 0
-    ? ""
-    : html`<p class="stays">${plural(running, "job runs", "jobs run")} there now with it: it can be removed once ${running === 1 ? "that one ends" : "they end"}.</p>`
-}
-<p class="do">${running === 0 ? html`<button class="b red" name="remove">Remove it</button> ` : ""}<a class="b" href="${back}">Keep it</a></p>`;
   }
   const at = saved.at === null ? "" : `Saved ${clock(saved.at)}, in ${where}.`;
   const how =
@@ -1799,16 +1835,39 @@ ${
         : on
           ? at
           : `${at} It is used once ${cloud} is on.`;
-  return html`<p class="its-key" data-first tabindex="-1"><b>Key</b> <span class="ends">${
+  return html`<p class="its-key" tabindex="-1"><b>Key</b> <span class="ends">${
     saved.ends === null ? "" : html`<span class="sr">ends in </span><span aria-hidden="true">•••• </span>${saved.ends}`
   }</span> <span>${how}</span></p>
-<p class="its-acts"><button class="act" name="test">Test</button> <a class="act" href="${route(ROUTER, { cloud: name, key: "replace" })}">Replace</a> <a class="act" href="${route(ROUTER, { cloud: name, key: "remove" })}">Remove</a></p>
-<p class="do"><a class="b" href="${route(ROUTER)}">Close</a></p>`;
+<p class="its-acts"><button type="button" class="act" name="test">Test</button> <a class="act" href="${route(ROUTER, { cloud: name, do: "replace" })}">Replace</a> <a class="act" href="${route(ROUTER, { cloud: name, do: "remove" })}">Remove</a></p>`;
+}
+
+const endsIn = (saved: KeyView["saved"]): Part => (saved?.ends == null ? "" : html` that ends in ${saved.ends}`);
+
+/** Whether to remove a cloud's saved key, with what comes of it: not while jobs run with it. */
+function removeKey(
+  { name, variable, set, saved }: KeyView,
+  { running, here, back }: { running: number; here: string; back: string },
+): Html {
+  const cloud = targetName(name);
+  return html`<p data-first tabindex="-1"><b>Remove the ${cloud} key${endsIn(saved)}?</b> ${
+    set
+      ? html`Jobs there then use the one in <code>${variable}</code>.`
+      : `Then no job runs there, unless its CLI is signed in on ${here}.`
+  } The key itself goes on working until you end it at ${cloud}.</p>
+${
+  running === 0
+    ? ""
+    : html`<p class="stays">${plural(running, "job runs", "jobs run")} there now with it: it can be removed once ${running === 1 ? "that one ends" : "they end"}.</p>`
+}
+<p class="do">${running === 0 ? html`<button class="b red" name="remove">Remove it</button> ` : ""}<a class="b" href="${back}">Keep it</a></p>`;
 }
 
 /** How a cloud is, for its row: as the agent has it, else what becomes of it once that restarts. */
-function cloudStatus(on: boolean, over: boolean, its: KnownTarget | undefined, now: number): Part {
-  if (its === undefined) return on && !over ? "On once the agent restarts" : "Off";
+function cloudStatus(on: boolean, over: boolean, its: KnownTarget | undefined, running: number, now: number): Part {
+  if (its === undefined) {
+    if (on && !over) return "On once the agent restarts";
+    return running === 0 ? "Off" : "Off. What runs there goes on to its end";
+  }
   const last = on || over ? "" : ". Off once the agent restarts";
   if (its.unavailable !== undefined)
     return html`<b class="bad">Can't run jobs now:</b> ${quoted(its.unavailable)}${last}`;

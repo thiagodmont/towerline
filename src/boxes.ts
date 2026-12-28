@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LogCopy, PackCopy } from "./boxfiles.ts";
 import type { Git } from "./checkout.ts";
+import { sizeText } from "./clouds.ts";
 import { type KeyPlace, type ProviderKey, placeOfKey } from "./keys.ts";
 import { cutText, keptOf, LOG_CAP } from "./logs.ts";
 import {
@@ -48,13 +49,20 @@ export const waitOf = (seconds: unknown): number | undefined =>
  * A provider's boxes, as a box target asks for them: through its CLI, with its user's own sign-in (as the GitHub
  * target uses `gh`). Never with a credential from a repository. Each throws when the CLI can't do it.
  */
+/** What a provider says of its plan, as far as it does. */
+export interface Plan {
+  /** How many boxes run at once. */
+  boxes?: number;
+  /** The sizes there are (`SIZE`), the provider's own first: with none said, there is no choice. */
+  sizes?: readonly string[];
+}
+
 export interface Boxes {
   /** Why boxes can't be made now (no `instabox`, nobody signed in), or nothing when they can. */
   ready(): Promise<string | undefined>;
-  /** How many boxes its plan runs at once, or nothing when it doesn't say. */
-  plan(): Promise<number | undefined>;
-  /** Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. */
-  create(name: string, job: string, deleteAfter: string): Promise<string>;
+  plan(): Promise<Plan>;
+  /** Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. Of `size`, if any. */
+  create(name: string, job: string, deleteAfter: string, size?: string): Promise<string>;
   /** The boxes tagged with a job. */
   tagged(job: string): Promise<string[]>;
   /** A box's job (the one it is tagged with, if any) and state (`running`, `stopped`…), or `null` when there is none. */
@@ -369,9 +377,11 @@ export interface BoxTargetOptions {
   cancelMs?: number;
   /**
    * How many of its jobs run at once, at most: as many boxes as its plan runs at once (`Boxes.plan`, asked as it is
-   * checked), or this when it is fewer. One until the plan is known.
+   * checked), or this, as it is now, when it is fewer. One until the plan is known.
    */
-  room?: number;
+  room?: (() => number | undefined) | undefined;
+  /** The size of the boxes to come, as it is now (`SIZE`); the provider's own with none. */
+  size?: (() => string | undefined) | undefined;
   /**
    * When a box is deleted whatever happens: past a job's run limit (120 minutes, which the box keeps) and its setup.
    * Only the last word: the agent deletes its boxes, and a box no agent asks after powers off. With boxes that are
@@ -446,8 +456,10 @@ export class BoxTarget implements Target {
   readonly #logMost: number;
   readonly #mostMs: number;
   readonly #cancelMs: number;
-  readonly #most: number;
-  #room = 1;
+  readonly #most: () => number | undefined;
+  readonly #size: () => string | undefined;
+  /** Its plan, once a check has heard it. */
+  #plan: Plan | undefined;
   readonly #deleteAfter: string;
   readonly #keepEveryMs: number;
   readonly #pushWaitMs: number;
@@ -494,7 +506,8 @@ export class BoxTarget implements Target {
     logMost = LOG_MOST,
     mostMs = MOST_MS,
     cancelMs = CANCEL_MS,
-    room = Number.POSITIVE_INFINITY,
+    room = () => undefined,
+    size = () => undefined,
     deleteAfter = "130m",
     keepEveryMs = 60_000,
     pushWaitMs = PUSH_WAIT_MS,
@@ -518,6 +531,7 @@ export class BoxTarget implements Target {
     this.#mostMs = mostMs;
     this.#cancelMs = cancelMs;
     this.#most = room;
+    this.#size = size;
     this.#deleteAfter = deleteAfter;
     this.#keepEveryMs = keepEveryMs;
     this.#pushWaitMs = pushWaitMs;
@@ -527,24 +541,28 @@ export class BoxTarget implements Target {
   }
 
   unavailable(): string | undefined {
-    return this.#why;
+    if (this.#why !== undefined) return this.#why;
+    const [size, sizes] = [this.size, this.sizes];
+    // A plan that changed, or a setting written by hand: each start would be refused.
+    if (size === undefined || sizes === undefined || sizes.includes(size)) return undefined;
+    return `its plan has no box of ${sizeText(size)}: choose another size (\`towerline config set size.${this.name} ${sizes[0]}\`), or unset it`;
   }
 
   async check(): Promise<void> {
     const nth = ++this.#checks;
-    let room = this.#room;
+    let plan = this.#plan;
     let why: string | undefined;
     try {
       why = (await this.#key?.look?.()) ?? (await this.#boxes.ready());
       // Its plan says how many boxes run at once: a plan that changes is seen at the next check.
-      if (why === undefined) room = Math.min(this.#most, (await this.#boxes.plan()) ?? 1);
+      if (why === undefined) plan = await this.#boxes.plan();
     } catch (error) {
       why = `${this.#provider} couldn't be asked: ${(error as Error).message}`;
     }
     if (nth < this.#answered) return;
     this.#answered = nth;
     this.#why = why;
-    this.#room = room;
+    this.#plan = plan;
   }
 
   /** Where its provider's key is now, when it can have one. */
@@ -560,7 +578,26 @@ export class BoxTarget implements Target {
 
   /** How many of its jobs run at once now. */
   get room(): number {
-    return this.#room;
+    if (this.#plan === undefined) return 1;
+    // A plan that doesn't say runs what its user says, or one: what is refused then waits.
+    const { boxes } = this.#plan;
+    return boxes === undefined ? (this.most ?? 1) : Math.min(this.most ?? boxes, boxes);
+  }
+
+  get most(): number | undefined {
+    return this.#most();
+  }
+
+  get plan(): number | undefined {
+    return this.#plan?.boxes;
+  }
+
+  get sizes(): readonly string[] | undefined {
+    return this.#plan?.sizes;
+  }
+
+  get size(): string | undefined {
+    return this.#size();
   }
 
   refuses(job: JobRequest): string | undefined {
@@ -572,7 +609,7 @@ export class BoxTarget implements Target {
   }
 
   hasRoom(_job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean {
-    return running.length < this.#room;
+    return running.length < this.room;
   }
 
   async start(job: Job, turn?: StartTurn): Promise<Started> {
@@ -599,7 +636,7 @@ export class BoxTarget implements Target {
       let box: string;
       if (this.#stopped) throw new Error("the agent is stopping");
       try {
-        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter);
+        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, this.size);
       } catch (error) {
         // It may have made one all the same (an answer lost): none is left behind.
         const swept = await this.#sweep(job.id).then(

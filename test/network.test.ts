@@ -8,6 +8,7 @@ import { type Agent, startAgent } from "../src/agent.ts";
 import { type Certificate, keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { CloudSettings } from "../src/clouds.ts";
 import { type Code, codeText, MOST_ADDRESSES, parseCode } from "../src/code.ts";
 import { machines } from "../src/commands.ts";
 import { changeConfig, readConfig } from "../src/config.ts";
@@ -57,7 +58,7 @@ const home = (name: string) => join(root, name);
 /** An agent of a machine called `name`, which asks and tries again quickly. */
 function machine(name: string, addresses: () => Promise<string[]> = async () => [], holdMs = 100): Agent {
   // With no cloud target, as its environment says: its settings never ask for a restart over them.
-  const targets = { targets: [], targetsFrom: "TOWERLINE_TARGETS" };
+  const targets = { targets: [], clouds: new CloudSettings({ TOWERLINE_TARGETS: "" }, {}, "") };
   const agent = startAgent({
     dir: home(name),
     ...targets,
