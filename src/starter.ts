@@ -314,7 +314,7 @@ export class Starter {
       if ((await this.#host.read(ROUTER)) !== said) await this.#host.write(ROUTER, said);
       Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const { standing } = kept;
-      kept.stood ??= stoodBy({}, now);
+      kept.stood ??= stoodBy({}, standing?.since ?? now);
       const back = now - kept.since;
       const isLent = kept.lent !== undefined;
       const yours =
@@ -676,7 +676,7 @@ function stoodBy({ stood, standing }: Pick<Kept, "stood" | "standing">, now: num
     month: month.name,
     ms: kept(month) + there(month),
     before: (stood?.month === month.name ? stood.before : kept(before)) + there(before),
-    since: stood?.since ?? now,
+    since: stood?.since ?? standing?.since ?? now,
   };
 }
 

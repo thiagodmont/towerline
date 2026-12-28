@@ -627,6 +627,11 @@ describe("how long a standby stood in", () => {
     await its.time.pass(5 * MINUTE);
     return its;
   };
+  /** Goes on until then, with nothing new meanwhile but for the last while. */
+  const until = async (its: World, at: number) => {
+    its.time.leap(at - 5 * MINUTE);
+    await its.time.pass(5 * MINUTE);
+  };
   /** Has its router sleep for so long, and be back for long enough. */
   const sleeps = async (its: World, ms: number) => {
     its.router.sleeps();
@@ -663,21 +668,45 @@ describe("how long a standby stood in", () => {
     expect([its.router.last?.standby === undefined, said(its)]).toEqual([true, ["2026-12", 7, 0]]);
   });
 
+  it("is counted since the one that was there as the count began, with a starter from before it", async () => {
+    // It comes while one stands in, and its router is heard before that one ends, or not.
+    for (const isHeard of [true, false]) {
+      const its = await from(Date.UTC(2026, 11, 3));
+      const forget = () => {
+        const { stood: _, ...older } = JSON.parse(its.host.texts.get("state") as string);
+        its.host.texts.set("state", JSON.stringify(older));
+      };
+      its.router.sleeps();
+      await its.time.pass(5 * HOUR);
+      forget();
+      its.router.wakes();
+      while (!isHeard && its.host.container !== undefined) {
+        await its.time.pass(1000);
+        if (its.host.container !== undefined) forget();
+      }
+      await its.time.pass(10 * MINUTE);
+      const { ms, since } = its.router.last?.stood as Stood;
+      expect(said(its)).toEqual(["2026-12", 5, 0]);
+      expect(since + ms).toBeLessThan(its.time.now);
+    }
+  });
+
   it("is each month's own, with the last one's beside it, and forgotten after that", async () => {
     const its = await from(Date.UTC(2026, 10, 28));
     await sleeps(its, 4 * HOUR);
-    await its.time.pass(Date.UTC(2026, 10, 30, 21) - its.time.now);
+    await until(its, Date.UTC(2026, 10, 30, 21));
     // Over the end of November: three hours of it, and two of December.
     await sleeps(its, 5 * HOUR);
     expect(said(its)).toEqual(["2026-12", 2, 7]);
-    await its.time.pass(Date.UTC(2027, 0, 1, 1) - its.time.now);
+    await until(its, Date.UTC(2027, 0, 1, 1));
     expect(said(its)).toEqual(["2027-01", 0, 2]);
     await sleeps(its, 3 * HOUR);
-    await its.time.pass(Date.UTC(2027, 2, 1, 1) - its.time.now);
+    await until(its, Date.UTC(2027, 2, 1, 1));
     expect(said(its)).toEqual(["2027-03", 0, 0]);
     // One that is there for all of a month and more.
     its.router.sleeps();
-    await its.time.pass(Date.UTC(2027, 4, 1, 6) - its.time.now);
+    await its.time.pass(10 * MINUTE);
+    await until(its, Date.UTC(2027, 4, 1, 6));
     its.router.wakes();
     await its.time.pass(1000);
     expect(said(its)).toEqual(["2027-05", 6, 30 * 24]);
