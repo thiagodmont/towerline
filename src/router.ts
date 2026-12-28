@@ -1,6 +1,8 @@
 import { lends, pauses, type RouterView, type StandbyView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { EXIT, type Io } from "./cli.ts";
-import { addCloudflare, type Made, readMade, removeCloudflare, type SetUpOptions } from "./cloudflare/setup.ts";
+import { addCloudflare, removeCloudflare } from "./cloudflare/command.ts";
+import { type Made, readMade } from "./cloudflare/made.ts";
+import type { SetUpOptions } from "./cloudflare/setup.ts";
 import { ago } from "./history.ts";
 import { folder, paths } from "./paths.ts";
 import { printable } from "./printable.ts";
