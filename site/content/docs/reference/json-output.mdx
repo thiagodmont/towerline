@@ -1197,6 +1197,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
     "heard": 1798370000000,
     "wrong": null,
     "stands": null,
+    "stood": { "month": "2026-12", "ms": 136800000, "before": 43200000, "since": 1793500000000 },
     "owes": false,
     "prepared": { "version": "0.32.0", "sent": "4be01c77d2f9", "why": null },
     "tokenEnds": 1829930000000
@@ -1225,6 +1226,7 @@ Whose the pushes of this machine's watched branches are now, and how its standby
 | `standby.heard` | number or `null` | When the starter answered last. `null`: not since this agent started. |
 | `standby.wrong` | string or `null` | Why the starter didn't answer, when it didn't the last time. |
 | `standby.stands` | object or `null` | When a standby is there: `since` when, `why` it doesn't work, or `null`, and `jobs`: how many of its own are `running` and `waiting`, or `null` when it didn't say (since 0.33.0). |
+| `standby.stood` | object or `null` | For how long a standby was there, as its starter counts it: `ms` in this `month` (`2026-12`, by UTC), `before` in the one before it, and `since` when it is counted. `null`: its starter is from before 0.34.0, or didn't answer yet. Since 0.34.0. |
 | `standby.owes` | boolean | Whether something of what the standby did isn't on this machine yet. |
 | `standby.prepared` | object or `null` | The `version` of Towerline it was prepared with, `sent`: by which `router add` (each has another), and `why` it can't start, or `null`. `null`: not yet. |
 | `standby.tokenEnds` | number or `null` | When its GitHub token ends. `null`: it has no end, or that isn't known yet. |

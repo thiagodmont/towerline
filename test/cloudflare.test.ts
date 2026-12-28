@@ -382,6 +382,9 @@ describe("the GitHub token of a standby at Cloudflare", () => {
 });
 
 describe("what Cloudflare runs", () => {
+  /** For how long there was a standby: none was. */
+  const stood = { month: expect.any(String), ms: 0, before: 0, since: expect.any(Number) };
+
   const key = "k".repeat(40);
   const ask = (path: string, its: string, body?: unknown) =>
     new Request(`https://standby.example${path}`, {
@@ -423,7 +426,7 @@ describe("what Cloudflare runs", () => {
     }
     expect(its.asked).toEqual([]);
     const res = await its.fetch(ask("/beat", key, beat));
-    expect([res.status, await res.json()]).toEqual([200, { schema: 1, yours: true, round: 0, turn: 0 }]);
+    expect([res.status, await res.json()]).toEqual([200, { schema: 1, yours: true, round: 0, turn: 0, stood }]);
     expect(its.asked).toEqual(["starter"]);
     // One of the router's machines too, with a key that only this router's can have: none stands that it could ask.
     const phone = "a".repeat(32);
@@ -491,6 +494,7 @@ describe("what Cloudflare runs", () => {
       yours: true,
       round: 0,
       turn: 0,
+      stood,
     });
   });
 });

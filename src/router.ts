@@ -12,7 +12,7 @@ import { changeStandby } from "./standbycommand.ts";
 import { lends, pauses } from "./starterfile.ts";
 import type { System } from "./system.ts";
 import { VERSION } from "./version.ts";
-import { jobsThere, tokenText } from "./views.ts";
+import { jobsThere, stoodText, tokenText } from "./views.ts";
 
 /*
  * `towerline router` (docs/plan/cloudflare.md › Setting it up): how the pushes of the watched branches are routed, by this
@@ -215,6 +215,8 @@ export function routerText(its: RouterView, now: number, made?: Made): string {
     return `${["pushes: this machine's", ...all].join("\n")}\n`;
   }
   const { address, heard, lent, works, brings, wrong, stands, prepared, tokenEnds } = standby;
+  // An agent from before 0.34.0 says nothing of it.
+  const stood = stoodText(standby.stood ?? null, now);
   // As what that one did comes here; and they are its again once one can start, and hears any.
   const brought =
     prepared?.why != null
@@ -238,6 +240,7 @@ export function routerText(its: RouterView, now: number, made?: Made): string {
     }`,
     ...(works && !takes && !brings ? ["this machine: it runs the jobs that its standby gives it"] : []),
     `standby: ${standbyText(standby, now, hears.length === 0)}`,
+    ...(stood === undefined ? [] : [`this month: it stood in for ${stood}`]),
     ...(address === null
       ? []
       : [

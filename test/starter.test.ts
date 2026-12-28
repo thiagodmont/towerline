@@ -12,6 +12,7 @@ import {
   GAP_MS,
   parseBeat,
   SILENT_MS,
+  type Stood,
   THERE_MS,
   WAKES_MS,
 } from "../src/starter.ts";
@@ -26,6 +27,8 @@ const KEYS = { keys: { lacks: {} } };
 const PREPARED = { prepared: { version: "1.0.0", sent: "s1", ...KEYS } };
 /** The turn of a router's next word, which each beat uses up. */
 const TURN = expect.any(Number);
+/** For how long there was a standby: its own tests are below. */
+const STOOD = expect.any(Object);
 
 /** A world whose router has been there for a while, having seen one push. */
 async function world(seed?: number): Promise<World> {
@@ -43,7 +46,7 @@ describe("whose a push is", () => {
     const commit = its.push();
     await its.time.pass(5 * MINUTE);
     expect([its.taken, its.host.started]).toEqual([[["router", commit]], 0]);
-    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0, turn: TURN, ...PREPARED });
+    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0, turn: TURN, stood: STOOD, ...PREPARED });
   });
 
   it("is the standby's once the router is silent for two minutes, from the head that one dealt with", async () => {
@@ -89,7 +92,7 @@ describe("whose a push is", () => {
     expect(its.router.logs).toEqual({ [there]: `log of ${there}`, [meanwhile]: `log of ${meanwhile}` });
     // All of it is over there: the container, and what was kept of it.
     expect([its.host.container, [...its.host.texts.keys()].sort()]).toEqual([undefined, ["router", "state"]]);
-    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 1, turn: TURN, ...PREPARED });
+    expect(its.router.last).toEqual({ schema: 1, yours: true, round: 1, turn: TURN, stood: STOOD, ...PREPARED });
   });
 
   it("stays the standby's when the router wakes for less than a minute", async () => {
@@ -190,7 +193,7 @@ describe("whose a push is", () => {
     await its.time.pass(6 * MINUTE);
     expect([its.host.container, its.router.last]).toEqual([
       undefined,
-      { schema: 1, yours: true, round: 1, turn: TURN, ...PREPARED },
+      { schema: 1, yours: true, round: 1, turn: TURN, stood: STOOD, ...PREPARED },
     ]);
   });
 
@@ -368,7 +371,7 @@ describe("what a container starts from", () => {
       tries = 0;
       await its.time.pass(40_000);
       // What was prepared before isn't said to be ready now.
-      expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0, turn: TURN });
+      expect(its.router.last).toEqual({ schema: 1, yours: true, round: 0, turn: TURN, stood: STOOD });
       await its.time.pass(5 * MINUTE);
     };
     await again("s2");
@@ -526,7 +529,10 @@ describe("what a container starts from", () => {
     its.router.stand = false;
     its.begin();
     await its.time.pass(60 * MINUTE);
-    expect([its.host.prepared, its.router.last]).toEqual([[], { schema: 1, yours: true, round: 0, turn: TURN }]);
+    expect([its.host.prepared, its.router.last]).toEqual([
+      [],
+      { schema: 1, yours: true, round: 0, turn: TURN, stood: STOOD },
+    ]);
   });
 });
 
@@ -608,6 +614,73 @@ describe("a standby that stands for long", () => {
     }
     const names = [...its.host.texts.keys()].map((name) => name.replace(/-.*/, "")).sort();
     expect(names).toEqual(["copy", "heads", "loaded", ...Array(10).fill("log"), "router", "state"]);
+  });
+});
+
+describe("how long a standby stood in", () => {
+  const HOUR = 60 * MINUTE;
+  /** A world that begins at that time, for a while. */
+  const from = async (at: number) => {
+    const its = new World();
+    its.time.now = at;
+    its.begin();
+    await its.time.pass(5 * MINUTE);
+    return its;
+  };
+  /** Has its router sleep for so long, and be back for long enough. */
+  const sleeps = async (its: World, ms: number) => {
+    its.router.sleeps();
+    await its.time.pass(ms);
+    its.router.wakes();
+    await its.time.pass(10 * MINUTE);
+  };
+  /** Its month, and the hours of it and of the one before. One starts after two minutes, and gives back in a few: some of a tenth. */
+  const said = (its: World) => {
+    const { month, ms, before } = its.router.last?.stood as Stood;
+    return [month, ...[ms, before].map((time) => Math.round((10 * time) / HOUR) / 10)];
+  };
+
+  it("is counted while it is there, and added up over all there were", async () => {
+    const its = await from(Date.UTC(2026, 11, 3));
+    const began = its.router.last?.stood;
+    expect(began).toEqual({ month: "2026-12", ms: 0, before: 0, since: expect.closeTo(Date.UTC(2026, 11, 3), -3) });
+    // Silent for a moment, there is none.
+    await sleeps(its, MINUTE);
+    expect(its.router.last?.stood).toEqual(began as Stood);
+    await sleeps(its, 5 * HOUR);
+    const first = its.router.last?.stood as Stood;
+    expect([said(its), first.since]).toEqual([["2026-12", 5, 0], began?.since as number]);
+    // Not while the router is there.
+    await its.time.pass(3 * HOUR);
+    expect(its.router.last?.stood).toEqual(first);
+    // The one that is there is counted too, before it ends, and once.
+    its.router.sleeps();
+    await its.time.pass(2 * HOUR);
+    its.router.wakes();
+    await its.time.pass(1000);
+    expect([its.router.last?.standby === undefined, said(its)]).toEqual([false, ["2026-12", 7, 0]]);
+    await its.time.pass(10 * MINUTE);
+    expect([its.router.last?.standby === undefined, said(its)]).toEqual([true, ["2026-12", 7, 0]]);
+  });
+
+  it("is each month's own, with the last one's beside it, and forgotten after that", async () => {
+    const its = await from(Date.UTC(2026, 10, 28));
+    await sleeps(its, 4 * HOUR);
+    await its.time.pass(Date.UTC(2026, 10, 30, 21) - its.time.now);
+    // Over the end of November: three hours of it, and two of December.
+    await sleeps(its, 5 * HOUR);
+    expect(said(its)).toEqual(["2026-12", 2, 7]);
+    await its.time.pass(Date.UTC(2027, 0, 1, 1) - its.time.now);
+    expect(said(its)).toEqual(["2027-01", 0, 2]);
+    await sleeps(its, 3 * HOUR);
+    await its.time.pass(Date.UTC(2027, 2, 1, 1) - its.time.now);
+    expect(said(its)).toEqual(["2027-03", 0, 0]);
+    // One that is there for all of a month and more.
+    its.router.sleeps();
+    await its.time.pass(Date.UTC(2027, 4, 1, 6) - its.time.now);
+    its.router.wakes();
+    await its.time.pass(1000);
+    expect(said(its)).toEqual(["2027-05", 6, 30 * 24]);
   });
 });
 
@@ -1280,7 +1353,7 @@ describe("whatever happens", () => {
       expect([at, host.container, router.last]).toEqual([
         at,
         undefined,
-        { schema: 1, yours: true, round: expect.any(Number), turn: TURN, ...PREPARED },
+        { schema: 1, yours: true, round: expect.any(Number), turn: TURN, stood: STOOD, ...PREPARED },
       ]);
       expect([at, [...host.texts.keys()].sort()]).toEqual([at, ["router", "state"]]);
       aways += its.aways;

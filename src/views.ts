@@ -4,7 +4,7 @@ import type { StandbyView } from "./beats.ts";
 import type { PullRequest } from "./codehost.ts";
 import type { RunToCome } from "./coming.ts";
 import { type Unopened, unopenedText } from "./folders.ts";
-import { ago, percent, usageOf } from "./history.ts";
+import { ago, minutes, percent, usageOf } from "./history.ts";
 import { lacking } from "./labels.ts";
 import { FILES_CAP, FILES_MAX_AGE_MS, LOG_MAX_AGE_MS, LOGS_CAP } from "./logs.ts";
 import { type Job, LocalTarget, lockList, locksByTarget, weightAway } from "./model.ts";
@@ -14,6 +14,7 @@ import { fullText, LOCAL, MACHINE, machineOf, takesNoSlot } from "./routing.ts";
 import { awayText, duration, printable } from "./run.ts";
 import { estimateStarts, type LockWait, lockWaits } from "./scheduler.ts";
 import { bytes } from "./size.ts";
+import { monthAt, type Stood } from "./starter.ts";
 
 /**
  * The version of the `--json` shapes below. They are stable: a field is added, never changed or removed, within one
@@ -313,6 +314,23 @@ export function tokenText(left: number, machine: string | null): string {
   const again =
     machine === null ? "make another, and `towerline router add cloudflare` takes it" : `renew it on ${machine}`;
   return `${left <= 0 ? "has ended" : `ends in ${ago(left)}`}${left < TOKEN_SOON_MS ? `: ${again}` : ""}`;
+}
+
+/**
+ * For how long there was a standby this month, and in the last once all of that was counted. Nothing when that isn't known, or was said
+ * in another month.
+ */
+export function stoodText(stood: Stood | null, now: number): string | undefined {
+  const [month, last] = [monthAt(now), monthAt(now, -1)];
+  if (stood?.month !== month.name) return undefined;
+  const { ms, before, since } = stood;
+  const rest =
+    since > month.from
+      ? `, counted for ${ago(now - since)}`
+      : since > last.from
+        ? ""
+        : `; ${minutes(before)} last month`;
+  return `${minutes(ms)}${rest}`;
 }
 
 /** A job that ended, as a menu shows it. */

@@ -8,7 +8,7 @@ import type { MachineView } from "./machines.ts";
 import type { ToldRepository } from "./ownjob.ts";
 import { printable } from "./printable.ts";
 import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
-import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
+import { type Answer, BEAT_MS, type Beat, type Stood } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
 import { isSame, lends, NO_STANDBY, PAUSED, readStarter, type StarterAt } from "./starterfile.ts";
 import { askStarter } from "./starterlink.ts";
@@ -172,7 +172,7 @@ function parseAnswer(text = ""): Answer {
     throw wrong;
   }
   if (!isObject(value) || value.schema !== 1) throw wrong;
-  const { yours, round, turn = 0, lent = false, heads, parcel, standby, prepared } = value;
+  const { yours, round, turn = 0, lent = false, heads, parcel, standby, stood, prepared } = value;
   if (typeof yours !== "boolean" || typeof lent !== "boolean") throw wrong;
   if (![round, turn].every(Number.isSafeInteger)) throw wrong;
   if (heads !== undefined && !(isObject(heads) && Object.values(heads).every((its) => headsOf(its) !== undefined)))
@@ -183,6 +183,11 @@ function parseAnswer(text = ""): Answer {
   }
   if (standby !== undefined && !(isObject(standby) && Number.isFinite(standby.since) && isWhy(standby.why)))
     throw wrong;
+  if (stood !== undefined) {
+    const { month, ...times } = Object(stood) as Record<string, unknown>;
+    if (typeof month !== "string" || !/^\d{4}-\d\d$/.test(month)) throw wrong;
+    if (![times.ms, times.before, times.since].every((ms) => Number.isFinite(ms) && (ms as number) >= 0)) throw wrong;
+  }
   const { jobs } = Object(standby) as Record<string, unknown>;
   if (jobs !== undefined && !(isObject(jobs) && [jobs.running, jobs.waiting].every(Number.isSafeInteger))) throw wrong;
   if (
@@ -283,6 +288,8 @@ export interface StandbyView {
   wrong: string | null;
   /** Since when one stands in for this router, why it doesn't work when it doesn't, and its jobs, if said; or null when none does. */
   stands: { since: number; why: string | null; jobs: { running: number; waiting: number } | null } | null;
+  /** For how long there was one this month and the last (UTC), as its starter counts it; null: it doesn't, or didn't answer yet. */
+  stood: Stood | null;
   /** Whether something of what it did isn't here yet. */
   owes: boolean;
   /**
@@ -478,7 +485,7 @@ export class Beats {
   /** What there is to say of its standby: none, when none was set up. */
   view(): StandbyView | null {
     if (this.#holding === undefined) return null;
-    const { standby, parcel, prepared, yours, lent } = this.#last ?? {};
+    const { standby, stood, parcel, prepared, yours, lent } = this.#last ?? {};
     return {
       address: this.#at?.address ?? null,
       machine: this.#machine,
@@ -491,6 +498,8 @@ export class Beats {
       wrong: this.#wrong ?? null,
       stands:
         standby === undefined ? null : { since: standby.since, why: standby.why ?? null, jobs: jobsOf(standby.jobs) },
+      stood:
+        stood === undefined ? null : { month: stood.month, ms: stood.ms, before: stood.before, since: stood.since },
       // Lent the pushes a moment ago, it did nothing yet.
       owes:
         (yours === false && lent !== true) ||

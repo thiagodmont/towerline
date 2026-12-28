@@ -104,13 +104,14 @@ towerline router
 
 ```text
 pushes: this machine's
-standby: ready, with Towerline 0.32.0
+standby: ready, with Towerline 0.34.0
+this month: it stood in for 38 h 5 min; 12 h 0 min last month
 starter: https://towerline-….workers.dev, which answered 12 s ago
 hears: the pushes of web, api
 its GitHub token ends in 365 d
 ```
 
-The last line isn't there for a token without an end date.
+The last line isn't there for a token without an end date. How long it stood in is there since 0.34.0, once the starter is from that version too, and on the dashboard's Router page. It is counted by UTC's months. What that costs, Cloudflare says on your account's page.
 
 To see it work, put your computer to sleep, wait two minutes, and merge a pull request on GitHub or push from another computer. The first status is on the commit within a minute.
 </Step>
