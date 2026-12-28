@@ -60,7 +60,13 @@ function sameAs(el) {
     el.tagName,
     el.name ?? null,
     el.getAttribute("href"),
-    el.dataset.push ?? el.dataset.machines ?? el.dataset.on ?? el.dataset.resume ?? el.form?.dataset.of ?? null,
+    el.dataset.push ??
+      el.dataset.machines ??
+      el.dataset.on ??
+      el.dataset.resume ??
+      el.form?.dataset.of ??
+      el.form?.dataset.on ??
+      null,
     el.parentElement?.dataset.key ?? null,
   ]);
 }

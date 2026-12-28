@@ -1,7 +1,7 @@
 import { type RouterView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { RIGHT } from "./byname.ts";
 import type { CloudflareView } from "./cloudflare/onpage.ts";
-import { buttonsThere, doingThere, keysThere, olderThere, SET_UP } from "./cloudflarepage.ts";
+import { askedThere, buttonsThere, keysThere, olderThere, SET_UP, workPanel } from "./cloudflarepage.ts";
 import { sizeText } from "./clouds.ts";
 import { isRelativePath } from "./codehost.ts";
 import { DEFAULT_PORT } from "./config.ts";
@@ -1311,16 +1311,23 @@ ${machinesPart(view, ls, now, asked)}
 ${cloudsPart(view, ls, now, clock, asked)}`;
 }
 
-/** What is being done with the standby, or is asked before that: on a machine, or on Cloudflare. */
+/** What is being done with the standby, on a machine or on Cloudflare; or else what is asked; or else how the last of it ended. */
 function doing(asked: RouterAsked, clock: Clock): Part {
   const { changing, router, cloudflare } = asked;
-  if (changing != null) return changePanel(changing);
+  const work = cloudflare?.work ?? null;
+  if (changing?.ended === null) return changePanel(changing);
+  if (work?.ended === null) return workPanel(work, false);
   const its = isOfMachine(asked) ? {} : asked;
   const host = changing === undefined ? undefined : standbyHost(router);
-  const isBusy = cloudflare !== undefined && cloudflare.work !== null;
-  if (its.change === REMOVE_THERE && !isBusy && host !== undefined) return removePanel(host);
-  return cloudflare === undefined ? "" : doingThere(cloudflare, its, clock);
+  if (its.change === REMOVE_THERE && host !== undefined) return removePanel(host);
+  const question = cloudflare === undefined ? "" : askedThere(cloudflare, its, clock);
+  if (question !== "") return question;
+  if (changing != null && changing.since >= (work?.since ?? 0)) return changePanel(changing);
+  return work === null ? "" : workPanel(work, false);
 }
+
+/** Whether nothing is being done with the standby now, by this page or in a terminal: only then another change can be asked for. */
+const isFree = ({ changing, cloudflare }: RouterAsked) => changing?.ended !== null && cloudflare?.work?.ended !== null;
 
 /** What the part that says who routes is told: what is asked of a machine or a cloud is no question of that one's. */
 function whoAsked(asked: RouterAsked): WhoAsked {
@@ -1701,7 +1708,7 @@ function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock:
     ["Its starter answered", heard === null ? [] : [`${ago(now - heard)} ago${at}`]],
     ...placeRows(
       router,
-      asked.changing !== undefined && asked.changing?.ended !== null,
+      asked.changing !== undefined && isFree(asked),
       asked.cloudflare,
       isOfMachine(asked) ? undefined : asked.change,
     ),

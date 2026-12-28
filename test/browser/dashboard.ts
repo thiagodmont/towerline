@@ -737,6 +737,24 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await until("the question to be gone", async () => !(await page.text(who)).includes("Which machine"));
         expect([await at(), inUse()]).toEqual([expect.stringContaining("Another machine"), undefined]);
         await page.use(chooses);
+        await page.sees("Set it up on pixel", who);
+        // The keyboard stays at its machine's button while the ones before it come and go.
+        const before = await page.text("#updated");
+        await page.js(`(() => {
+          const its = document.querySelector("form[data-on='pixel']");
+          const other = its.closest("li").cloneNode(true);
+          other.querySelector("form").dataset.on = "fold";
+          its.closest("li").before(other);
+          its.elements.add.focus();
+          // The agent says the same as before: it is put in place again all the same.
+          shown = "";
+        })()`);
+        await until("a refresh", async () => (await page.text("#updated")) !== before);
+        expect(
+          await page.js<[number, string | undefined]>(
+            `[document.querySelectorAll("form[data-on='fold']").length, document.activeElement.form?.dataset.on]`,
+          ),
+        ).toEqual([0, "pixel"]);
         await page.use("form[data-on='pixel'] [name='add']");
         // As it goes on, then how it ended, till that is read: the question is gone.
         await page.sees("It is set up on pixel", ".work");

@@ -237,6 +237,17 @@ describe("where a standby can be, on the page", () => {
       expect(shown).not.toContain("change-over");
       expect(shown).not.toContain("remove-there");
     }
+    const work = { what: "update" as const, cloud: null, since: now, lines: [], ended: null };
+    const sent = part(page(router(both), { cloudflare: { ...cloudflare, work } }), "standby");
+    expect(sent).not.toContain("change-over");
+    expect(sent).not.toContain("remove-there");
+    const over = { ...work, ended: { ok: true, why: null, at: now } };
+    expect(part(page(router(both), { cloudflare: { ...cloudflare, work: over } }), "standby")).toContain("change-over");
+    // What is wrong with one that is there: it is said before the pushes would go to it.
+    const lacks = [place(null, { inUse: true }), place("mini", { why: "it can't read `web`" })];
+    expect(words(part(page(router(lacks)), "standby"))).toContain(
+      "Also set up mini, which takes over nothing: it can't read web Change over… Remove…",
+    );
     // What is wrong with the one in use.
     const wrong = [place("mini", { inUse: true, why: "it can't read its clouds' keys" })];
     expect(words(part(page(router(wrong)), "standby"))).toContain("Wrong there it can't read its clouds' keys");
@@ -328,6 +339,35 @@ describe("what is being changed of which standby there is, on the page", () => {
     expect(words(change("remove", badly))).toContain("what it did last and didn't give back yet is lost.");
     for (const text of [change("remove"), change("remove", well), change("add", badly), change("use", badly)])
       expect(text).not.toContain("force");
+  });
+
+  it("is what goes on, or else what is asked, or else how the last ended, on Cloudflare too", () => {
+    const by = (since: number, ended: ChangeView["ended"], line: string) => ({ since, lines: [line], ended });
+    const both = (its: ReturnType<typeof by>, there: ReturnType<typeof by>, change?: string) => {
+      const work = { what: "update" as const, cloud: null, ...there };
+      const asked: Asked = { changing: { what: "use", on: "mini", ...its }, cloudflare: { ...cloudflare, work } };
+      const places = [place("mini", { inUse: true }), place(null)];
+      return words(part(page(router(places), { ...asked, ...(change === undefined ? {} : { change }) }), "doing"));
+    };
+    const [old, late] = [now - 60_000, now];
+    for (const change of [undefined, "log", "remove", "remove-there"]) {
+      expect(both(by(late, null, "One"), by(old, well, "Two"), change)).toContain("One");
+      expect(both(by(old, well, "One"), by(late, null, "Two"), change)).toContain("Two");
+      // It is what goes on, also when the other was begun later.
+      expect(both(by(old, null, "One"), by(late, well, "Two"), change)).toContain("One");
+      expect(both(by(late, well, "One"), by(old, null, "Two"), change)).toContain("Two");
+    }
+    const [mine, theirs] = [
+      [by(late, well, "One"), by(old, badly, "Two")],
+      [by(old, badly, "One"), by(late, well, "Two")],
+    ] as const;
+    for (const [its, there] of [mine, theirs]) {
+      expect(both(its, there, "log")).toStartWith("What was said of it");
+      expect(both(its, there, "remove")).toStartWith("Remove Cloudflare?");
+      expect(both(its, there, "remove-there")).toStartWith("Remove the standby on mini?");
+    }
+    expect(both(...mine)).toStartWith("mini stands by now One");
+    expect(both(...theirs)).toStartWith("It is up to date Two");
   });
 
   it("is shown and removed where nothing can be set up on Cloudflare too", () => {
@@ -434,6 +474,33 @@ describe("which standby there is, as the dashboard is asked to change it", () =>
       expect(await post(what, body)).toEqual([200, "{}"]);
       expect(calls).toEqual([call]);
     }
+  });
+
+  it("puts away what ended before it too, once how it ended was read", async () => {
+    const seen = async (path: string, changed: number | null, sent: number | null) => {
+      const ended = { ok: true, why: null, at: now };
+      const changing = changed === null ? null : { what: "add", on: "mini", since: changed, lines: [], ended };
+      const work = sent === null ? null : { what: "update", cloud: null, since: sent, lines: [], ended };
+      const there = { view: () => ({ ...cloudflare, work }), seen: does("seen there") };
+      calls = [];
+      await ask(
+        path,
+        { method: "POST", body: "{}", headers: { origin } },
+        source({
+          ...{ standby: () => ({ ...its, view: () => changing }), cloudflare: () => there },
+        }),
+      );
+      return calls.map(([name]) => name).sort();
+    };
+    const [here, there] = ["/api/standby/seen", "/api/cloudflare/seen"];
+    expect(await seen(here, 2, 1)).toEqual(["seen", "seen there"]);
+    expect(await seen(here, 1, 2)).toEqual(["seen"]);
+    expect(await seen(here, 1, null)).toEqual(["seen"]);
+    expect(await seen(here, null, 1)).toEqual(["seen"]);
+    expect(await seen(there, 1, 2)).toEqual(["seen", "seen there"]);
+    expect(await seen(there, 2, 1)).toEqual(["seen there"]);
+    expect(await seen(there, null, 1)).toEqual(["seen there"]);
+    expect(await seen(there, 1, null)).toEqual(["seen there"]);
   });
 
   it("is changed with its key, from its own page alone", async () => {

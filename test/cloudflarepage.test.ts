@@ -70,6 +70,29 @@ describe("the page that sets a standby up on Cloudflare", () => {
     }
   });
 
+  it("is there beside a standby on a machine, which stays the one in use", () => {
+    const its = routed.standby as NonNullable<RouterView["standby"]>;
+    const place = (machine: string | null, inUse: boolean) => ({ machine, inUse, isThere: true, why: null });
+    const onMini: RouterView = { ...routed, standby: { ...its, machine: "mini" }, places: [place("mini", true)] };
+    const text = page({ ...found, isReady: true }, undefined, onMini);
+    expect(text).not.toContain(" hidden");
+    expect(words(text)).toContain(
+      "It can take over while this machine is away in place of mini, in your own Cloudflare",
+    );
+    const made = part(text, "made");
+    expect(words(made)).toContain("mini is your standby still, until you change over on the Router page.");
+    expect(made).toContain('<button class="b solid" name="send">Set it up</button>');
+    const first = page({ ...found, isReady: true });
+    expect(words(first)).toContain("It takes over while this machine is away, in your own Cloudflare account.");
+    expect(words(first)).not.toContain("standby still");
+    // One that is set up there is changed on the Router page, in use or not.
+    for (const there of [routed, { ...onMini, places: [place("mini", true), place(null, false)] }]) {
+      const done = page(found, undefined, there);
+      expect(words(part(done, "work"))).toBe("This machine has a standby there already. To the Router page");
+      expect(done.match(/class="step[^"]*" hidden/g)).toHaveLength(6);
+    }
+  });
+
   it("says what is to be done to sign in, and which account it goes to", () => {
     const says = (account: AccountView | null) => part(page({ account }), "account");
     for (const account of [null, { is: "asking" } as const])
@@ -188,7 +211,7 @@ describe("the page that sets a standby up on Cloudflare", () => {
     expect(not).toContain('<button class="b" name="seen">Back to the keys</button>');
     // One that is there already is changed on the Router page.
     const there = page({}, undefined, routed);
-    expect(words(part(there, "work"))).toContain("This machine has a standby already. To the Router page");
+    expect(words(part(there, "work"))).toContain("This machine has a standby there already. To the Router page");
     expect(there.match(/<(section|form)[^>]* hidden>/g)?.length).toBe(6);
   });
 });

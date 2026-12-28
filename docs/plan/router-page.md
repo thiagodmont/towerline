@@ -79,12 +79,14 @@ agent (`POST /api/standby/add`, `use`, `remove`), which does it by itself, and r
 
 - **The third card** is the other standby that is set up, and leads to "Change over to …?" (`?do=change-over`); with one on
   Cloudflare alone it is "Another machine", which leads to the machines that could (`?do=standby-there`); with one on a machine alone it is Cloudflare,
-  which leads to its set-up. None is there with nothing to choose, nor while something is being changed. With no standby at all,
+  which leads to its set-up: that one is put aside, and the machine's stays in use until its user changes over. None is there with nothing to choose, nor
+  while something is being changed. With no standby at all,
   "Use another machine…" is beside "Set up Cloudflare…".
 - **Every other machine is listed**, each with its button or with why it can't: it isn't connected, has another version, or is limited to some
   projects, with the way to its panel where that is changed.
 - **How it goes is one panel** under the standby, in the place of the question, until it is closed: a change on Cloudflare is shown there too, and
-  only one of the two goes on at a time. "Remove it anyway" is there only once a removal went wrong, as `--force` loses what wasn't given back.
+  only one of the two goes on at a time. How one ended gives way to a question, and the older of two is put away with the later. "Remove it anyway" is there
+  only once a removal went wrong, as `--force` loses what wasn't given back.
 - **The standby's part** says which other one is set up, with "Change over…" and "Remove…", and what an `add` or a removal on Cloudflare
   that was cut short left there. One on a machine has no keys to list: it uses that machine's own sign-ins.
 - **That machine's row** says that it hosts the standby. It can't be limited to some projects or removed before the standby is, and its panels say so.

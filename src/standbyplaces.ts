@@ -190,7 +190,7 @@ export function placeRows(
   const its = (place: StandbyPlace): Part => {
     const name = placeName(place);
     const isFree = place.isThere && standby?.lent === null;
-    const says = place.isThere ? "takes over nothing" : `isn't there yet${place.why === null ? "" : `: ${place.why}`}`;
+    const says = `${place.isThere ? "takes over nothing" : "isn't there yet"}${place.why === null ? "" : `: ${place.why}`}`;
     return html`${name}, which ${quoted(says)}${changes && isFree ? act("Change over…", CHANGE_OVER, `to ${name}`) : ""}${
       changes ? act("Remove…", place.machine === null ? "remove" : REMOVE_THERE, name) : ""
     }`;

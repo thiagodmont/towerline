@@ -701,6 +701,10 @@ async function changeKey(
   }
 }
 
+/** Whether the other change was before the one that was read now. The page shows the last of the two: that one is no news either. */
+const isOlder = (other: number | undefined, since: number | undefined) =>
+  other !== undefined && since !== undefined && other < since;
+
 /** Changes the standby on Cloudflare as the page asks: JSON with nothing of it, or why nothing was begun, in words. */
 async function changeCloudflare(
   what: string,
@@ -738,7 +742,11 @@ async function changeCloudflare(
     "remove-key": () => its.removeKey(of),
     remove: () => its.remove(force),
     stop: () => its.stop(),
-    seen: () => its.seen(),
+    seen: () => {
+      const other = source.standby?.();
+      if (isOlder(other?.view()?.since, its.view().work?.since)) other?.seen();
+      its.seen();
+    },
     close: () => its.forget(),
   };
   try {
@@ -761,8 +769,11 @@ async function changeStandby(what: string, body: string, source: DashboardSource
   }
   try {
     if (what === "stop") await its.stop();
-    else if (what === "seen") its.seen();
-    else {
+    else if (what === "seen") {
+      const other = source.cloudflare?.();
+      if (isOlder(other?.view().work?.since, its.view()?.since)) other?.seen();
+      its.seen();
+    } else {
       const change = parseChange({ ...Object(asked), what });
       if (typeof change === "string") return text(400, change);
       its.begin(change);
