@@ -59,6 +59,8 @@ export interface WranglerOptions {
   /** Stops what it runs. */
   signal: AbortSignal;
   fetcher?: typeof fetch;
+  /** Where programs are looked for, when that isn't `PATH` and the usual folders. */
+  path?: string;
 }
 
 export class Wrangler {
@@ -71,7 +73,7 @@ export class Wrangler {
 
   constructor(options: WranglerOptions) {
     this.#o = options;
-    this.#path = morePath(options.sys.env.PATH);
+    this.#path = options.path ?? morePath(options.sys.env.PATH);
     removeLeft(options.dir);
     this.#folder = mkdtempSync(join(options.dir, "cloudflare-"));
   }

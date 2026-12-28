@@ -105,7 +105,8 @@ towerline router remove cloudflare
   of the Worker's, as is the hash of the router's key (`KEY_HASH`). They are taken from this machine's variables, or typed and not
   shown, and go to wrangler in a file that only its user can read, for as long as that takes. No argument and no variable has one.
 - **GitHub's is a token of its own** (`CI_GITHUB_KEY`, or typed), never the user's `GH_TOKEN`, which may do far more. `add` tries it
-  with each repository: that its user may push there, that it reads the code, and posts a status (for a commit that no
+  as soon as it has it, and asks again for a typed one that is good for nothing: its owner, who saw nothing appear as they pasted
+  it, couldn't tell whether it had arrived (the first set-up by the guide, 2026-12-27). It is tried with each repository: that its user may push there, that it reads the code, and posts a status (for a commit that no
   repository has, so that none is made). With `github` on, that it may start a workflow too (`STARTS`): one that isn't there, so
   nothing starts. Tried with GitHub on 2026-12-27: `permissions.push` is what the token's user may do, also for a public
   repository that the token doesn't have; the status is refused with a 403 there, and with a 422 where the token may post

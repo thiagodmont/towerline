@@ -14,7 +14,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { ownAddresses } from "../src/address.ts";
-import { descendants, inputOf, lineOf, notify, realSystem, secretOf, writeAll } from "../src/system.ts";
+import { descendants, inputOf, lineOf, notify, realSystem, secretOf, unseenOf, writeAll } from "../src/system.ts";
 import { until } from "./until.ts";
 
 describe("the real system", () => {
@@ -316,6 +316,63 @@ describe("what is typed", () => {
     ]);
     const closed = secretOf(undefined, typed);
     typed.end("ab");
+    expect(await closed).toBeUndefined();
+  });
+});
+
+describe("what is typed from a command's first question for a key to its last", () => {
+  /** A terminal, and each change of whether it shows what is typed. */
+  const terminal = () => {
+    const raw: boolean[] = [];
+    const typed = Object.assign(new PassThrough(), {
+      isRaw: false,
+      setRawMode(is: boolean) {
+        if (is !== typed.isRaw) raw.push(is);
+        typed.isRaw = is;
+      },
+    });
+    const left = () => [typed.isRaw, typed.isPaused(), typed.listenerCount("data"), typed.listenerCount("end")];
+    return { raw, typed, left, before: typed.listenerCount("end") };
+  };
+
+  it("is shown nowhere, and between two questions it is kept by nobody", async () => {
+    const { raw, typed, left, before } = terminal();
+    const given = await unseenOf(async () => {
+      expect(raw).toEqual([true]);
+      const first = secretOf(undefined, typed);
+      typed.write("one\r");
+      const keys = [await first];
+      for (const soon of ["too-soon\r", "again\r", "ha"]) typed.write(soon);
+      await Bun.sleep(20);
+      const second = secretOf(undefined, typed);
+      typed.write("two\r");
+      return [...keys, await second];
+    }, typed);
+    expect(given).toEqual(["one", "two"]);
+    expect([raw, left()]).toEqual([
+      [true, false],
+      [false, true, 0, before],
+    ]);
+  });
+
+  it("ends with what asks, with Ctrl-C between two questions, or with the terminal", async () => {
+    const { typed, left, before } = terminal();
+    await expect(unseenOf(() => Promise.reject(new Error("no answer")), typed)).rejects.toThrow("no answer");
+    expect(left()).toEqual([false, true, 0, before]);
+    const never = () => unseenOf(() => new Promise(() => {}), typed);
+    const stopped = never();
+    typed.write("ab\u0003");
+    expect(await stopped).toBeUndefined();
+    expect(left()).toEqual([false, true, 0, before]);
+    // Ctrl-C to a question is that one's to say.
+    const said = unseenOf(async () => {
+      const key = secretOf(undefined, typed);
+      typed.write("ab\u0003");
+      return ["said", await key];
+    }, typed);
+    expect(await said).toEqual(["said", undefined]);
+    const closed = never();
+    typed.end();
     expect(await closed).toBeUndefined();
   });
 });
