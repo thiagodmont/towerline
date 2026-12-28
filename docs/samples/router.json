@@ -4,6 +4,8 @@
   "standby": {
     "address": "https://towerline-mac-4f9c.acme.workers.dev",
     "paused": false,
+    "lent": null,
+    "lends": true,
     "heard": 1798370000000,
     "wrong": null,
     "stands": null,

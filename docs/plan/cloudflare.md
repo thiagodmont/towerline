@@ -82,6 +82,7 @@ keeps.
 towerline router add cloudflare   # asks for the keys, says what it costs and where they are kept, then sets it up
 towerline router status           # which of the two routes now, since when, what waits for this computer
 towerline router pause | resume   # it takes over no more; it does again
+towerline router hand-over | take-back   # it takes the new pushes now, though this computer is there; no more
 towerline router remove cloudflare
 ```
 

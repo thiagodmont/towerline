@@ -69,7 +69,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `…log` | string or `null` | A log file's path or a URL, once it runs and keeps one. |
 | `recent[]` | array | The last jobs that ended, newest first, 5 at most. |
 | `recent[].again` | array or `null` | The targets one may run on when [`towerline rerun`](/docs/reference/cli#rerun) runs it again without a terminal; `null` when it passed, was replaced or needs one. Since 0.31.0. |
-| `standby` | object | This machine's [standby](/docs/reference/cli#router), when one is set up: `on` (`Cloudflare`, or `null`), `takes` (whether new pushes are this machine's), `is` (`ready`, `preparing`, `broken`, `paused`, `there` or `silent`), `since` when it is there, `why` it is broken, silent or doesn't work, `paused`, `short` (how many projects its GitHub token isn't enough for) and `tokenEnds`. Absent otherwise. Since 0.32.0. |
+| `standby` | object | This machine's [standby](/docs/reference/cli#router), when one is set up: `on` (`Cloudflare`, or `null`), `takes` (whether new pushes are this machine's), `is` (`ready`, `preparing`, `broken`, `paused`, `there` or `silent`), `since` when it is there, `why` it is broken, silent or doesn't work, `paused`, `lent` (since when you handed the pushes over to it, or `null`; since 0.33.0), `jobs` (how many of its own are `running` and `waiting` while it is there, or `null`; since 0.33.0), `short` (how many projects its GitHub token isn't enough for) and `tokenEnds`. Absent otherwise. Since 0.32.0. |
 | `back` | object | What the standby did while this machine was away, for an hour after it came back: `since` when it stood in, `at` (when its work was here), `ended` (how many of its jobs ended, without those that only waited there, for this machine or until a newer run replaced them) and `jobs`, 5 at most, those that didn't pass first, each as in `recent[]`, which leaves them out meanwhile. Absent otherwise. Since 0.32.0. |
 | `pushed` | object | The jobs [pushed from this machine](/docs/targets/machine#push-from-another-machine), which its router runs; in no count or list above. Absent on a machine that may not push. Since 0.30.0. |
 | `pushed.router`, `pushed.why` | string, string or `null` | The router's name, and why it can't be asked now: the lists are empty then. |
@@ -1178,6 +1178,8 @@ Whose the pushes of this machine's watched branches are now, and how its standby
   "standby": {
     "address": "https://towerline-mac-4f9c.acme.workers.dev",
     "paused": false,
+    "lent": null,
+    "lends": true,
     "heard": 1798370000000,
     "wrong": null,
     "stands": null,
@@ -1196,9 +1198,11 @@ Whose the pushes of this machine's watched branches are now, and how its standby
 | `standby` | object or `null` | Its standby, or `null` when none is set up. |
 | `standby.address` | string or `null` | Where its starter is. `null` when the file that says it can't be read. |
 | `standby.paused` | boolean | Whether it takes over no more (`towerline router pause`). |
+| `standby.lent` | number or `null` | Since when you handed the pushes over to it (`towerline router hand-over`), or `null` when you didn't. Since 0.33.0. |
+| `standby.lends` | boolean | Whether its starter knows of that: one that was set up before 0.33.0 doesn't. Since 0.33.0. |
 | `standby.heard` | number or `null` | When the starter answered last. `null`: not since this agent started. |
 | `standby.wrong` | string or `null` | Why the starter didn't answer, when it didn't the last time. |
-| `standby.stands` | object or `null` | When a standby is there: `since` when, and `why` it doesn't work, or `null`. |
+| `standby.stands` | object or `null` | When a standby is there: `since` when, `why` it doesn't work, or `null`, and `jobs`: how many of its own are `running` and `waiting`, or `null` when it didn't say (since 0.33.0). |
 | `standby.owes` | boolean | Whether something of what the standby did isn't on this machine yet. |
 | `standby.prepared` | object or `null` | The `version` of Towerline it was prepared with, `sent`: by which `router add` (each has another), and `why` it can't start, or `null`. `null`: not yet. |
 | `standby.tokenEnds` | number or `null` | When its GitHub token ends. `null`: it has no end, or that isn't known yet. |

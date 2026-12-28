@@ -6,7 +6,7 @@ import { type Agent, startAgent } from "../src/agent.ts";
 import type { AgentInfo } from "../src/api.ts";
 import { keepBack } from "../src/back.ts";
 import type { RouterView, StandbyView } from "../src/beats.ts";
-import { checkoutsOf, REPOSITORY_FILE } from "../src/checkout.ts";
+import { checkoutsOf, REPOSITORY_FILE, withoutGitEnv } from "../src/checkout.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
@@ -48,7 +48,8 @@ const starts = () => {
   agent = startAgent({ dir, targets: [], branches: { self: ["false"], env: {} } });
 };
 const file = () => paths(dir).starter;
-const setUp = () => writeFileSync(file(), JSON.stringify({ address: told.address, key: KEY }), { mode: 0o600 });
+const setUp = (more: object = {}) =>
+  writeFileSync(file(), JSON.stringify({ address: told.address, key: KEY, ...more }), { mode: 0o600 });
 
 describe("towerline router", () => {
   it("says that no standby is set up, and has none to pause", async () => {
@@ -102,21 +103,22 @@ describe("towerline router", () => {
     const client = new AgentClient(paths(dir).socket);
     const says = async () => ((await (await client.request("GET", "/v1/agent")).json()) as AgentInfo).standby;
     const ready = { on: null, takes: true, paused: false, is: "ready" as const };
-    const rest = { since: null, why: null, short: 0, tokenEnds: null };
+    const rest = { since: null, why: null, short: 0, tokenEnds: null, lent: null, jobs: null };
     await until("the pushes to be its", async () => (await says())?.takes === true);
     expect(await says()).toEqual({ ...ready, ...rest });
     const { url } = (await (await client.request("POST", "/v1/dashboard")).json()) as { url: string };
     const { origin, hash } = new URL(url);
     const authorization = `Bearer ${hash.slice("#key=".length)}`;
-    const pause = async (paused: boolean) => {
+    const asks = async (body: object) => {
       const headers = { authorization, origin };
       const res = await fetch(`${origin}/api/machines/standby`, {
         method: "POST",
-        body: JSON.stringify({ paused }),
+        body: JSON.stringify(body),
         headers,
       });
       return [res.status, await res.text()];
     };
+    const pause = (paused: boolean) => asks({ paused });
     // Its starter has heard of it by the time it is answered.
     expect(await pause(true)).toEqual([200, "{}"]);
     expect(await says()).toEqual({ ...ready, ...rest, paused: true, is: "paused" });
@@ -125,6 +127,17 @@ describe("towerline router", () => {
     expect(page).toContain("<b>Paused.</b>");
     expect(await pause(false)).toEqual([200, "{}"]);
     expect((await says())?.is).toBe("ready");
+    // Nor are the pushes lent to one that couldn't take them; those that are, are taken back.
+    expect(await asks({ lent: true })).toEqual([
+      409,
+      "its starter is from before this: `towerline router add cloudflare` sends this one's",
+    ]);
+    setUp({ lent: 5 });
+    told.answers = [{ turn: 1, yours: false, lent: true, standby: { since: 5 } }];
+    await client.request("POST", "/v1/router");
+    expect(await says()).toMatchObject({ lent: 5, takes: false, is: "there" });
+    expect(await asks({ lent: false })).toEqual([200, "{}"]);
+    expect([(await says())?.lent, told.beats.at(-1)?.lend]).toEqual([null, { on: false, turn: 1 }]);
     rmSync(file());
     expect(await pause(true)).toEqual([409, "no standby is set up from this machine"]);
   });
@@ -165,7 +178,7 @@ describe("towerline router", () => {
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "router.json"), "utf8"));
     setUp();
     told.answers = [
-      { prepared: { version: "0.32.0", sent: "4be01c77d2f9", keys: { lacks: {}, ends: 1829930000000 } } },
+      { turn: 1, prepared: { version: "0.32.0", sent: "4be01c77d2f9", keys: { lacks: {}, ends: 1829930000000 } } },
     ];
     // A project that ran something here, and whose settings watch no branch.
     const root = join(dir, "docs");
@@ -216,6 +229,93 @@ describe("towerline router", () => {
     expect((await router("pause")).err).toContain("and what it did comes back once none of its jobs runs");
   });
 
+  it("hands the new pushes over to it, and takes them back, which its starter hears at once", async () => {
+    const no = async (args: string[], why: string) =>
+      expect(await router(...args)).toEqual({ code: EXIT.error, out: "", err: `towerline router: ${why}\n` });
+    starts();
+    for (const what of ["hand-over", "take-back"]) await no([what], "no standby is set up from this machine");
+    setUp();
+    // Only one that works, and hears something.
+    await no(["hand-over"], "its starter is from before this: `towerline router add cloudflare` sends this one's");
+    told.answers = [{ turn: 1 }];
+    await no(["hand-over"], "the standby isn't ready yet: it is being prepared");
+    const ready = { version: "0.33.0", sent: "s1" };
+    told.answers = [{ turn: 1, prepared: { ...ready, why: "no\u001b room" } }];
+    await no(["hand-over"], "the standby doesn't work: no? room");
+    told.answers = [{ turn: 1, prepared: ready }];
+    await no(["hand-over"], "the standby hears no push: `towerline router` says why");
+    expect(readFileSync(file(), "utf8")).not.toContain("lent");
+    for (const args of [["hand-over", "now"], ["take-back", "--json"], ["give"]])
+      expect((await router(...args)).code).toBe(EXIT.usage);
+    // Not handed over: there is nothing to take back.
+    expect(await router("take-back")).toEqual({ code: EXIT.ok, out: "", err: "✓ New pushes aren't handed over\n" });
+  });
+
+  it("hands them over from a folder that watches branches, until they are taken back", async () => {
+    // Two projects whose pushes are heard, of which the standby's token isn't enough for one, and one that watches nothing.
+    for (const [project, watch] of [
+      ["web", true],
+      ["api", true],
+      ["docs", false],
+    ] as const) {
+      const root = join(dir, project);
+      mkdirSync(join(root, ".towerline"), { recursive: true });
+      const yml = `sets: { all: [ci/check] }\njobs:\n  ci/check: { run: make }\n${watch ? "watch: { main: all }\n" : ""}`;
+      writeFileSync(join(root, ".towerline", "towerline.yml"), yml);
+      const git = (...args: string[]) =>
+        Bun.spawnSync(["git", "-C", root, ...args], { env: withoutGitEnv(process.env) });
+      git("init", "-q");
+      git("remote", "add", "origin", `https://github.com/acme/${project}.git`);
+      const its = checkoutsOf(paths(dir).checkouts, project, root);
+      mkdirSync(its, { recursive: true, mode: 0o700 });
+      writeFileSync(join(its, REPOSITORY_FILE), JSON.stringify({ project, root }));
+    }
+    setUp();
+    const keys = { lacks: { "https://github.com/acme/api.git": "it is expired" } };
+    const prepared = { version: "0.33.0", sent: "s1", keys };
+    const lent = {
+      yours: false,
+      lent: true,
+      standby: { since: Date.now(), jobs: { running: 1, waiting: 0 } },
+    } as const;
+    told.answers = [({ lend }) => ({ turn: 1, prepared, ...(lend?.on === true && lend.turn === 1 ? lent : {}) })];
+    starts();
+    await until("the pushes to be its", async () => (await router()).out.startsWith("pushes: this machine's\n"));
+    expect(await router("hand-over")).toEqual({
+      ...{ code: EXIT.ok, out: "" },
+      err:
+        "✓ New pushes are the standby's from now on, until `towerline router take-back`\n" +
+        "  What runs here goes on to its end. A job that only your own machines can run waits until then\n" +
+        "  So do the pushes of api: the standby's GitHub token isn't enough: it is expired\n",
+    });
+    expect(told.beats.at(-1)?.lend).toEqual({ on: true, turn: 1 });
+    const its = JSON.parse(readFileSync(file(), "utf8"));
+    expect([its, statSync(file()).mode & 0o777]).toEqual([
+      { address: told.address, key: KEY, paused: false, lent: expect.any(Number) },
+      0o600,
+    ]);
+    expect(its.lent).toBeWithin(Date.now() - 60_000, Date.now() + 1);
+    expect((await router()).out).toMatch(
+      /^pushes: its standby's, for \d+ s, until `towerline router take-back`\nstandby: there for \d+ s: 1 job runs there\n/,
+    );
+    expect((await router("hand-over")).err).toMatch(/^✓ New pushes are the standby's already, for \d+ s\n$/);
+    expect(await router("take-back")).toEqual({
+      ...{ code: EXIT.ok, out: "" },
+      err: "✓ New pushes are this machine's again in a minute. What the standby did is here once none of its jobs runs\n",
+    });
+    expect([told.beats.at(-1)?.lend, readFileSync(file(), "utf8").includes("lent")]).toEqual([
+      { on: false, turn: 1 },
+      false,
+    ]);
+    // A pause takes them back too, and one that is paused gets none.
+    await router("hand-over");
+    await router("pause");
+    expect(readFileSync(file(), "utf8")).not.toContain("lent");
+    expect((await router("hand-over")).err).toBe(
+      "towerline router: the standby is paused: `towerline router resume` first\n",
+    );
+  });
+
   it("keeps it for a starter that doesn't answer, and says that it wasn't told", async () => {
     setUp();
     told.answers = [new Error("broken")];
@@ -263,6 +363,7 @@ describe("what it says of a standby", () => {
   const HEARS = [{ project: "web", repo: "https://github.com/acme/web.git" }];
   const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
     ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
+    ...{ lent: null, lends: true },
     ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, tokenEnds: null, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>
@@ -273,16 +374,25 @@ describe("what it says of a standby", () => {
       text({ wrong, stands }, { takes }).split("\n")[0];
     expect(pushes(true, "no answer")).toBe("pushes: this machine's");
     expect(pushes(false, null)).toBe("pushes: this machine's in a moment");
-    expect(pushes(false, null, { since: 1, why: null })).toBe(
+    expect(pushes(false, null, { since: 1, why: null, jobs: null })).toBe(
       "pushes: its standby's, and this machine's again in a minute",
     );
     expect(pushes(false, "no answer")).toBe(
       "pushes: this machine's once its starter answers, or a minute after it doesn't",
     );
+    const lent = NOW - 300_000;
+    const stands = { since: NOW - 200_000, why: null, jobs: null };
+    for (const [change, takes, said] of [
+      [{ stands }, false, "its standby's, for 5 min, until `towerline router take-back`"],
+      [{}, false, "its standby's in a moment, until `towerline router take-back`"],
+      [{ wrong: "no answer" }, true, "this machine's, while its starter doesn't answer: they are handed over"],
+      [{ wrong: "no answer", stands }, false, "this machine's once its starter answers, or a minute after it doesn't"],
+    ] as const)
+      expect(text({ lent, ...change }, { takes }).split("\n")[0]).toBe(`pushes: ${said}`);
   });
 
   it("is how it is now", () => {
-    const stands = { since: NOW - 300_000, why: null };
+    const stands = { since: NOW - 300_000, why: null, jobs: null };
     for (const [change, said] of [
       [{}, "ready, with Towerline 1.2.3"],
       [{ prepared: null }, "not ready yet: it is being prepared"],
@@ -294,6 +404,7 @@ describe("what it says of a standby", () => {
       ],
       [{ owes: true }, "ready, with Towerline 1.2.3; what it did is on its way here"],
       [{ stands, owes: true, paused: true }, "there for 5 min"],
+      [{ stands: { ...stands, jobs: { running: 4, waiting: 2 } } }, "there for 5 min: 4 jobs run there, 2 wait"],
       [{ stands: { ...stands, why: "no\u001b[1mroom" } }, "there for 5 min, and it doesn't work: no?[1mroom"],
       [{ wrong: "it answers 500", stands }, "not known: its starter doesn't answer (it answers 500)"],
     ] as [Partial<StandbyView>, string][])

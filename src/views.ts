@@ -225,12 +225,16 @@ export interface LsStandby {
   takes: boolean;
   /** Whether it takes over no more, as asked (`towerline router pause`): whatever else there is to say of it. */
   paused: boolean;
+  /** Since when the pushes are lent to it though this machine is there, as asked (`towerline router hand-over`); nothing when not. */
+  lent: number | null;
   /** `there`: it stands in for this machine. `silent`: its starter doesn't answer. */
   is: "ready" | "preparing" | "broken" | "paused" | "there" | "silent";
   /** Since when it is there; nothing while it isn't. */
   since: number | null;
   /** Why it is broken or silent, or doesn't work though it is there. */
   why: string | null;
+  /** How many of its jobs run and wait, while it is there; nothing when that isn't known. */
+  jobs: { running: number; waiting: number } | null;
   /** For how many repositories its GitHub token isn't enough, and when that ends, if it is known. */
   short: number;
   tokenEnds: number | null;
@@ -258,7 +262,7 @@ export const placeOf = (address: string | null): string | null =>
 
 /** What there is to say of a standby in a line. */
 export function lsStandby(standby: StandbyView, takes: boolean, short: number): LsStandby {
-  const { address, paused, wrong, stands, prepared, tokenEnds } = standby;
+  const { address, paused, lent, wrong, stands, prepared, tokenEnds } = standby;
   const [is, why]: [LsStandby["is"], string | null] =
     wrong !== null
       ? ["silent", wrong]
@@ -272,7 +276,17 @@ export function lsStandby(standby: StandbyView, takes: boolean, short: number): 
               ? ["broken", prepared.why]
               : ["ready", null];
   const on = placeOf(address);
-  return { on, takes, paused, is, since: stands?.since ?? null, why, short, tokenEnds };
+  const there = { since: stands?.since ?? null, why, jobs: stands?.jobs ?? null };
+  return { on, takes, paused, lent, is, ...there, short, tokenEnds };
+}
+
+/** What a standby does, in as many words as a line of it has room for; nothing when that isn't known. */
+export function jobsThere(jobs: LsStandby["jobs"]): string | undefined {
+  if (jobs === null) return undefined;
+  const { running, waiting } = jobs;
+  const some = (n: number, does: string) => `${n} ${n === 1 ? `job ${does}s` : `jobs ${does}`}`;
+  if (running === 0) return waiting === 0 ? "nothing runs there" : `${some(waiting, "wait")} there`;
+  return `${some(running, "run")} there${waiting === 0 ? "" : `, ${waiting} ${waiting === 1 ? "waits" : "wait"}`}`;
 }
 
 /** How long before a standby's GitHub token ends it is said what to do. */

@@ -165,6 +165,11 @@ export class Watcher {
     return this.#passing;
   }
 
+  /** Resolves once the pass that goes on now is over, and the heads it dealt with are kept. */
+  settled(): Promise<void> {
+    return this.#alone(async () => {});
+  }
+
   /** One look at every watched branch; nothing when the last look hasn't ended. What fails is said, not thrown. */
   async pass(): Promise<void> {
     if (this.#passing) return;
@@ -206,6 +211,8 @@ export class Watcher {
       const seen = readSeen(this.#file);
       if (own(seen, [...now, ...before])) this.#keep(seen);
       for (const its of now) {
+        // Told to take no more meanwhile: what waits for this pass to be over waits no longer than it must.
+        if (!this.#takes()) return;
         // One repository that fails (its heads not kept) leaves the others looked at.
         await this.#each(its.project, () => this.#look(its, seen));
       }
@@ -454,6 +461,33 @@ export async function headOf(root: string, branch: string, git: Git, remote = "o
 /** Fetches a commit's objects from `origin`, without moving the user's `origin/<branch>` or `FETCH_HEAD`. */
 export const fetchCommit = (root: string, commit: string, git: Git): ReturnType<Git> =>
   git(["fetch", "--quiet", "--no-write-fetch-head", "origin", commit], root);
+
+/**
+ * The new heads that lie for a while before they are run: another Towerline may be about to say that it has them. Each is looked
+ * at again until then.
+ */
+export class Lying {
+  /** Since when each lies here. */
+  readonly #since = new Map<string, number>();
+
+  /** Whether a head lies still, `ms` from when it was first asked for; 0: no other could take it now, so none lies. */
+  lies(head: string, repo: string, now: number, ms: number): boolean {
+    if (ms === 0) {
+      this.clear();
+      return false;
+    }
+    // Two repositories may have the same commit, and not at the same time.
+    const its = `${repo} ${head}`;
+    const since = this.#since.get(its) ?? now;
+    this.#since.set(its, since);
+    return now - since < ms;
+  }
+
+  /** From here on each lies anew. */
+  clear(): void {
+    this.#since.clear();
+  }
+}
 
 /** Under what the heads are kept that another Towerline dealt with, until its repository's folders here are known. */
 const dealtWith = (repo: string): string => `> ${repo}`;

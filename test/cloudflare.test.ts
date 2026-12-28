@@ -423,7 +423,7 @@ describe("what Cloudflare runs", () => {
     }
     expect(its.asked).toEqual([]);
     const res = await its.fetch(ask("/beat", key, beat));
-    expect([res.status, await res.json()]).toEqual([200, { schema: 1, yours: true, round: 0 }]);
+    expect([res.status, await res.json()]).toEqual([200, { schema: 1, yours: true, round: 0, turn: 0 }]);
     expect(its.asked).toEqual(["starter"]);
   });
 
@@ -477,6 +477,11 @@ describe("what Cloudflare runs", () => {
     const made = { exports: {} as Parameters<typeof workerOf>[0] };
     new Function("module", "exports", text)(made, made.exports);
     const its = await workerOf(made.exports);
-    expect(await (await its.fetch(ask("/beat", key, beat))).json()).toEqual({ schema: 1, yours: true, round: 0 });
+    expect(await (await its.fetch(ask("/beat", key, beat))).json()).toEqual({
+      schema: 1,
+      yours: true,
+      round: 0,
+      turn: 0,
+    });
   });
 });

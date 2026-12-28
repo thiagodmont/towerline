@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Job } from "../src/model.ts";
 import type { PushedThere } from "../src/network.ts";
 import type { PushedJob } from "../src/pushed.ts";
-import { backOf, type LsBack, lsStandby, lsText, lsView, statusText, statusView } from "../src/views.ts";
+import { backOf, jobsThere, type LsBack, lsStandby, lsText, lsView, statusText, statusView } from "../src/views.ts";
 import {
   back,
   closedInfo,
@@ -121,6 +121,23 @@ describe("ls", () => {
     expect(lsView(undefined, [])).not.toHaveProperty("towerline");
   });
 
+  it("says what a standby does, once that is known", () => {
+    const there = (running: number, waiting: number) => jobsThere({ running, waiting });
+    expect([
+      jobsThere(null),
+      there(0, 0),
+      there(1, 0),
+      there(4, 0),
+      there(0, 1),
+      there(0, 2),
+      there(1, 1),
+      there(4, 2),
+    ]).toEqual([
+      ...[undefined, "nothing runs there", "1 job runs there", "4 jobs run there", "1 job waits there"],
+      ...["2 jobs wait there", "1 job runs there, 1 waits", "4 jobs run there, 2 wait"],
+    ]);
+  });
+
   it("says how the standby is in a word, and why when it isn't well", () => {
     const { standby } = routed;
     type Its = NonNullable<typeof standby>;
@@ -134,10 +151,10 @@ describe("ls", () => {
       is({ paused: true }),
       is({ prepared: null }),
       is({ prepared }),
-      is({ stands: { since: 5, why: null } }, false),
-      is({ stands: { since: 5, why: "no room" }, paused: true }),
+      is({ stands: { since: 5, why: null, jobs: null } }, false),
+      is({ stands: { since: 5, why: "no room", jobs: null }, paused: true }),
       // That it can't be asked is all that is known.
-      is({ wrong: "no network", stands: { since: 5, why: null }, prepared }),
+      is({ wrong: "no network", stands: { since: 5, why: null, jobs: null }, prepared }),
       is({ address: "https://its.example" }),
       is({ address: null }),
     ]).toEqual([

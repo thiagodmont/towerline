@@ -8,15 +8,17 @@ import {
   type BeatsOptions,
   heardOf,
   LET_LIE_MS,
+  lends,
+  pauses,
   readStarter,
   standsForOf,
 } from "../src/beats.ts";
 import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
-import { type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
+import { ANYWAY_MS, type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
 import { hashOf, starterApi } from "../src/starterapi.ts";
 import { type GivenBack, Refused } from "../src/takeback.ts";
-import { type Listed, WATCHED, type Watched } from "../src/watch.ts";
+import { type Listed, WATCH_MS, WATCHED, type Watched } from "../src/watch.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
 
@@ -48,6 +50,26 @@ describe("where a starter is", () => {
     expect(written(JSON.stringify(here))).toEqual(here);
   });
 
+  it("keeps that the pushes are lent, or that its standby is paused: never both", () => {
+    const file = join(dir, "starter.json");
+    expect(() => lends(file, 5)).toThrow("no standby is set up from this machine");
+    expect(() => pauses(file, true)).toThrow("no standby is set up from this machine");
+    const its = { address: "https://its.example", key: KEY, paused: false, celesto: ["0123456789ab"] };
+    written(JSON.stringify(its));
+    lends(file, 5);
+    expect(readStarter(file)).toEqual({ ...its, lent: 5 });
+    pauses(file, false);
+    expect(readStarter(file)).toEqual({ ...its, lent: 5 });
+    pauses(file, true);
+    expect(readStarter(file)).toEqual({ ...its, paused: true });
+    expect(() => lends(file, 6)).toThrow("the standby is paused: `towerline router resume` first");
+    lends(file, undefined);
+    pauses(file, false);
+    lends(file, 7);
+    lends(file, undefined);
+    expect(readStarter(file)).toEqual(its);
+  });
+
   it("is over https, with a key, or refused", () => {
     const its = { address: "https://its.example", key: KEY };
     for (const [change, why] of [
@@ -57,6 +79,7 @@ describe("where a starter is", () => {
       [{ key: "short" }, "`key`"],
       [{ key: `${KEY}\n` }, "`key`"],
       [{ paused: "yes" }, "`paused`"],
+      [{ lent: true }, "`lent`"],
       [{ celesto: 5 }, "`celesto`"],
       [{ celesto: [5] }, "`celesto`"],
     ] as const)
@@ -206,6 +229,7 @@ describe("a router's beats", () => {
       adopt: async (heads) => void adopted.push(heads),
       takeBack: async (its) => void given.push(its),
       onHolds: () => void holds++,
+      settled: async () => {},
       ...change,
     });
     void beats.start();
@@ -263,7 +287,7 @@ describe("a router's beats", () => {
     await until("it to hold", () => its.takes);
     await heard(length + 3);
     expect(told.beats[0]).toEqual({
-      ...{ schema: 1, version: "1.2.3", stand: false },
+      ...{ schema: 1, version: "1.2.3", stand: false, lend: { on: false, turn: -1 } },
       standsFor: { containers: true, repositories: [] } as unknown as StandsFor,
     });
     expect([told.beats.at(-1)?.holds, holds, adopted.length]).toEqual([4, 1, 1]);
@@ -283,6 +307,8 @@ describe("a router's beats", () => {
     const quiet = {
       address,
       paused: false,
+      lent: null,
+      lends: false,
       heard: null,
       wrong: null,
       stands: null,
@@ -302,13 +328,17 @@ describe("a router's beats", () => {
     expect(well?.heard).toBeWithin(before, Date.now() + 1);
     const heard = { ...quiet, heard: expect.any(Number) };
     expect(well).toEqual(heard);
-    const stands = { since: 5, why: null };
+    const stands = { since: 5, why: null, jobs: null };
     expect(await view({ yours: false })).toEqual({ ...heard, owes: true });
     expect(await view({ yours: false, standby: { since: 5 } })).toEqual({ ...heard, stands, owes: true });
     const why = "no room";
     const broken = await view({ standby: { since: 5, why }, prepared: { version: "1.2.3", sent: "s1", why } });
     const ready = { version: "1.2.3", sent: "s1" };
-    expect(broken).toEqual({ ...heard, stands: { since: 5, why }, owes: true, prepared: { ...ready, why } });
+    expect(broken).toEqual({ ...heard, stands: { ...stands, why }, owes: true, prepared: { ...ready, why } });
+    const jobs = { running: 4, waiting: 2 };
+    expect(await view({ yours: false, lent: true, turn: 1, standby: { since: 5, jobs } })).toEqual({
+      ...{ ...heard, lends: true, stands: { ...stands, jobs }, owes: true },
+    });
     const keys = { lacks: { [REPO]: "it is expired" }, ends: 9 };
     expect(its.lacks).toEqual({});
     expect(await view({ prepared: { ...ready, keys } })).toEqual({
@@ -375,6 +405,112 @@ describe("a router's beats", () => {
     expect(said.at(-1)).toBe("the watched branches are this router's again");
   });
 
+  it("lend its pushes, from when none is being started here any more, and say what was started till then", async () => {
+    at();
+    const turns = (beat: Beat): Partial<Answer> => {
+      const on = beat.lend?.turn === 7 && beat.lend.on;
+      return { turn: 7, yours: !on, ...(on ? { lent: true } : {}) };
+    };
+    told.answers = [turns];
+    const starting = Promise.withResolvers<void>();
+    let started = false;
+    const its = starts({
+      pace: 100,
+      settled: () => starting.promise,
+      standsFor: async () => ({ repositories: [], started }) as unknown as StandsFor,
+    });
+    await until("it to hold", () => its.takes);
+    lends(file(), 5);
+    await its.asks();
+    // It takes none from here on; and it goes on saying that it is there, and nothing yet of what it lends.
+    expect([its.takes, its.view()?.lent]).toEqual([false, 5]);
+    await heard(told.beats.length + 2);
+    expect(told.beats.at(-1)).toMatchObject({ lend: { on: true, turn: -1 }, standsFor: { started: false } });
+    expect(told.beats.some(({ lend }) => lend?.on === true && lend.turn === 7)).toBe(false);
+    started = true;
+    starting.resolve();
+    await until("it to be lent", () => said.length > 0);
+    const first = told.beats.find(({ lend }) => lend?.on === true && lend.turn === 7);
+    expect(first).toMatchObject({ standsFor: { started: true } });
+    expect([its.takes, said]).toEqual([
+      false,
+      ["its standby has the watched branches, as it was lent them: `towerline router take-back` ends it"],
+    ]);
+    // One that is paused lends nothing.
+    lends(file(), undefined);
+    await until("it to have them again", () => its.takes);
+    expect([told.beats.at(-1)?.lend, said.at(-1)]).toEqual([
+      { on: false, turn: 7 },
+      "the watched branches are this router's again",
+    ]);
+    at({ lent: 5, paused: true });
+    await its.asks();
+    await heard(told.beats.length + 1);
+    expect([told.beats.at(-1)?.lend, its.takes]).toEqual([{ on: false, turn: 7 }, true]);
+  });
+
+  it("say at once again what its starter has otherwise, and a few times at most", async () => {
+    // It was lent before this agent started, which doesn't know the turn yet.
+    at({ lent: 5 });
+    told.answers = [{ turn: 7 }, { turn: 8, yours: false, lent: true }];
+    const its = starts({ pace: 20 });
+    expect(its.takes).toBe(false);
+    await heard(2);
+    expect(told.beats.map(({ lend }) => lend)).toEqual([
+      { on: true, turn: -1 },
+      { on: true, turn: 7 },
+    ]);
+    await Bun.sleep(500);
+    expect(told.beats).toHaveLength(2);
+    told.answers = [{ turn: 9 }];
+    await its.asks();
+    await Bun.sleep(500);
+    expect(told.beats).toHaveLength(6);
+  });
+
+  it("take its pushes back by itself from a starter that knows of no lending, and from a standby that doesn't work", async () => {
+    at({ lent: 5 });
+    let its = starts();
+    await until("it to hold", () => its.takes);
+    const line = "the watched branches aren't lent to its standby any more: ";
+    expect([said, readStarter(file())?.lent]).toEqual([[`${line}its starter is from before this`], undefined]);
+    its.stop();
+    said.length = 0;
+    const lent = { turn: 1, yours: false, lent: true } as const;
+    for (const [standby, why] of [
+      [{ since: 5, why: "no\u001b room" }, "its standby doesn't work: no? room"],
+      [undefined, "no standby could start"],
+    ] as const) {
+      at({ lent: 5 });
+      told.answers = [{ ...lent, ...(standby === undefined ? {} : { standby }) }];
+      its = starts({ pace: 1 });
+      await its.asks();
+      now += ANYWAY_MS - 1;
+      // By beats: a computer that slept meanwhile begins anew.
+      await its.asks();
+      expect(readStarter(file())?.lent).toBe(5);
+      for (let beats = 0; beats < 21; beats++) {
+        now += 30_000;
+        await its.asks();
+      }
+      expect([readStarter(file())?.lent, its.view()?.lent, said.at(-1)]).toEqual([undefined, null, `${line}${why}`]);
+      its.stop();
+    }
+    // That it couldn't be kept is said too.
+    at({ lent: 5 });
+    told.answers = [
+      () => {
+        rmSync(file());
+        return {};
+      },
+    ];
+    its = starts();
+    await until("it to say so", () => said.at(-1)?.includes("couldn't be kept") === true);
+    expect(said.at(-1)).toBe(
+      `${line}its starter is from before this (and that couldn't be kept: no standby is set up from this machine)`,
+    );
+  });
+
   it("have it go on without a starter that keeps the pushes for too long, and say each thing once", async () => {
     at();
     const wrong = new Error("broken");
@@ -415,6 +551,9 @@ describe("a router's beats", () => {
       [{ heads: { [REPO]: { main: "x" } } }, "isn't a starter"],
       [{ parcel: { id: "w0", logs: [1] } }, "isn't a starter"],
       [{ standby: {} }, "isn't a starter"],
+      [{ standby: { since: 1, jobs: { running: 1 } } }, "isn't a starter"],
+      [{ lent: "yes" }, "isn't a starter"],
+      [{ turn: 1.5 }, "isn't a starter"],
       [{ prepared: { sent: "s1" } }, "isn't a starter"],
       [{ prepared: { version: "1.2.3" } }, "isn't a starter"],
       // Its reasons are words, or nothing would be said of it any more.
@@ -502,7 +641,11 @@ describe("a router's beats", () => {
     for (const answer of [{ shared: true }, new Error("broken")] as const) {
       told.answers = [answer];
       await inTime("both to take them", async () => (await asks("a", false)) === "later");
-      now += LET_LIE_MS - 1;
+      for (const ms of [WATCH_MS, WATCH_MS]) {
+        now += ms;
+        expect(await asks("a", false)).toBe("later");
+      }
+      now += LET_LIE_MS - 2 * WATCH_MS - 1;
       expect([await asks("a", false), await asks("b")]).toEqual(["later", "later"]);
       now += 1;
       // It had none, or it isn't known: this router's then. The other one began to lie later.
@@ -512,6 +655,26 @@ describe("a router's beats", () => {
       told.answers = [{}];
       await until("them to be its own again", async () => (await asks("c", false)) === false);
     }
+  });
+
+  it("let a head lie anew when the starter answered in between, though nobody asked for one then", async () => {
+    at();
+    const its = starts();
+    const asks = () => its.elsewhere("a", REPO, async () => false);
+    await until("it to hold", () => holds === 1);
+    const alone = async () => {
+      said.length = 0;
+      told.answers = [new Error("broken")];
+      await inTime("it to go on alone", () => said.some((line) => line.includes("it goes on without")));
+    };
+    await alone();
+    expect(await asks()).toBe("later");
+    now += LET_LIE_MS - 1;
+    expect(await asks()).toBe("later");
+    told.answers = [{}];
+    await heard(told.beats.length + 3);
+    await alone();
+    expect(await asks()).toBe("later");
   });
 
   it("say at once what changed, and not that this machine makes containers when it can't be known", async () => {
@@ -712,7 +875,7 @@ describe("a router's beats", () => {
     const other = new Told(await hashOf(KEY));
     writeFileSync(file(), JSON.stringify({ address: other.address, key: KEY }));
     await until("the other to be heard", () => other.beats.length > 0);
-    expect(Object.keys(other.beats[0] as Beat).sort()).toEqual(["schema", "stand", "standsFor", "version"]);
+    expect(Object.keys(other.beats[0] as Beat).sort()).toEqual(["lend", "schema", "stand", "standsFor", "version"]);
     its.stop();
     await other.server.stop(true);
   });

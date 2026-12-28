@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { startAgent } from "../src/agent.ts";
+import { LENT_LIE_MS } from "../src/heard.ts";
 import { type Looked, parseLook } from "../src/look.ts";
 import type { Ended, Job } from "../src/model.ts";
 import { cloneOf } from "../src/pushes.ts";
@@ -236,6 +237,27 @@ describe("a standby", () => {
     ]).toEqual([[], true]);
   });
 
+  it("has a new push lie while its router is there too, whose own hook may be starting it", async () => {
+    let now = Date.now();
+    const before = push();
+    container = place.standby({ standsFor: standsFor({ main: before }) }, { starterTimes: { now: () => now } });
+    keeper = new Keeper(look);
+    keeper.start({ lies: true });
+    const commit = push();
+    await until("it to be asked after", () => place.asked.includes(commit));
+    now += LENT_LIE_MS - 1;
+    await Bun.sleep(300);
+    expect([container.jobs(), place.said]).toEqual([[], []]);
+    now += 1;
+    expect((await start("ci/build")).commit).toBe(commit);
+    // Once its router is away none lies.
+    await keeper.stop();
+    keeper.start();
+    await until("it to hear that", () => container.agent.queue.list("running").length === 1 && keeper.last?.takes);
+    const next = push();
+    await until("it to be started", () => place.cloud.started.some((job) => job.commit === next));
+  });
+
   it("watches no repository that its login may not push to, or that no code host it knows has", async () => {
     place.mayPush = false;
     const before = push();
@@ -282,8 +304,9 @@ describe("a standby", () => {
 describe("what a look asks", () => {
   it("is read whole, or refused", () => {
     expect(parseLook({ hand: false })).toEqual({ hand: false });
-    expect(parseLook({ take: 2, hand: true, has: { boot: "a", at: 3, more: 1 } })).toEqual({
-      ...{ take: 2, hand: true },
+    expect(parseLook({ take: 2, lies: 1, hand: true })).toEqual({ take: 2, hand: true });
+    expect(parseLook({ take: 2, lies: true, hand: true, has: { boot: "a", at: 3, more: 1 } })).toEqual({
+      ...{ take: 2, lies: true, hand: true },
       has: { boot: "a", at: 3 },
     });
     for (const wrong of [null, [], {}, { take: true, hand: false }, { hand: 1 }, { hand: true, has: {} }]) {

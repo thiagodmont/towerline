@@ -192,7 +192,7 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     const sentKeys = [...new Set([...(made?.celesto ?? []), ...(theirs === undefined ? [] : [hashOfKey(theirs)])])];
     const celesto = sentKeys.length === 0 ? undefined : sentKeys;
     const its = { ...made, account: account.id, worker, celesto };
-    if (at !== undefined) writeSecret(p.starter, `${JSON.stringify({ ...at, celesto })}\n`);
+    if (at !== undefined) writeSecret(p.starter, `${JSON.stringify({ ...(readStarter(p.starter) ?? at), celesto })}\n`);
     writeSecret(p.cloudflare, `${JSON.stringify({ ...its, version: made?.version ?? VERSION })}\n`);
     const key = at?.key ?? randomBytes(32).toString("base64url");
     say("Sending it to Cloudflare…");
@@ -208,11 +208,19 @@ export async function addCloudflare(io: Io, sys: System, options: AddOptions): P
     const wanted: readonly string[] = names;
     const over = there.filter((name) => (KEYS as readonly string[]).includes(name) && !wanted.includes(name));
     await wrangler.deleteSecrets(worker, over);
-    const paused = at?.paused === true;
-    writeSecret(p.starter, `${JSON.stringify({ address, key, paused, celesto })}\n`);
+    // As they are now: what was asked for as it was sent counts too.
+    const { paused = false, lent } = readStarter(p.starter) ?? {};
+    writeSecret(p.starter, `${JSON.stringify({ address, key, paused, lent, celesto })}\n`);
     say(`✓ The Worker \`${worker}\` is there, at ${address}`);
     if (paused) {
       say("It is paused, as it was: `towerline router resume` has it take over again");
+      return true;
+    }
+    if (lent !== undefined) {
+      say(
+        "It has your new pushes still, as you asked, and runs them as it was. Once `towerline router take-back` has given",
+      );
+      say("them back, it is made ready to take over with this Towerline");
       return true;
     }
     const last = await readyView(sent, io, sys, dir, signal, options);

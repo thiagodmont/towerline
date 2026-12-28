@@ -1,8 +1,11 @@
+import { LET_LIE_MS } from "../../src/beats.ts";
 import type { Tried } from "../../src/githubtoken.ts";
+import { LENT_LIE_MS } from "../../src/heard.ts";
 import { Holding } from "../../src/holding.ts";
 import type { Look, Looked } from "../../src/look.ts";
 import type { StandsFor } from "../../src/standby.ts";
 import { type Answer, BEAT_MS, type Beat, type Host, type KeptCopy, Starter } from "../../src/starter.ts";
+import { Lying, WATCH_MS } from "../../src/watch.ts";
 
 /*
  * A router, a starter and its host, and a standby, in a time of their own: what decides between them (`Starter`,
@@ -68,7 +71,7 @@ class Outside {
   readonly heads: Record<string, string> = {};
   /** Who started each push's job, each time. */
   readonly started = new Map<string, string[]>();
-  readonly #ends = new Map<string, number>();
+  readonly ends = new Map<string, number>();
   readonly #time: Time;
 
   constructor(time: Time) {
@@ -77,13 +80,13 @@ class Outside {
 
   start(commit: string, by: string, ms: number): void {
     this.started.set(commit, [...(this.started.get(commit) ?? []), by]);
-    this.#ends.set(commit, this.#time.now + ms);
+    this.ends.set(commit, this.#time.now + ms);
   }
 
   /** The jobs as they are now, of those that ran. */
   follow(jobs: Jobs): Jobs {
     const now = (commit: string, state: State): State =>
-      state === "running" && (this.#ends.get(commit) ?? 0) <= this.#time.now ? "passed" : state;
+      state === "running" && (this.ends.get(commit) ?? 0) <= this.#time.now ? "passed" : state;
     return Object.fromEntries(Object.entries(jobs).map(([commit, state]) => [commit, now(commit, state)]));
   }
 }
@@ -93,6 +96,8 @@ class Container {
   jobs: Jobs = {};
   heads: Record<string, string> = {};
   takes = false;
+  /** Whether a new head is to lie first (`Look.lies`). */
+  lies = false;
   #took: number | undefined;
   readonly boot: string;
   readonly #world: World;
@@ -100,8 +105,11 @@ class Container {
   #at = 0;
   #kept = 0;
   readonly #since = new Map<string, number>();
+  readonly #lying = new Lying();
+  /** When it looks at the branches next while a new head lies first: every half minute then, and any second otherwise. */
+  #looks: number | undefined;
   #handed = false;
-  #filled = 0;
+  #told = 0;
   gone = false;
 
   constructor(world: World, boot: string) {
@@ -110,7 +118,7 @@ class Container {
   }
 
   load({ standsFor, copy }: { standsFor: StandsFor; copy?: KeptCopy }): void {
-    this.#filled = this.#world.time.now;
+    this.#told = this.#world.host.told;
     this.heads = { ...(standsFor.repositories[0]?.heads ?? {}) };
     this.jobs = copy === undefined ? {} : (JSON.parse(copy.state) as Jobs);
     // It may have been started, or not: no one knows, and it is never started again.
@@ -120,12 +128,19 @@ class Container {
   /** What it does by itself: hears pushes, sees jobs end. */
   goOn(): void {
     if (this.gone || this.#handed) return;
-    if (this.takes) {
+    const { now } = this.#world.time;
+    if (this.lies) this.#looks ??= now + this.#world.random() * WATCH_MS;
+    else this.#looks = undefined;
+    if (this.takes && now >= (this.#looks ?? now)) {
+      if (this.#looks !== undefined) this.#looks = now + WATCH_MS;
       for (const [branch, head] of Object.entries(this.#world.outside.heads)) {
         if (this.heads[branch] === head) continue;
+        // Its status is asked for first: one that has one lies no longer.
+        const theirs = this.jobs[head] !== undefined || this.#world.unsaid(head, this.#told);
+        if (!theirs && this.#lying.lies(head, REPO, now, this.lies ? LENT_LIE_MS : 0)) continue;
         this.heads[branch] = head;
         this.#at++;
-        if (this.jobs[head] !== undefined || this.#world.unsaid(head, this.#filled)) continue;
+        if (theirs) continue;
         this.#world.takes("standby", head);
         this.jobs[head] = "starting";
         this.#since.set(head, this.#at);
@@ -136,7 +151,7 @@ class Container {
     if (JSON.stringify(this.jobs) !== before) this.#at++;
   }
 
-  async look({ has, take, hand }: Look): Promise<Looked> {
+  async look({ has, take, lies, hand }: Look): Promise<Looked> {
     const { time, outside, random } = this.#world;
     const known = has?.boot === this.boot;
     if (has !== undefined && known) {
@@ -149,6 +164,7 @@ class Container {
       }
     }
     this.takes = take !== undefined;
+    this.lies = lies === true;
     if (this.takes && !this.#handed) this.#took = take;
     this.goOn();
     const isQuiet = () => !Object.values(this.jobs).some((state) => state === "starting" || state === "running");
@@ -183,6 +199,8 @@ class WorldHost implements Host {
   #starts = 0;
   /** The version each container was started with. */
   readonly versions: string[] = [];
+  /** When what a container is filled with was said by the router: it knows of nothing that one did since. */
+  told = 0;
 
   constructor(world: World) {
     this.#world = world;
@@ -200,7 +218,9 @@ class WorldHost implements Host {
   }
 
   async read(name: string): Promise<string | undefined> {
-    return this.texts.get(name);
+    const text = this.texts.get(name);
+    if (name === "router") this.told = this.#world.said.get(text ?? "") ?? 0;
+    return text;
   }
 
   /** It takes a moment, in which another may be heard; and the starter may be put away before it, or right after. */
@@ -290,20 +310,23 @@ class Router {
   connected = true;
   readonly heads: Record<string, string> = {};
   jobs: Jobs = {};
-  readonly holding = new Holding();
+  holding = new Holding();
   stand = true;
+  /** Whether its user lent its pushes to the standby: kept, so another agent of it knows it too. */
+  lent = false;
+  /** How often it took them back by itself. */
+  overs = 0;
   version = "1.0.0";
   /** Other repositories of its, where nothing happens. */
   readonly also: string[] = [];
   took: string | undefined;
   last: Answer | undefined;
-  /** When the last beat that the starter heard was said. */
-  heard = 0;
   /** What it took as no starter answered. */
   readonly alone = new Set<string>();
-  /** When it took each push. */
+  /** When it took each push, or heard that a standby had. */
   readonly since: Record<string, number> = {};
   readonly logs: Record<string, string> = {};
+  readonly #lying = new Lying();
   readonly #world: World;
   /** Which of its wakes this is: what it began before it slept is over. */
   #wake = 0;
@@ -315,6 +338,21 @@ class Router {
   sleeps(): void {
     this.awake = false;
     this.#wake++;
+  }
+
+  /** Its user lends its pushes to the standby, or takes them back: said with its next beat. */
+  lends(on: boolean): void {
+    this.lent = on;
+    this.holding.lends(on);
+  }
+
+  /** Its agent is another from here on, which knows only what was kept. */
+  restarts(): void {
+    const { awake } = this;
+    this.sleeps();
+    this.holding = new Holding();
+    this.holding.lends(this.lent);
+    if (awake) this.wakes();
   }
 
   wakes(): void {
@@ -329,13 +367,14 @@ class Router {
     while (mine === this.#wake) {
       const asked = time.now;
       this.holding.asks(asked);
+      if (!this.holding.shared(asked)) this.#lying.clear();
       const { round } = this.holding;
       const took = this.took;
       const also = this.also.map((repo) => ({ project: "also", repo, watch: {}, heads: {} }));
       const web = { project: "web", repo: REPO, watch: {}, heads: { ...this.heads } };
       const standsFor = { repositories: [web, ...also] };
       const beat = {
-        ...{ schema: 1, version: this.version, standsFor, stand: this.stand },
+        ...{ schema: 1, version: this.version, standsFor, stand: this.stand, lend: this.holding.lend(true) },
         ...(round === undefined ? {} : { holds: round }),
         ...(took === undefined ? {} : { took }),
       } as unknown as Beat;
@@ -345,17 +384,24 @@ class Router {
         if (mine !== this.#wake) return;
         if (!this.connected) throw new Error("no answer");
         this.#world.fails("beat");
-        const answer = await asks((starter) => starter.hear(beat));
-        this.heard = asked;
+        this.#world.late(beat, asked);
+        const answer = await this.#world.hears(beat, asked);
         await time.sleep(100);
         if (mine !== this.#wake) return;
         this.#world.fails("beat answered");
         this.last = answer;
         if (this.took === took) this.took = undefined;
+        const { holding } = this;
         if (this.holding.answered(asked, answer)) {
           Object.assign(this.heads, answer.heads?.[REPO]);
+          for (const head of Object.values(this.heads)) this.since[head] ??= time.now;
           this.holding.took(asked, answer);
         }
+        if (holding.over !== undefined) {
+          this.lends(false);
+          this.overs++;
+        }
+        if (holding.isMisheard) wait = 1000;
         if (answer.parcel !== undefined) {
           await this.#takes(answer.parcel);
           wait = 0;
@@ -384,16 +430,19 @@ class Router {
       this.jobs = outside.follow(this.jobs);
       for (const [branch, head] of Object.entries(outside.heads)) {
         if (!this.holding.holds(time.now) || this.heads[branch] === head) continue;
-        this.heads[branch] = head;
         const alone = this.holding.alone(time.now);
-        if (this.jobs[head] !== undefined || (alone && outside.started.has(head))) continue;
+        // Alone it lets one lie for a while first: the standby's status is there by then.
+        const theirs = alone && (this.#world.statusFrom.get(head) ?? Number.POSITIVE_INFINITY) <= time.now;
+        if (this.#lying.lies(head, REPO, time.now, alone ? LET_LIE_MS : 0) && !theirs) continue;
+        this.heads[branch] = head;
+        if (this.jobs[head] !== undefined || theirs) continue;
         if (alone) this.alone.add(head);
         this.#world.takes("router", head);
         this.since[head] = time.now;
         this.jobs[head] = "running";
         outside.start(head, "router", 1000 + random() * 15 * 60_000);
       }
-      await time.sleep(30_000);
+      await time.sleep(WATCH_MS);
     }
   }
 }
@@ -408,6 +457,8 @@ export class World {
   readonly failing: Record<string, number> = {};
   /** Who took each push, in order. */
   readonly taken: [by: string, commit: string][] = [];
+  /** From when on each push that was taken has a status: it takes a moment to be there. */
+  readonly statusFrom = new Map<string, number>();
   /** When both could have taken a push, though the router was answered. */
   readonly both: number[] = [];
   #starter: Starter;
@@ -497,23 +548,42 @@ export class World {
     }
   }
 
+  /** A beat may be heard only a while after its router gave it up, and said others. */
+  late(beat: Beat, asked: number): void {
+    const { late = 0 } = this.failing;
+    if (late === 0 || this.random() >= late) return;
+    this.time.at(this.time.now + this.random() * 90_000, () => void this.hears(beat, asked).catch(() => {}));
+    throw new Error("it came late");
+  }
+
   push(branch = "main"): string {
     const commit = `c${this.#commits++}`;
     this.outside.heads[branch] = commit;
     return commit;
   }
 
+  /** When each thing that the router says a standby would need was said last, of those that the starter heard to the end. */
+  readonly said = new Map<string, number>();
+
+  async hears(beat: Beat, asked: number): Promise<Answer> {
+    const answer = await this.asks((starter) => starter.hear(beat));
+    const text = JSON.stringify(beat.standsFor);
+    this.said.set(text, Math.max(this.said.get(text) ?? 0, asked));
+    return answer;
+  }
+
   /**
-   * Whether the router took a push that a standby filled at `filled` can't have been told of: after that, after it was
-   * heard last, or as it was alone. Only the commit's status says so.
+   * Whether the router took a push, or heard of it, after what a standby was filled with was said (`told`), or as it was alone:
+   * only the commit's status says so.
    */
-  unsaid(commit: string, filled: number): boolean {
-    const { since, heard, alone } = this.router;
-    return alone.has(commit) || (since[commit] ?? Number.NEGATIVE_INFINITY) >= Math.min(heard, filled);
+  unsaid(commit: string, told: number): boolean {
+    const { since, alone } = this.router;
+    return alone.has(commit) || (since[commit] ?? Number.NEGATIVE_INFINITY) >= told;
   }
 
   takes(by: string, commit: string): void {
     this.taken.push([by, commit]);
+    if (!this.statusFrom.has(commit)) this.statusFrom.set(commit, this.time.now + 8000);
   }
 
   fails(what: string): void {

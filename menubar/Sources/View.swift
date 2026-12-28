@@ -30,13 +30,22 @@ struct LsView: Decodable {
     /// Whether what is pushed is this machine's now.
     let takes: Bool
     let paused: Bool
+    /// Since when it has the pushes though this machine is there, as asked; nil when not, and before 0.33.0.
+    let lent: Double?
     /// "ready", "preparing", "broken", "paused", "there" (it stands in for this machine) or "silent" (its starter is).
     let `is`: String
     let since: Double?
     let why: String?
+    /// How many of its jobs run and wait, while it is there.
+    let jobs: Jobs?
     /// For how many repositories its GitHub token isn't enough, and when that one ends.
     let short: Int
     let tokenEnds: Double?
+
+    struct Jobs: Decodable {
+      let running: Int
+      let waiting: Int
+    }
   }
 
   struct Back: Decodable {
@@ -382,13 +391,22 @@ let tokenSoon: Double = 14 * 86_400_000
 func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
   let place = its.on.map { " on \(printable($0, max: 40))" } ?? ""
   if !its.takes, its.is == "there", its.why == nil {
-    let since = its.since.map { "\(place.isEmpty ? "There" : "On \(place.dropFirst(4))") for \(about(now - $0)). " } ?? ""
-    let detail = "\(since)This Mac takes them back in a minute\(tokenText(its, now: now))"
+    let there = { "\(place.isEmpty ? "There" : "On \(place.dropFirst(4))") for \(about(now - $0))" }
+    let detail: String
+    if let lent = its.lent {
+      detail = "\(there(lent)), as you asked\(its.jobs.map { ": \(jobsThere($0))" } ?? "")\(tokenText(its, now: now))"
+    } else {
+      let since = its.since.map { "\(there($0)). " } ?? ""
+      detail = "\(since)This Mac takes them back in a minute\(tokenText(its, now: now))"
+    }
     return StandbyRow(title: "Your pushes: the standby", detail: detail, paused: its.paused)
   }
   let why = its.why.map { printable($0) }
+  // Lent to it, they are this Mac's again only when its starter doesn't answer.
+  let isLent = its.lent != nil && !its.takes && its.is != "silent"
   var how: String
   switch its.is {
+  case "ready" where isLent: how = "it starts, as you asked"
   case "ready", "paused": how = its.is
   case "preparing": how = "not ready yet"
   case "broken": how = "can't start" + (why.map { ". \($0)" } ?? "")
@@ -397,8 +415,16 @@ func standbyRow(_ its: LsView.Standby, now: Double) -> StandbyRow {
   default: how = printable(its.is, max: 20)
   }
   how += tokenText(its, now: now)
-  let whose = its.takes ? "this Mac" : "this Mac, in a moment"
+  let whose = its.takes ? "this Mac" : "\(isLent ? "the standby" : "this Mac")\(its.is == "there" && isLent ? "" : ", in a moment")"
   return StandbyRow(title: "Your pushes: \(whose)", detail: "Standby\(place): \(how)", paused: its.paused)
+}
+
+/// What a standby does, as the CLI says it: "4 jobs run there, 2 wait".
+func jobsThere(_ jobs: LsView.Standby.Jobs) -> String {
+  func some(_ n: Int, _ does: String) -> String { n == 1 ? "1 job \(does)s there" : "\(n) jobs \(does) there" }
+  if jobs.running == 0 { return jobs.waiting == 0 ? "nothing runs there" : some(jobs.waiting, "wait") }
+  let waits = jobs.waiting == 0 ? "" : ", \(jobs.waiting) \(jobs.waiting == 1 ? "waits" : "wait")"
+  return some(jobs.running, "run") + waits
 }
 
 /// What is wrong with a standby's GitHub token, or will be soon, after how that one is; nothing when it is good.

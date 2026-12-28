@@ -20,6 +20,16 @@ router and itself: which others that one has isn't known there. When `config.jso
 - **Each part is put in place alone** at a refresh, so what is being typed in one stays: every part is there whatever it has to
   say. Its one link to another site, the standby's guide, opens a tab of its own: a join's code is in this one's memory.
 
+## Handing the pushes over (TOW-127)
+
+"Hand over now…" is beside the standby's name, only where it would do something, and asks first (`?do=hand-over`): it says what waits
+until the pushes are taken back, with the names of the projects that the standby doesn't hear. "Take them back" takes its place, and
+doesn't ask. What it does: docs/plan/hand-over.md.
+
+- **The words are "It has your new pushes … 4 jobs run there, 2 wait"**, not the mockup's "It routes now … 2 wait for this Mac":
+  the queue is still this computer's, and a job there may wait for a cloud too.
+- **One that is refused says why, and the question stays**, through a refresh. The keyboard goes to what took the button's place.
+
 ## A machine's row (TOW-126)
 
 Its row says how it is and what it runs, how much of it is in use, what it may run and its labels. On a router it opens a panel

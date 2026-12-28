@@ -9,7 +9,7 @@ import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./s
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
-import { headsKept, type Listed, WATCH_MS, type Watched } from "./watch.ts";
+import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.ts";
 
 /*
  * A router's side of having a standby (docs/plan/standby.md › What the two say): it says that it is there, with all that a
@@ -23,6 +23,8 @@ export interface StarterAt {
   key: string;
   /** Whether a standby is to stand in for it no more, until it is told to again. */
   paused: boolean;
+  /** Since when this router lends it its pushes though it is there (ms since 1970), until it takes them back. */
+  lent?: number;
   /** Which keys of Celesto's the standby was given (`hashOfKey`): what it says it asked for with another isn't its own. */
   celesto?: readonly string[];
 }
@@ -36,10 +38,18 @@ const ANSWER_MOST = 16 * 1024 ** 2;
 const PARCEL_MOST = 256 * 1024 ** 2;
 
 /**
- * How long a new head lies here while a standby may take it too: that one looks as often as this router does, and its
- * status takes a moment to be there.
+ * How long a new head lies here while a standby may take it too: that one looks as often as this router does, may let it lie until
+ * its next look (`LENT_LIE_MS`: no answer arrives here, but it was lent the pushes, or was until a moment ago), and its status
+ * takes a moment to be there.
  */
-export const LET_LIE_MS = WATCH_MS + 15_000;
+export const LET_LIE_MS = 2 * WATCH_MS + 15_000;
+
+/** How long a beat waits for the push that is being started as the pushes are lent, so that one beat says it all; the next does. */
+const SETTLES_MS = 2000;
+
+/** How long until the next beat when the starter had it otherwise, and how often in a row it is told so soon. */
+const MISHEARD_MS = 1000;
+const MOST_MISHEARD = 3;
 
 /** How long nothing more is asked for of what was given back, at most, after some that couldn't be used. */
 const REFUSED_MOST_MS = 3600_000;
@@ -61,12 +71,27 @@ export function readStarter(file: string): StarterAt | undefined {
   return said;
 }
 
-/** Keeps in `file` whether its standby is to take over: said to the starter with the next beat. */
+/** Keeps in `file` whether its standby is to take over: said to the starter with the next beat. A paused one is lent nothing. */
 export function pauses(file: string, paused: boolean): void {
-  const at = readStarter(file);
-  if (at === undefined) throw new Error("no standby is set up from this machine");
-  writeSecret(file, `${JSON.stringify({ ...at, paused })}\n`);
+  const { lent, ...at } = starterIn(file);
+  writeSecret(file, `${JSON.stringify({ ...at, paused, ...(paused ? {} : { lent }) })}\n`);
 }
+
+/** Keeps in `file` that the pushes are lent to its standby since then, or are this router's again: said with the next beat. */
+export function lends(file: string, since: number | undefined): void {
+  const at = starterIn(file);
+  if (since !== undefined && at.paused) throw new Error(PAUSED);
+  writeSecret(file, `${JSON.stringify({ ...at, lent: since })}\n`);
+}
+
+function starterIn(file: string): StarterAt {
+  const at = readStarter(file);
+  if (at === undefined) throw new Error(NO_STANDBY);
+  return at;
+}
+
+const NO_STANDBY = "no standby is set up from this machine";
+const PAUSED = "the standby is paused: `towerline router resume` first";
 
 function parseStarter(text: string): StarterAt | string {
   let value: unknown;
@@ -75,7 +100,7 @@ function parseStarter(text: string): StarterAt | string {
   } catch {
     return "it isn't JSON";
   }
-  const { address, key, paused = false, celesto } = Object(value) as Record<string, unknown>;
+  const { address, key, paused = false, lent, celesto } = Object(value) as Record<string, unknown>;
   const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : undefined;
   // Its key goes with each request: over nothing that others can read.
   const here = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
@@ -83,9 +108,14 @@ function parseStarter(text: string): StarterAt | string {
     return "`address` is the starter's, over https";
   if (typeof key !== "string" || !/^[\w-]{32,200}$/.test(key)) return "`key` is what the starter knows this router by";
   if (typeof paused !== "boolean") return "`paused` is true or false";
+  if (lent !== undefined && !Number.isSafeInteger(lent)) return "`lent` says since when the pushes are its standby's";
   if (celesto !== undefined && !(Array.isArray(celesto) && celesto.every((hash) => typeof hash === "string")))
     return "`celesto` says which keys its standby was given";
-  return { address: url.origin, key, paused, ...(celesto === undefined ? {} : { celesto }) };
+  return {
+    ...{ address: url.origin, key, paused },
+    ...(lent === undefined ? {} : { lent: lent as number }),
+    ...(celesto === undefined ? {} : { celesto }),
+  };
 }
 
 export interface AboutRouter {
@@ -135,7 +165,8 @@ export function standsForOf(about: AboutRouter): StandsFor {
   };
 }
 
-const WATCHES_NONE = "its `towerline.yml` watches no branch (`watch:`)";
+/** Said of a project that nobody hears the pushes of. */
+export const WATCHES_NONE = "its `towerline.yml` watches no branch (`watch:`)";
 
 /** Why no standby could hear a project's pushes, as far as its settings and its code host say. */
 function whyDeaf({ repo, watch }: Pick<Watched, "repo" | "watch">): string | undefined {
@@ -195,8 +226,9 @@ function parseAnswer(text = ""): Answer {
     throw wrong;
   }
   if (!isObject(value) || value.schema !== 1) throw wrong;
-  const { yours, round, heads, parcel, standby, prepared } = value;
-  if (typeof yours !== "boolean" || !Number.isSafeInteger(round)) throw wrong;
+  const { yours, round, turn = 0, lent = false, heads, parcel, standby, prepared } = value;
+  if (typeof yours !== "boolean" || typeof lent !== "boolean") throw wrong;
+  if (![round, turn].every(Number.isSafeInteger)) throw wrong;
   if (heads !== undefined && !(isObject(heads) && Object.values(heads).every((its) => headsOf(its) !== undefined)))
     throw wrong;
   if (parcel !== undefined) {
@@ -205,6 +237,8 @@ function parseAnswer(text = ""): Answer {
   }
   if (standby !== undefined && !(isObject(standby) && Number.isFinite(standby.since) && isWhy(standby.why)))
     throw wrong;
+  const { jobs } = Object(standby) as Record<string, unknown>;
+  if (jobs !== undefined && !(isObject(jobs) && [jobs.running, jobs.waiting].every(Number.isSafeInteger))) throw wrong;
   if (
     prepared !== undefined &&
     !(isObject(prepared) && [prepared.version, prepared.sent].every(isName) && isWhy(prepared.why))
@@ -253,16 +287,33 @@ export interface RouterView {
   missing: { project: string; why: string; repo?: string }[];
 }
 
+/** Why the pushes can't be lent to a standby now, by what there is to say of it: nothing when they can. */
+export function whyNotLent({ standby, hears }: Pick<RouterView, "standby" | "hears">): string | undefined {
+  if (standby === null) return NO_STANDBY;
+  const { paused, wrong, stands, prepared, lends } = standby;
+  if (wrong !== null) return `its starter doesn't answer: ${wrong}`;
+  if (paused) return PAUSED;
+  if (!lends) return "its starter is from before this: `towerline router add cloudflare` sends this one's";
+  // One that is there still works, or not, whatever the next would start from.
+  if (stands === null && prepared === null) return "the standby isn't ready yet: it is being prepared";
+  const why = stands === null ? prepared?.why : stands.why;
+  if (why != null) return `the standby doesn't work: ${why}`;
+  return hears.length === 0 ? "the standby hears no push: `towerline router` says why" : undefined;
+}
+
 export interface StandbyView {
   /** Where its starter is, or null when `starter.json` can't be read. */
   address: string | null;
   paused: boolean;
+  /** Since when this machine lends it its pushes, as its user asked, or null; and whether its starter knows of that at all. */
+  lent: number | null;
+  lends: boolean;
   /** When the starter answered last (ms since 1970), or null: not since this agent started. */
   heard: number | null;
   /** Why the last beat wasn't answered, or null when it was. */
   wrong: string | null;
-  /** Since when one stands in for this router, and why it doesn't work when it doesn't; or null when none does. */
-  stands: { since: number; why: string | null } | null;
+  /** Since when one stands in for this router, why it doesn't work when it doesn't, and its jobs, if said; or null when none does. */
+  stands: { since: number; why: string | null; jobs: { running: number; waiting: number } | null } | null;
   /** Whether something of what it did isn't here yet. */
   owes: boolean;
   /**
@@ -288,6 +339,8 @@ export interface BeatsOptions {
   takeBack: (given: GivenBack, since?: number) => Promise<void>;
   /** Hears that new pushes are this router's from now on. */
   onHolds: () => void;
+  /** Resolves once no push is being started that this router took. */
+  settled: () => Promise<void>;
   say: (line: string) => void;
   /** The time, by a clock that goes on as the computer sleeps, and a wait by it: for tests. */
   now?: () => number;
@@ -295,6 +348,12 @@ export interface BeatsOptions {
   pace?: number;
   /** The most that is read of what a standby gave back, in bytes (`PARCEL_MOST`). */
   parcelMost?: number;
+}
+
+/** What was being started as the pushes were lent, until it is started; `late` once a beat went on without it. */
+interface Settling {
+  is: "waits" | "late" | "over";
+  over: Promise<void>;
 }
 
 export class Beats {
@@ -313,8 +372,12 @@ export class Beats {
   #waiting: (() => void)[] = [];
   /** What was taken in last: said with each beat, as any may be lost. */
   #took: string | undefined;
-  /** Since when each new head lies here (`LET_LIE_MS`). */
-  readonly #lie = new Map<string, number>();
+  /** The new heads that lie here while a standby may take them too. */
+  readonly #lying = new Lying();
+  /** While the pushes are lent: what was being started then. */
+  #lending: Settling | undefined;
+  /** How often in a row the starter had it otherwise. */
+  #misheard = 0;
   #adopting = false;
   #taking = false;
   /** How often in a row what was given back couldn't be used, and until when no more of it is asked for then. */
@@ -355,13 +418,7 @@ export class Beats {
     if (this.#holding === undefined) return false;
     const has = (await hasStatus()) === true;
     const now = this.#now();
-    if (!this.#holding.shared(now)) this.#lie.clear();
-    if (has || !this.#holding.shared(now)) return has;
-    // Two repositories may have the same commit, and not at the same time.
-    const its = `${repo} ${head}`;
-    const since = this.#lie.get(its) ?? now;
-    this.#lie.set(its, since);
-    return now - since < LET_LIE_MS ? "later" : false;
+    return has || (this.#lying.lies(head, repo, now, this.#holding.shared(now) ? LET_LIE_MS : 0) ? "later" : false);
   }
 
   /** Says that it is there, again and again. */
@@ -400,9 +457,12 @@ export class Beats {
     return {
       address: this.#at?.address ?? null,
       paused: this.#at?.paused === true,
+      lent: this.#at?.lent ?? null,
+      lends: this.#last?.turn !== undefined,
       heard: this.#heard ?? null,
       wrong: this.#wrong ?? null,
-      stands: standby === undefined ? null : { since: standby.since, why: standby.why ?? null },
+      stands:
+        standby === undefined ? null : { since: standby.since, why: standby.why ?? null, jobs: standby.jobs ?? null },
       owes: yours === false || standby !== undefined || (parcel !== undefined && parcel.id !== this.#took),
       prepared:
         prepared === undefined ? null : { version: prepared.version, sent: prepared.sent, why: prepared.why ?? null },
@@ -447,6 +507,32 @@ export class Beats {
     }
     if (at === undefined) this.#holding = undefined;
     this.#at = at;
+    this.#lends(at?.lent !== undefined && !at.paused);
+  }
+
+  /** The pushes are lent to its standby, or not: from here on no other is started here while they are. */
+  #lends(on: boolean): void {
+    this.#holding?.lends(on);
+    if (!on) this.#lending = undefined;
+    if (!on || this.#lending !== undefined) return;
+    const over = () => {
+      const wasLate = its.is === "late";
+      its.is = "over";
+      if (wasLate && this.#lending === its) this.soon();
+    };
+    const its: Settling = { is: "waits", over: Promise.resolve() };
+    this.#lending = its;
+    its.over = this.#o.settled().then(over, over);
+  }
+
+  /** Whether what was being started as the pushes were lent is started: waited for a little. */
+  async #settles(): Promise<boolean> {
+    const lending = this.#lending;
+    if (lending?.is === "waits") {
+      await Promise.race([lending.over, Bun.sleep(SETTLES_MS / (this.#o.pace ?? 1))]);
+      if (lending.is === "waits") lending.is = "late";
+    }
+    return lending === undefined || lending.is === "over";
   }
 
   /** One beat, and how long until the next. */
@@ -461,11 +547,15 @@ export class Beats {
     const [at, holding] = [this.#at, this.#holding];
     if (holding === undefined) return BEAT_MS;
     holding.asks(asked);
+    // Nobody may ask for a head meanwhile, as while the pushes are lent: one from before that lies anew once this goes on alone.
+    if (!holding.shared(asked)) this.#lying.clear();
     try {
       if (at === undefined) throw wrong;
+      // Before what a standby would need is read: the heads of all that was started are in it.
+      const isSettled = await this.#settles();
       const { round } = holding;
       const beat: Beat = {
-        ...{ schema: 1, version: this.#o.version, stand: !at.paused },
+        ...{ schema: 1, version: this.#o.version, stand: !at.paused, lend: holding.lend(isSettled) },
         standsFor: await this.#o.standsFor(await this.#contains()),
         ...(round === undefined ? {} : { holds: round }),
         ...(this.#took === undefined ? {} : { took: this.#took }),
@@ -482,7 +572,9 @@ export class Beats {
       this.#tell(answer);
       if (isNews) void this.#adopt(holding, asked, answer);
       if (answer.parcel !== undefined) void this.#take(at, answer.parcel);
-      return BEAT_MS;
+      if (holding.over !== undefined) return this.#endsLending(holding.over);
+      this.#misheard = isSettled && holding.isMisheard && this.#misheard < MOST_MISHEARD ? this.#misheard + 1 : 0;
+      return this.#misheard > 0 ? MISHEARD_MS : BEAT_MS;
     } catch (error) {
       // From when it asked: one that doesn't answer at all keeps it waiting no longer than one that refuses.
       const wait = Math.max(0, asked + holding.unanswered() - this.#now());
@@ -491,15 +583,34 @@ export class Beats {
       if (holding.alone(this.#now()) && !this.#stopped)
         this.#once(
           "starter",
-          `the starter of its standby doesn't answer (${why}): it goes on without, and runs what is pushed a minute later, unless the standby has it`,
+          `the starter of its standby doesn't answer (${why}): it goes on without, and runs what is pushed a minute or two later, unless the standby has it`,
         );
       return wait;
     }
   }
 
-  #tell({ yours, standby, prepared }: Answer): void {
+  /** What was lent is this router's again, though its user asked for it: nothing would run it. How long until the next beat. */
+  #endsLending(why: string): number {
+    const line = `the watched branches aren't lent to its standby any more: ${printable(why)}`;
+    try {
+      lends(this.#o.file, undefined);
+      this.#o.say(line);
+      return MISHEARD_MS;
+    } catch (error) {
+      this.#once("lent", `${line} (and that couldn't be kept: ${printable((error as Error).message)})`);
+      return BEAT_MS;
+    }
+  }
+
+  #tell({ yours, lent, standby, prepared }: Answer): void {
     if (this.#said.delete("starter")) this.#o.say("the starter of its standby answers again");
-    if (!yours) this.#once("pushes", "its standby has the watched branches: they are this router's again in a minute");
+    if (lent === true)
+      this.#once(
+        "pushes",
+        "its standby has the watched branches, as it was lent them: `towerline router take-back` ends it",
+      );
+    else if (!yours)
+      this.#once("pushes", "its standby has the watched branches: they are this router's again in a minute");
     if (this.#holding?.alone(this.#now()) !== true) this.#said.delete("kept");
     else this.#once("kept", "the starter of its standby keeps the watched branches for too long: it goes on without");
     const short = Object.keys(prepared?.keys?.lacks ?? {}).length;

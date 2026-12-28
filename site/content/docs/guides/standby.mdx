@@ -129,6 +129,27 @@ While the standby has your pushes, its container also has a clone of the reposit
 Your computer believes how the standby's jobs ended and what they gave: the jobs that need them go on with it, and their statuses are posted on GitHub. So whoever may change what runs in that Cloudflare account could have a commit say that its checks passed, in any repository that the standby hears. Let nobody do that whom you wouldn't let run a job on your computer.
 </Callout>
 
+## Hand your pushes over
+
+You don't have to close the lid to use the standby. Since 0.33.0, you can give it your new pushes while your computer is awake, to try it or to keep the computer for something else:
+
+```sh
+towerline router hand-over   # the standby takes the new pushes from now on
+towerline router take-back   # they are this computer's again, in a minute
+```
+
+On the dashboard's Router page, the same is **Hand over now…** and **Take them back**, beside the standby's name.
+
+It stays so until you take them back, also after a restart of your computer. Meanwhile:
+
+- What runs on your computer already goes on to its end.
+- What a pre-push hook or a terminal on your computer starts still runs there. So that the standby doesn't run the same push too, it waits 20 seconds before it starts one: the first status comes a little later than usual.
+- A job that only your own machines can run waits until you take the pushes back. So do the pushes of the projects that the standby doesn't hear. The command says which those are.
+- The standby costs what it does while your computer is away.
+- When the standby can't start or doesn't work for 10 minutes, your computer takes the pushes back by itself.
+
+If the command says that the starter is from before this, run `towerline router add cloudflare` once. Enter at each key keeps the one that is there.
+
 ## Pause it, or remove it
 
 From the menu bar, the dashboard's Router page (Machines before 0.33.0), or a terminal:
@@ -137,6 +158,8 @@ From the menu bar, the dashboard's Router page (Machines before 0.33.0), or a te
 towerline router pause   # it takes over no more
 towerline router resume  # it does again
 ```
+
+A standby that you pause gives back the pushes that you handed over, too.
 
 To delete all that `add` made (the Worker, its container and their snapshots):
 
@@ -163,6 +186,7 @@ Once your computer has a new version of Towerline, the next standby gets the sam
 | `it can't start: …` | The reason is what failed there, such as an install. It tries again by itself, at least once an hour. |
 | `there for …, and it doesn't work: …` | It stands in, and something fails, which it says. It is tried again by itself. If it stays so, `pause` it and look at the reason. |
 | `paused: …` | `towerline router resume`. |
+| `pushes: its standby's, …, until …` | You handed them over: `towerline router take-back`. |
 | `ready, …, but it hears no push` | The lines under it say why, for each project. |
 | ``doesn't hear: those of web: its `towerline.yml` watches no branch (`watch:`)`` | Add [`watch:`](/docs/guides/watched-branches). |
 | `doesn't hear: those of web: the standby's GitHub token isn't enough: …` | Give the token that repository or right on GitHub. The standby sees it within an hour. For repositories of several owners, see [the standby's GitHub token](/docs/reference/cli#the-standbys-github-token). |

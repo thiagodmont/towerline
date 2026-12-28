@@ -595,6 +595,12 @@ describe("towerline router add cloudflare", () => {
     });
     expect(read(p().starter)).toEqual({ ...before, paused: true });
     expect(read(p().cloudflare)).toEqual({ account: ACCOUNT, worker: name, version: VERSION, application: "app-9" });
+    // One that has the pushes, as was asked for, has them still, also when that was asked for as this one was sent.
+    writeFileSync(p().starter, JSON.stringify({ ...before, lent: 5 }));
+    expect((await add()).err).toContain("It has your new pushes still, as you asked");
+    expect(read(p().starter)).toEqual({ ...before, lent: 5 });
+    writeFileSync(p().starter, JSON.stringify({ ...before, paused: true }));
+    account.asked.length = 0;
     // The token that is there was looked at as it was given.
     expect(account.asked).toEqual([]);
     expect((await asks()).out).not.toContain("its starter is");
@@ -734,7 +740,7 @@ describe("towerline router remove cloudflare", () => {
     snapshots();
     account.applications.set("another", "towerline");
     writeFileSync(p().told, "{}");
-    standbys = [{ stands: { since: 1, why: null }, owes: true }, { owes: true }, {}];
+    standbys = [{ stands: { since: 1, why: null, jobs: null }, owes: true }, { owes: true }, {}];
     let paused: boolean | undefined;
     account.before = ([first]) => {
       if (first === "containers") paused ??= existsSync(p().starter);

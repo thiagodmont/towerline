@@ -16,6 +16,7 @@ import type { Job, JobRequest, Status, Target } from "../../src/model.ts";
 import { paths } from "../../src/paths.ts";
 import type { PushedJob } from "../../src/pushed.ts";
 import { Keys, SavedKeys, type Vault } from "../../src/savedkeys.ts";
+import type { Beat } from "../../src/starter.ts";
 import { hashOf } from "../../src/starterapi.ts";
 import { realSystem, type System } from "../../src/system.ts";
 import { lsView } from "../../src/views.ts";
@@ -562,6 +563,68 @@ for (const hand of ["pointer", "keyboard"] as const) {
           location.hash = "#/";
         })()`);
         await page.sees("Runs", "h1");
+      } finally {
+        await starter.server.stop(true);
+      }
+    });
+
+    it("its standby is handed the new pushes once that is sure, and they are taken back", async () => {
+      const key = "k".repeat(43);
+      const starter = new Told(await hashOf(key));
+      const prepared = { version: "9.9.9", sent: "4be01c77d2f9" };
+      let lent = false;
+      let turn = 0;
+      const answer = (beat: Beat) => {
+        const { on, turn: said } = beat.lend ?? {};
+        if (said === turn) {
+          turn++;
+          lent = on === true;
+        }
+        const standby = { since: Date.now(), jobs: { running: 1, waiting: 2 } };
+        return { prepared, turn, ...(lent ? { yours: false, lent: true as const, standby } : {}) };
+      };
+      starter.answers = [answer];
+      const file = paths(home("mac")).starter;
+      mkdirSync(home("mac"), { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify({ address: starter.address, key }), { mode: 0o600 });
+      const kept = () => (JSON.parse(readFileSync(file, "utf8")) as { lent?: number }).lent;
+      try {
+        const web = { project: "web", root, repo: "https://github.com/acme/web.git", watch: { main: "all" } };
+        // Its remote isn't asked.
+        const git = async () => ({ code: 1, out: "", err: "no network" });
+        machine("mac", 0, { branches: { self: ["false"], env: {}, git, watched: async () => [web] } });
+        const page = await open((await dashboard("machines")).open, hand);
+        await page.sees("ready with Towerline 9.9.9", ".standby");
+        const asks = "a[href='#/router?do=hand-over']";
+        const at = () => page.js("document.activeElement.outerHTML");
+        await page.use(asks);
+        await page.sees("Hand over now?", ".standby");
+        expect([await at(), kept()]).toEqual([expect.stringContaining("Hand over now?"), undefined]);
+        await page.use(".standby .panel a[href='#/router']");
+        await until("the question to be gone", async () => !(await page.text(".standby")).includes("Hand over now?"));
+        // Where the keyboard was.
+        expect(await at()).toContain("Hand over now…");
+        await page.use(asks);
+        // One that can't be says why, through a refresh, and the question stays.
+        const its = JSON.parse(readFileSync(file, "utf8")) as object;
+        writeFileSync(file, JSON.stringify({ ...its, paused: true }), { mode: 0o600 });
+        await page.use(".standby [name='lend']");
+        const why = "The standby is paused: towerline router resume first.";
+        await page.sees(why, "#lend-said");
+        writeFileSync(file, JSON.stringify(its), { mode: 0o600 });
+        const before = await page.text("#updated");
+        await until("a refresh", async () => (await page.text("#updated")) !== before);
+        expect(await page.text("#lend-said")).toContain(why);
+        await page.use(".standby [name='lend']");
+        await page.sees("It has your new pushes for ", ".standby");
+        await page.sees("as you asked: 1 job runs there, 2 wait.", ".standby");
+        await page.sees("Has your pushes now", ".map .by");
+        expect([await page.address(), await at(), kept()]).toEqual([
+          ...["/#/router", expect.stringContaining("Take them back"), expect.any(Number)],
+        ]);
+        await page.use("button[data-machines='take-back']");
+        await page.sees("ready with Towerline 9.9.9", ".standby");
+        expect([await at(), kept(), lent]).toEqual([expect.stringContaining("Hand over now…"), undefined, false]);
       } finally {
         await starter.server.stop(true);
       }

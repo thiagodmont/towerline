@@ -347,6 +347,70 @@ icon: - · Towerline: nothing runs or waits
   Quit Towerline's menu bar icon
   (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
 
+## standby-lent-doesnt-work.json
+icon: - · Towerline: nothing runs or waits
+  Towerline 0.1.0
+  Your pushes: the standby
+      Standby on Cloudflare: doesn't work: npm has no Towerline 0.33.0 yet
+      Pause the standby → towerline router pause
+      Show it on the dashboard → towerline dashboard machines --no-start
+  ---
+  local: 0 of 2 slots in use
+  Nothing runs or waits
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+  (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
+
+## standby-lent-silent.json
+icon: - · Towerline: nothing runs or waits
+  Towerline 0.1.0
+  Your pushes: this Mac
+      Standby on Cloudflare: doesn't answer: it didn't answer in 10 s
+      Pause the standby → towerline router pause
+      Show it on the dashboard → towerline dashboard machines --no-start
+  ---
+  local: 0 of 2 slots in use
+  Nothing runs or waits
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+  (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
+
+## standby-lent-starts.json
+icon: - · Towerline: nothing runs or waits
+  Towerline 0.1.0
+  Your pushes: the standby, in a moment
+      Standby on Cloudflare: it starts, as you asked
+      Pause the standby → towerline router pause
+      Show it on the dashboard → towerline dashboard machines --no-start
+  ---
+  local: 0 of 2 slots in use
+  Nothing runs or waits
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+  (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
+
+## standby-lent.json
+icon: - · Towerline: nothing runs or waits
+  Towerline 0.1.0
+  Your pushes: the standby
+      On Cloudflare for 12 min, as you asked: 4 jobs run there, 2 wait
+      Pause the standby → towerline router pause
+      Show it on the dashboard → towerline dashboard machines --no-start
+  ---
+  local: 0 of 2 slots in use
+  Nothing runs or waits
+  ---
+  Open dashboard → towerline dashboard --no-start
+  ---
+  Quit Towerline's menu bar icon
+  (answered by Towerline 0.1.0: an icon of another version gives way → towerline menu)
+
 ## standby-paused.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0

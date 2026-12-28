@@ -16,7 +16,17 @@ import {
   type ServiceName,
 } from "./api.ts";
 import { keepBack, readBack } from "./back.ts";
-import { Beats, type BeatsOptions, heardOf, pauses, type RouterView, readStarter, standsForOf } from "./beats.ts";
+import {
+  Beats,
+  type BeatsOptions,
+  heardOf,
+  lends,
+  pauses,
+  type RouterView,
+  readStarter,
+  standsForOf,
+  whyNotLent,
+} from "./beats.ts";
 import { mirrorCommits } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
@@ -151,7 +161,7 @@ export interface AgentOptions {
    * The watched branches (`watch:` in a project's settings): how to start Towerline again, for the runs of their new
    * commits, and how often their heads are asked after (`WATCH_MS`). None watched without it.
    */
-  branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start" | "folders"> & { everyMs?: number };
+  branches?: Pick<WatcherOptions, "self" | "env" | "git" | "start" | "folders" | "watched"> & { everyMs?: number };
   /** This machine's name in the list of machines (its host's, by default), and its times, for tests. */
   network?: {
     name?: string;
@@ -910,6 +920,12 @@ export function startAgent({
               pauses(p.starter, paused);
               await beats?.asks();
             },
+            lendPushes: async (on) => {
+              const why = on ? whyNotLent(await routerView(true)) : undefined;
+              if (why !== undefined) throw new Error(why);
+              lends(p.starter, on ? Date.now() : undefined);
+              await beats?.asks();
+            },
             runningOn: (name) => others.jobsOf(name).length,
             needing: (name) =>
               queue.onlyOn(name).map((job) => ({ project: job.project, name: job.name, labels: job.labels ?? [] })),
@@ -1146,6 +1162,7 @@ export function startAgent({
           ? undefined
           : new HeardRepositories({
               ...{ repositories: standsFor.repositories, folder: p.pushed, git: rest.git ?? gitWith(env), say },
+              ...{ lies: () => standing?.lies === true, now: starterTimes.now ?? Date.now },
               hostOf: hostOf ?? codeHostOf,
             });
       // None as it stops, from a look that goes on either: its run would find no agent, and start one.
@@ -1203,6 +1220,7 @@ export function startAgent({
           },
           takeBack,
           onHolds: () => lookAtBranches(),
+          settled: () => its.settled(),
         });
         beats = said;
         standbyNow = () => {

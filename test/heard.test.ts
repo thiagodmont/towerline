@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gitWith } from "../src/checkout.ts";
-import { HeardRepositories } from "../src/heard.ts";
+import { HeardRepositories, LENT_LIE_MS } from "../src/heard.ts";
 import { cloneOf } from "../src/pushes.ts";
 
 const web = { project: "web", repo: "https://github.com/acme/web.git", watch: { main: "all" }, heads: {} };
@@ -68,4 +68,30 @@ it("a clone that can't be made keeps no other repository back", async () => {
   fails = "";
   expect(await heard.watched()).toHaveLength(2);
   expect(await heard.elsewhere("a", web.repo)).toBe(true);
+});
+
+it("a head that no Towerline has lies while its router may be about to, for each repository alone, and no longer", async () => {
+  let now = 0;
+  let lies = true;
+  let has: boolean | undefined = false;
+  const heard = new HeardRepositories({
+    ...{ repositories: [web, api], folder, git: gitWith(process.env), say: () => {} },
+    ...{ lies: () => lies, now: () => now },
+    hostOf: () => ({ hasStatus: async () => has, mayPush: async () => true }),
+  });
+  const at = async (ms: number, repo = web.repo) => {
+    now = ms;
+    return heard.elsewhere("a", repo);
+  };
+  expect([await at(0), await at(LENT_LIE_MS - 1)]).toEqual(["later", "later"]);
+  // The same commit elsewhere has only just been seen.
+  expect([await at(LENT_LIE_MS), await at(LENT_LIE_MS, api.repo)]).toEqual([false, "later"]);
+  has = true;
+  expect(await at(LENT_LIE_MS + 1, api.repo)).toBe(true);
+  // Its router is away, and then there again: it counts anew.
+  has = false;
+  lies = false;
+  expect(await at(LENT_LIE_MS + 2, api.repo)).toBe(false);
+  lies = true;
+  expect(await at(LENT_LIE_MS + 3)).toBe("later");
 });
