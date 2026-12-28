@@ -2,7 +2,11 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.33.0
+
+You choose who sends your jobs where, and manage all of it on the dashboard: this computer, Cloudflare or another machine of yours, with
+your machines, your clouds and their keys. Upgrade each of your machines, as they need the same version. With a standby on Cloudflare, run
+`towerline router add cloudflare` again after that.
 
 - **The dashboard's Machines page is now its Router page**, and shows who sends your jobs where in one picture: your projects, this
   machine or the one that is its router, your standby beside it, and a line for each of your machines and clouds, dotted while it
@@ -54,6 +58,8 @@ Each release's notes are its section here; the release workflow publishes them.
   give it again.
 - **The menu bar and the dashboard call your machine by its own name**, as `towerline machines` does, and nothing says "this Mac" of it any
   more: it may as well run Linux. `towerline ls --json` has the name as `standby.of`.
+- **No machine can be called `cloudflare` from now on**, as `towerline router` calls Cloudflare so. One that joined, or was given that name,
+  keeps it. A router that has it only from its hostname is `cloudflare-2` now.
 - **A computer whose standby can't be reached waits a little longer before it runs a push itself**, 75 seconds instead of 45, so that the two
   don't both run it.
 
