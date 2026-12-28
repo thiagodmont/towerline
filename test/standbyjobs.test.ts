@@ -198,7 +198,7 @@ describe("what a router asks its standby of the jobs there", () => {
     expect(performance.now() - at).toBeWithin(3900, 4900);
   }, 20_000);
 
-  it("is one question about a job, or a commit, at a time, some time apart", async () => {
+  it("is one question about a job at a time, some time apart, and beside them one about a commit", async () => {
     const began: number[] = [];
     let [running, most] = [0, 0];
     says = async () => {
@@ -215,13 +215,13 @@ describe("what a router asks its standby of the jobs there", () => {
       said(its, "/j1/log", { from: 5 }, 2000),
       // Its turn never comes.
       said(its, "/j2", {}, 50),
-      said(its, "", { commit: "c" }, 1000),
+      said(its, "/j3", {}, 1000),
     ];
     expect(await Promise.all(all)).toEqual(["answer 1", "why: it broke", "why: it didn't answer in time", "answer 3"]);
     expect(asked.map(({ body }) => body)).toEqual([
       { ask: "pushed", ref: "j1", what: undefined },
       { ask: "pushed", ref: "j1", what: "log", from: 5 },
-      { ask: "pushed", ref: undefined, what: undefined, commit: "c" },
+      { ask: "pushed", ref: "j3", what: undefined },
     ]);
     // It is told how long it has from when its turn comes.
     for (const [i, [from, to]] of [
@@ -233,6 +233,22 @@ describe("what a router asks its standby of the jobs there", () => {
     expect(most).toBe(1);
     // From the start of one to the start of the next.
     for (const [i, at] of began.slice(1).entries()) expect(at - (began[i] as number)).toBeWithin(95, 125);
+  });
+
+  it("is asked of several commits one after the other, with no pause, and no log that is followed holds them up", async () => {
+    let [running, most] = [0, 0];
+    says = async ({ commit }) => {
+      if (commit === undefined) return new Promise(() => {});
+      most = Math.max(most, ++running);
+      await Bun.sleep(20);
+      running--;
+      return answer(`of ${commit}`);
+    };
+    const its = made({ paceMs: 5000 });
+    const log = said(its, "/j1/log", { from: 0 }, 500);
+    const commits = ["a", "b", "c", "d"].map((commit) => said(its, "", { commit }, 400));
+    expect(await Promise.all(commits)).toEqual(["of a", "of b", "of c", "of d"]);
+    expect([most, await log]).toEqual([1, "why: it didn't answer in time"]);
   });
 
   it("is ended at once, whatever is asked of it meanwhile", async () => {

@@ -28,6 +28,8 @@ const AGENT_MS = 60_000;
 
 /** How often the agent is asked. */
 const ASK_MS = 1000;
+/** How many times less often its standby is asked. */
+const ASK_STANDBY = 5;
 
 /** How a commit's jobs ended: `unknown` when it can't be said. */
 export type Verdict = "passed" | "failed" | "unknown";
@@ -272,6 +274,8 @@ export async function wait(
   let neverThere = false;
   /** That router is this machine's standby: what it ran comes here, and nobody types there. */
   let isStandby = false;
+  /** Since when a first job is waited for: anew once its standby is gone, as this machine may run a push that one left. */
+  let since = began;
   /** Ends it: with the jobs' result, or with why it can't be said. */
   const end = (why?: string): number => {
     const view = waitView(commit, now, why, router);
@@ -334,6 +338,7 @@ export async function wait(
     if (here !== undefined) {
       if (startedAt !== undefined && startedAt !== here.startedAt) say("the agent started again: going on");
       startedAt = here.startedAt;
+      if (isStandby && here.standby !== true) since = Date.now();
       isStandby = here.standby === true;
       // What its standby had of it is here by now.
       if (here.router === null) router = null;
@@ -389,7 +394,7 @@ export async function wait(
       if (now.over && now.came && !nothingThere) return end();
       // A standby lets a push lie for a moment, in case a hook runs it here, and is looked at now and then only.
       const patience = isStandby ? 2 * firstMs : firstMs;
-      if (now.over && Date.now() - began >= patience) {
+      if (now.over && Date.now() - since >= patience) {
         if (nothingThere && !isStandby) {
           return end(
             `the router ${printable(`${router}`)} took the push of ${short} and ran no job: its agent's log says why`,
@@ -412,6 +417,8 @@ export async function wait(
     if (options.timeoutMs !== undefined && spent >= options.timeoutMs) {
       return end(`${short}: not over after ${duration(options.timeoutMs)} (\`--timeout\`)`);
     }
-    await Bun.sleep(Math.min(askMs, (options.timeoutMs ?? Number.POSITIVE_INFINITY) - spent));
+    // Each question starts a program where its standby is.
+    const pause = isStandby ? ASK_STANDBY * askMs : askMs;
+    await Bun.sleep(Math.min(pause, (options.timeoutMs ?? Number.POSITIVE_INFINITY) - spent));
   }
 }

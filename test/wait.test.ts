@@ -455,6 +455,21 @@ describe("towerline wait", () => {
         `no job of ${sha.slice(0, 12)} came within 1 s: is it pushed, and does a hook or \`watch:\` run its jobs?\n`,
       );
       expect(performance.now() - began).toBeGreaterThan(990);
+      // Once that one is gone, the push may be this machine's to run: it is waited for anew.
+      const left = performance.now() + 450;
+      const isThere = () => performance.now() < left;
+      answer = (path) =>
+        Response.json(
+          path === "/v1/pushed"
+            ? { pushed: there }
+            : isThere()
+              ? { ...own, jobs: [], standby: true }
+              : here({ router: null }),
+        );
+      expect((await waiting({ firstMs: 500 }).done).err).toEndWith(
+        `no job of ${sha.slice(0, 12)} came within 1 s: is it pushed, and does a hook or \`watch:\` run its jobs?\n`,
+      );
+      expect(performance.now() - left).toBeGreaterThan(490);
       answer = (path) => Response.json(path === "/v1/pushed" ? { pushed: there } : own);
       // Another router than the one it was pushed to; and one that may not be asked any more.
       there = { ...none, router: "nas" };

@@ -83,8 +83,8 @@ export class StandbyJobs {
   #listing: Promise<Carried> | undefined;
   /** The last time that it didn't, while none did since. */
   #failed: { at: number; of: string; error: unknown } | undefined;
-  /** The questions about one job, one at a time. */
-  #turn: Promise<unknown> = Promise.resolve();
+  /** The questions about one job, one at a time, and those about a commit: no log that is followed holds them up. */
+  readonly #turns = { job: Promise.resolve() as Promise<unknown>, commit: Promise.resolve() as Promise<unknown> };
 
   constructor(options: StandbyJobsOptions) {
     this.#o = { ask: askStandby, now: Date.now, paceMs: PACE_MS, ...options };
@@ -169,15 +169,17 @@ export class StandbyJobs {
 
   #inTurn(told: ToldStandby, body: object, ms: number): Promise<Carried> {
     const until = performance.now() + ms;
+    const line = "commit" in body ? "commit" : "job";
     let next: Promise<void> | undefined;
-    const its = this.#turn.then(() => {
+    const its = this.#turns[line].then(() => {
       const left = Math.floor(until - performance.now());
       // Whoever asked has given up.
       if (left <= 0) throw new Error(BUSY);
-      next = Bun.sleep(this.#o.paceMs);
+      // Whoever waits for a commit asks now and then only.
+      if (line === "job") next = Bun.sleep(this.#o.paceMs);
       return this.#ask(told, body, left);
     });
-    this.#turn = its.catch(() => {}).then(() => next);
+    this.#turns[line] = its.catch(() => {}).then(() => next);
     const late = Bun.sleep(ms).then(() => {
       throw new Error(BUSY);
     });

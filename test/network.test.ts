@@ -1992,12 +1992,14 @@ describe("towerline machines", () => {
     await phone.stop();
     agents = agents.filter((agent) => agent !== phone);
     // A standby that it had before it joined this queue is said to be its own by that name too.
-    const starter = { address: "http://127.0.0.1:9", key: "a".repeat(64) };
+    const starter = { address: "http://127.0.0.1:9", key: "a".repeat(64), lent: 5 };
     writeFileSync(paths(home("other")).starter, JSON.stringify(starter));
     const again = machine("other", undefined, undefined, { branches: { self: ["false"], env: {} } });
     expect((await its("other"))[1]).toStartWith("pixel ");
-    const said = await (await new AgentClient(again.socket).request("GET", "/v1/agent")).json();
-    expect((said as AgentInfo).standby?.of).toBe("pixel");
+    const says = async (path: string) => (await new AgentClient(again.socket).request("GET", path)).json();
+    expect(((await says("/v1/agent")) as AgentInfo).standby?.of).toBe("pixel");
+    // What it knows nothing of isn't said to be there: whoever asks more is answered by its router.
+    expect(await says(`/v1/commits/${"a".repeat(40)}`)).toMatchObject({ router: null, pushed: false });
     // This machine's own name is a setting, its machines hear it, and it goes on listening.
     expect(await rename("mac", "desk")).toMatchObject({ code: 0, err: "✓ mac is desk now\n" });
     expect(readConfig(paths(home("mac"))).name).toBe("desk");

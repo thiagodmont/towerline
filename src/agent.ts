@@ -682,7 +682,8 @@ export function startAgent({
       }));
       const going = new Set(runs.filter((run) => run.going).map((run) => run.id));
       // Nothing of it ran here: its standby may have it, for as long as there is one.
-      const standby = (took ?? given) === undefined && runs.length + own.length === 0 ? standbyJobs?.who : undefined;
+      const standby =
+        (took ?? given ?? routed) === undefined && runs.length + own.length === 0 ? standbyJobs?.who : undefined;
       return {
         startedAt,
         // One that only waited as its run was cut short didn't end: that run is to queue it again.
