@@ -2,11 +2,11 @@
 
 Part of [the plan](../PLAN.md). **A design, not built** (TOW-78): read it before you let code from outside run anywhere but on GitHub's machines.
 
-A pull request from a fork, or a bot's, goes through no hook, and no watched branch has it. The repository's dispatcher runs them, on GitHub's machines (docs/plan/github.md › Pull requests),
-which cost a public repository nothing. This is what it would take for the router, or its standby, to run them on a cloud of its user's.
+A pull request from a fork goes through no hook, and no watched branch has it. A bot's goes through no hook either, but its branch is in the repository itself: `watch:` with `"*"` runs it, as the project's own, unless the project
+leaves such branches out (`"dependabot/*": false`). The repository's dispatcher runs both, on GitHub's machines (docs/plan/github.md › Pull requests), which cost a public repository nothing. This is what it would take for the router, or its standby, to run them on a cloud of its user's.
 
 Decided by the owner (2026-12-16): one router for each owner, with no shared service. Code from outside never runs on a machine of the user's. Where a job runs, and what it may use, is said by the
-**base** branch. The same job (repository, commit, name) never runs twice, whoever asks.
+**base** branch. The same job (repository, commit, name) never runs twice, whoever asks: but for one that ran as code from outside, which runs once more when its commit is the project's own (How it runs).
 
 ## What a cloud must promise
 
@@ -46,7 +46,8 @@ As GitHub has it: whoever had a pull request merged here before, or may push her
 ## How it hears
 
 It asks for the open pull requests of each such repository every 30 seconds, in one question to GitHub: nothing to install, and no address that others can reach. Only repositories that its login may push to. The first look
-runs nothing. A new head ends what the one before had, and so does closing the pull request. The standby and its starter ask the same, with a token that may read pull requests: a standby on Cloudflare is sent again for that.
+runs nothing. **A branch of the repository itself that `watch:` runs is not from outside**, whoever pushed it: the project said so, and its jobs run once, as its own. A project that wants a bot's code off its machines leaves its branches out of
+`watch:`, as today, and only then are they heard here. A new head ends what the one before had, and so does closing the pull request. The standby and its starter ask the same, with a token that may read pull requests: a standby on Cloudflare is sent again for that.
 
 ## How it runs
 
