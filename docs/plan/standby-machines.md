@@ -15,7 +15,7 @@ Until now such a job waits for the router, whichever machine it is for. A machin
   repositories that the router watches, each with its branches, as far as the machine may have their jobs (docs/plan/limits.md ›
   Limiting a machine to some projects). The machine says the id of what it heard last, so it hears it again only when it is
   another, and keeps it with what else it knows of its router (`router.json`) until its user turns the setting off. A standby that
-  is paused is said to be none.
+  is paused is said to be none. A router whose starter hasn't answered since its agent started doesn't know, and says nothing.
 - **It asks its router first.** It asks the standby only while its router doesn't answer, or says that its pushes are lent
   (docs/plan/hand-over.md). Both sides' jobs are in the machine's one queue, so its slots are counted once.
 - **Its key is made from the hash that the starter has** (`machineKey`), for an id that is another for each machine that joins:

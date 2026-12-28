@@ -11,6 +11,7 @@ import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./s
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
+import type { There } from "./toldstandby.ts";
 import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.ts";
 
 /*
@@ -379,8 +380,8 @@ export class Beats {
   #holding: Holding | undefined;
   /** What the starter answered last. */
   #last: Answer | undefined;
-  /** The repositories that it was told of last. */
-  #told: readonly ToldRepository[] = [];
+  /** The repositories that it was told of last: not known until it answered once. */
+  #told: readonly ToldRepository[] | undefined;
   /** When that was, and why the last beat wasn't answered, when it wasn't. */
   #heard: number | undefined;
   #wrong: string | undefined;
@@ -472,14 +473,14 @@ export class Beats {
 
   /**
    * What this router's machines are told of its standby (`src/toldstandby.ts`), once the starter was: none, when none was set up,
-   * or it isn't to stand in now. `lent`: whether the pushes are that one's though this router is there.
+   * or it isn't to stand in now. Until it answered, as after each start of this agent, that isn't known, and a machine keeps what
+   * it heard before: it is for when this router is away.
    */
-  get there():
-    | (Pick<StarterAt, "address" | "key"> & { repositories: readonly ToldRepository[]; lent: boolean })
-    | undefined {
-    const at = this.#at;
-    if (at === undefined || at.paused || this.#told.length === 0) return undefined;
-    return { address: at.address, key: at.key, repositories: this.#told, lent: !this.takes };
+  get there(): There {
+    const [at, told] = [this.#at, this.#told];
+    if (this.#holding === undefined || at?.paused === true || told?.length === 0) return undefined;
+    if (at === undefined || told === undefined) return "unknown";
+    return { address: at.address, key: at.key, repositories: told, lent: !this.takes };
   }
 
   /** What there is to say of its standby: none, when none was set up. */
@@ -534,7 +535,7 @@ export class Beats {
     }
     if (at?.address !== this.#at?.address || at?.key !== this.#at?.key) {
       this.#holding = at === undefined ? undefined : new Holding();
-      this.#told = [];
+      this.#told = undefined;
       this.#took = undefined;
       this.#last = undefined;
       this.#stood = undefined;

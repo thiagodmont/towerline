@@ -10,7 +10,7 @@ import { checkoutsOf, REPOSITORY_FILE, withoutGitEnv } from "../src/checkout.ts"
 import { cli } from "../src/cli.ts";
 import { type RouterFile, readRouter } from "../src/link.ts";
 import type { Ask, RunnersWork } from "../src/machine.ts";
-import { type About, Machines } from "../src/machines.ts";
+import { type About, Machines, type MachinesView } from "../src/machines.ts";
 import { paths } from "../src/paths.ts";
 import type { PushedJobs } from "../src/pushed.ts";
 import { serveRunners } from "../src/runners.ts";
@@ -132,6 +132,31 @@ describe("a starter that is asked by a machine", () => {
     looks.reject(new Error("over"));
     await tick;
   });
+
+  it("keeps its router waiting for no machine, which may wait for a job for long", async () => {
+    const kept: Record<string, string> = {
+      state: JSON.stringify({ heard: 0, since: 0, parcels: [], repositories: [], round: 0, standing: { up: true } }),
+      router: JSON.stringify({ machines: [{ name: "phone", asks: PHONE }] }),
+    };
+    const waits = Promise.withResolvers<string>();
+    const asked = Promise.withResolvers<void>();
+    const its = new Starter({
+      ...{ now: () => 0, wake: async () => {}, sent: "s1" },
+      read: async (name: string) => kept[name],
+      write: async (name: string, text: string) => void (kept[name] = text),
+      run: () => {
+        asked.resolve();
+        return waits.promise;
+      },
+    } as unknown as Host);
+    const said = its.machine(PHONE, "{}");
+    await asked.promise;
+    const standsFor = { repositories: [], machines: [{ name: "phone", asks: PHONE }] } as never;
+    const heard = its.hear({ schema: 1, version: "1.0.0", standsFor, stand: true });
+    expect(await Promise.race([heard, Bun.sleep(5000).then(() => "waits")])).toMatchObject({ schema: 1 });
+    waits.resolve("said");
+    expect(await said).toBe("said");
+  });
 });
 
 describe("what a router tells its machines of its standby", () => {
@@ -189,8 +214,11 @@ describe("a machine that asks its router", () => {
     const { key } = machines.join(machines.code("phone").code, about, "x") as { key: string };
     const there = { address: "https://standby.example", key: KEY, repositories: [] };
     const told = await toldTo(there, PHONE, () => true);
-    let standby: { told: ToldStandby; lent: boolean } | undefined;
-    const next = async (_name: string, _ask: Ask, over: AbortSignal | undefined) => {
+    let standby: { told: ToldStandby; lent: boolean } | "unknown" | undefined;
+    let meanwhile = () => {};
+    const names: string[] = [];
+    const next = async (name: string, _ask: Ask, over: AbortSignal | undefined) => {
+      names.push(name);
       if (over !== undefined) await new Promise((resolve) => over.addEventListener("abort", resolve));
       return undefined;
     };
@@ -199,7 +227,11 @@ describe("a machine that asks its router", () => {
       ...{ hostname: "127.0.0.1", port: 0, certificate, machines, holdMs: 60_000 },
       ...{ work: { next } as unknown as RunnersWork, push: () => true, pushed: {} as PushedJobs, say: () => {} },
       ...{ own: () => "mac", router: () => ({ name: "mac", about }), strangers: new Strangers(() => {}) },
-      ...{ byName: new ByName(() => ""), codeFor: async () => undefined, standby: async () => standby },
+      ...{ byName: new ByName(() => ""), codeFor: async () => undefined },
+      standby: async () => {
+        meanwhile();
+        return standby;
+      },
     });
     const asks = async (says: object) => {
       const over = new AbortController();
@@ -228,6 +260,21 @@ describe("a machine that asks its router", () => {
       expect(await asks({ standby: told.id, lent: true })).toBe("waits");
       // One that doesn't ask it, or is from before this, hears nothing of it.
       expect([await asks({}), await asks({ standby: true })]).toEqual(["waits", "waits"]);
+      // Nothing is known of it yet: what the machine has holds.
+      standby = "unknown";
+      expect(await asks({ standby: told.id, lent: true })).toBe("waits");
+      expect(await asks({ standby: told.id, lent: true, wait: false })).toEqual({
+        standby: undefined,
+        lent: undefined,
+      });
+      // Named otherwise while that was asked for, it asks as who it is now.
+      names.length = 0;
+      meanwhile = () => void machines.change("phone", { name: "pixel" });
+      expect(await asks({ standby: told.id })).toBe("waits");
+      expect(names).toEqual(["pixel"]);
+      meanwhile = () => void machines.remove("pixel");
+      expect(await asks({ standby: told.id })).toEqual({ standby: undefined, lent: undefined });
+      expect(names).toEqual(["pixel"]);
     } finally {
       await server.stop();
       rmSync(folder, { recursive: true, force: true });
@@ -320,6 +367,20 @@ describe("a machine whose user has it run its router's standby's jobs too", () =
     await until("the phone to hear of none", () => kept().standby === undefined);
     await towerline("mac", "router", "resume");
     await until("the phone to hear of it again", () => kept().standby?.machine === its?.machine);
+    // The router's agent starts again, and no starter answers it: the phone keeps what it heard, as it is for such a time.
+    const [mac] = agents.splice(0, 1);
+    await mac?.stop();
+    told.answers = [new Error("no")];
+    const before = told.beats.length;
+    starts("mac", { branches: { self: ["false"], env: {} } });
+    await until("it to ask its starter", () => told.beats.length > before);
+    await until("the phone to be there", async () => {
+      const { machines } = JSON.parse(await towerline("mac", "machines", "--json")) as MachinesView;
+      return machines.some((machine) => machine.name === "phone" && machine.connected);
+    });
+    await Bun.sleep(500);
+    expect(kept().standby?.machine).toBe(its?.machine as string);
+    told.answers = [{}];
     expect(await towerline("phone", "config", "unset", "standby")).toContain("\nstandby: off (the default)\n");
     await until("the phone to forget it", () => kept().standby === undefined);
     await beat();

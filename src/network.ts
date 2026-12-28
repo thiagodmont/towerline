@@ -39,7 +39,7 @@ import { roleOf } from "./role.ts";
 import { type RunnersServer, serveRunners } from "./runners.ts";
 import { Strangers } from "./strangers.ts";
 import { tailscaleName } from "./tailnames.ts";
-import { type StandbyThere, toldTo } from "./toldstandby.ts";
+import { type There, toldTo } from "./toldstandby.ts";
 
 const GONE = "this machine doesn't have that address now (`towerline config set listen` finds those it has)";
 
@@ -169,7 +169,7 @@ export class Network {
   /** What its own router said last of what was pushed from here, for as long as `PUSHED_KEPT_MS`: many may ask at once. */
   #asked: { at: number; nth: number; link: unknown; answer: Promise<PushedThere | undefined> } | undefined;
   readonly #worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
-  readonly #standby: () => (StandbyThere & { lent: boolean }) | undefined;
+  readonly #standby: () => There;
   readonly #addresses: () => Promise<string[]>;
   readonly #onTailscale: (own: string) => Promise<string | undefined>;
   #config: NetworkConfig = {};
@@ -220,7 +220,7 @@ export class Network {
     pushed: PushedJobs;
     worker: (router: ReturnType<typeof routerSide>, name: () => string) => RunnerWork;
     /** This router's standby, for those of its machines that ask that one too: none, or one that is paused, is nothing. */
-    standby?: () => (StandbyThere & { lent: boolean }) | undefined;
+    standby?: () => There;
     /** Where others may reach this machine (`ownAddresses`). */
     addresses?: () => Promise<string[]>;
     /** What Tailscale calls this machine, whose address there is this one (`tailscaleName`). */
@@ -539,6 +539,7 @@ export class Network {
         standby: async (name) => {
           const there = this.#standby();
           const id = machines.standbyId(name);
+          if (there === "unknown") return there;
           if (there === undefined || id === undefined) return undefined;
           return { told: await toldTo(there, id, (repo) => machines.mayRun(name, repo)), lent: there.lent };
         },

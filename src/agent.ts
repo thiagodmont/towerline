@@ -532,7 +532,7 @@ export function startAgent({
           onIdle: () => network.changed(),
           ...workerTimes,
         }),
-      standby: () => beats?.there,
+      standby: () => (beats === undefined ? "unknown" : beats.there),
       addresses,
       // Its home address changed on the same network: as `config set listen` with the new one.
       follow: (listen) => configure({ listen }),

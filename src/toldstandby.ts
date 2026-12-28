@@ -16,6 +16,9 @@ export interface StandbyThere {
   repositories: readonly ToldRepository[];
 }
 
+/** The same as it is now: nothing with none. `lent`: whether the pushes are that one's though its router is there. */
+export type There = (StandbyThere & { lent: boolean }) | "unknown" | undefined;
+
 export interface ToldStandby {
   /** Another for anything else that is said here: the machine says which it has. */
   id: string;
