@@ -51,7 +51,8 @@ out for itself what it runs (`src/ownjob.ts`).
   typed there, so what is taken is what is known to be harmless, and not all but what is known to do harm. It is an output that
   the job in question has, and one word: a name, a number, a version, words with commas, or a path within the job's folder. It
   begins with no `-`, `+`, `/` or `..`, and has no space, as two of them beside each other could be an option else. Or it is a list
-  of such words as JSON has it, with no space (`[1,2]`), as a matrix is made from it. All the rest is refused: one quote that
+  of such words as JSON has it, with no space (`[1,2]`), as a matrix is made from it: a script that has it with no quotes gets it,
+  or the files in the job's folder that have a name of one character, and nothing else. All the rest is refused: one quote that
   isn't closed changes the script after it, and of an object's braces a shell makes several words. Nothing else that is said of
   those jobs is kept. A job that needs another text waits for the router, and the standby gives it to no machine.
 - **What isn't right isn't run, nor tried again** (`Refusal`), and the job's log says why. A code host that doesn't answer is no
