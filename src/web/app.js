@@ -131,8 +131,8 @@ function putSettings(body) {
     // The same form still, for the same machine: one that asks after another is another's.
     const same =
       after?.tagName === part.tagName && after.dataset.n === part.dataset.n && after.dataset.from === part.dataset.from;
-    // The clouds, the machines or the standby, while something is asked of one: its button says so, and isn't pressed again.
-    const asking = part.dataset.saving === "1" && ["clouds", "list", "standby"].includes(part.dataset.part);
+    // The clouds, the machines, the standby or who routes, while something is asked of one: its button says so, and isn't pressed again.
+    const asking = part.dataset.saving === "1" && ["clouds", "list", "standby", "who"].includes(part.dataset.part);
     if (!(same && (asking || (part.matches("form") && (changing(part) || typing))))) {
       part.replaceWith(after ?? part);
       continue;
@@ -294,8 +294,10 @@ function arrived(hash) {
       to(from?.replace(/&do=.*/, "")) ??
       // Its machine was removed.
       (from?.startsWith("#/router?machine=") ? view.querySelector("button[data-machines='add']") : null) ??
-      // The pushes were handed over.
-      (from?.startsWith("#/router?do=") ? view.querySelector("button[data-machines='take-back']") : null);
+      // The pushes were handed over, or the router is another: what undoes it.
+      (from?.startsWith("#/router?do=")
+        ? (view.querySelector("button[data-machines='take-back']") ?? view.querySelector(".routers a"))
+        : null);
     next?.focus({ preventScroll: true });
   }
   from = hash;
@@ -504,8 +506,11 @@ view.addEventListener("submit", (event) => {
   else if (event.target.matches("form[data-machines='adding']")) limitAdding(event.target);
   else if (event.target.matches("form[data-machines='edit']")) changeMachine(event.target, event.submitter);
   else if (event.target.matches("form[data-machines='number']")) typedNumber(event.target, event.submitter);
-  else if (event.target.matches("form[data-machines='lend']")) lend(event.submitter, true);
-  else if (event.target.matches("form[data-cloud]")) changeCloud(event.target, event.submitter);
+  else if (event.target.matches("form[data-machines='lend']")) lend(event.submitter, { lent: true }, "lend-said");
+  else if (event.target.matches("form[data-machines='route']")) {
+    const there = event.target.dataset.to === "there";
+    lend(event.submitter, there ? { lent: true, works: true } : { lent: false }, "route-said");
+  } else if (event.target.matches("form[data-cloud]")) changeCloud(event.target, event.submitter);
   else if (event.target.matches("form[data-cloudflare]")) changeThere(event.target, event.submitter);
   else filter(event.target);
 });
@@ -746,22 +751,25 @@ async function pauseStandby(box) {
   await showDropped();
 }
 
-/** Hands the new pushes over to this machine's standby, or takes them back: the page says then whose they are. */
-async function lend(button, on) {
+/**
+ * Hands the new pushes over to this machine's standby, for good when this one is to go on running jobs (`works`), or takes them
+ * back: the page says then whose they are. `at`: where it is said why it couldn't.
+ */
+async function lend(button, asked, at) {
   const part = button.closest("[data-part]");
   if (part.dataset.saving === "1") return;
   part.dataset.saving = "1";
   const { hash } = location;
-  const said = document.getElementById("lend-said");
+  const said = document.getElementById(at);
   tried = undefined;
   said.replaceChildren();
   said.classList.remove("refused");
   button.setAttribute("aria-disabled", "true");
-  const done = await change("machines/standby", { lent: on }, said);
+  const done = await change("machines/standby", asked, said);
   delete part.dataset.saving;
   button.setAttribute("aria-disabled", "false");
   if (done === undefined) keepTried(said, hash);
-  else if (location.hash === hash && (on || hash === "#/router?do=hand-over")) {
+  else if (location.hash === hash && hash.startsWith("#/router?do=")) {
     location.hash = "/router";
     return;
   }
@@ -774,7 +782,7 @@ async function lend(button, on) {
 view.addEventListener("click", (event) => {
   if (event.target.closest("[data-machines='add']") !== null) addMachine();
   const back = event.target.closest("[data-machines='take-back']");
-  if (back !== null) lend(back, false);
+  if (back !== null) lend(back, { lent: false }, "lend-said");
   // The box of the standby, while the agent is asked for what it said the last time.
   if (event.target.matches("[data-machines='standby'][aria-disabled='true']")) event.preventDefault();
   const copy = event.target.closest("[data-copy]");

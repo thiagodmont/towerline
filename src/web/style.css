@@ -1791,6 +1791,100 @@ details ul {
   margin-top: 6px;
 }
 
+/* Who can route, a card each: the whole of one that isn't chosen is its link. */
+.routers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  margin: 14px 0 12px;
+}
+
+.routers li {
+  position: relative;
+  padding: 18px 18px 24px 54px;
+  border: 2px solid var(--quiet);
+  overflow-wrap: anywhere;
+}
+
+.routers li.picked {
+  border-color: var(--ink);
+  box-shadow:
+    inset 0 0 0 2px var(--ink),
+    inset 0 -10px 0 2px var(--signal);
+}
+
+.routers li::before {
+  position: absolute;
+  top: 20px;
+  left: 18px;
+  width: 20px;
+  height: 20px;
+  border: 2px solid var(--quiet);
+  border-radius: 50%;
+  content: "";
+}
+
+.routers li.picked::before {
+  border-color: var(--ink);
+  background: radial-gradient(var(--ink) 0 6px, transparent 6.5px);
+}
+
+.routers h3 {
+  font-size: 18px;
+  font-weight: 850;
+  letter-spacing: -0.02em;
+}
+
+.routers h3 a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.routers h3 a::after {
+  position: absolute;
+  inset: -2px;
+  content: "";
+}
+
+.routers li:has(a):hover {
+  border-color: var(--ink);
+}
+
+.routers li:has(a:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.routers h3 a:focus-visible {
+  outline: none;
+}
+
+.routers p {
+  margin-top: 6px;
+}
+
+/* What changes, a line each. */
+.panel.changes dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 10px 24px;
+}
+
+.panel.changes dt {
+  max-width: 24ch;
+  font-size: inherit;
+  font-weight: 700;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.panel.changes dd {
+  max-width: 80ch;
+  margin: 0;
+  font-size: inherit;
+  font-weight: 400;
+}
+
 [data-part="who"] .quiet {
   font-weight: 400;
 }
@@ -2284,7 +2378,8 @@ fieldset {
   margin-top: 8px;
 }
 
-.standby .panel > .do {
+.standby .panel > .do,
+.panel.changes > .do {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -2450,8 +2545,15 @@ fieldset {
     justify-self: start;
   }
   .away li,
-  .standby > dl {
+  .standby > dl,
+  .panel.changes dl {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .panel.changes dl {
+    gap: 2px;
+  }
+  .panel.changes dd {
+    margin-bottom: 8px;
   }
   .standby > dl {
     gap: 2px;

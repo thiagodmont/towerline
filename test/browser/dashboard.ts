@@ -618,8 +618,11 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.use(".standby [name='lend']");
         const why = "The standby is paused: towerline router resume first.";
         await page.sees(why, "#lend-said");
-        const before = await page.text("#updated");
-        await until("a refresh", async () => (await page.text("#updated")) !== before);
+        const refreshed = async () => {
+          const before = await page.text("#updated");
+          await until("a refresh", async () => (await page.text("#updated")) !== before);
+        };
+        await refreshed();
         expect([await page.text("#lend-said"), await at()]).toEqual([
           ...[expect.stringContaining(why), expect.stringContaining("Hand over")],
         ]);
@@ -646,6 +649,47 @@ for (const hand of ["pointer", "keyboard"] as const) {
           ...["/#/router", expect.not.stringContaining("Hand over now?")],
         ]);
         expect(await at()).toContain("Hand over now…");
+
+        // For good: who routes is chosen, once that is sure too.
+        const who = "[data-part='who']";
+        const chosen = () => page.js<string>("document.querySelector('.routers .picked h3').innerText");
+        const works = () => (JSON.parse(readFileSync(file, "utf8")) as { works?: boolean }).works;
+        const toThere = "a[href='#/router?do=route-there']";
+        expect(await chosen()).toStartWith("mac");
+        await page.use(toThere);
+        await page.sees("Make your standby the router?", who);
+        expect([await at(), await chosen(), kept()]).toEqual([
+          ...[expect.stringContaining("Make your standby the router?"), "Your standby", undefined],
+        ]);
+        await page.use(`${who} .panel a[href='#/router']`);
+        await until("the question to be gone", async () => !(await page.text(who)).includes("the router?"));
+        expect([await at(), await chosen()]).toEqual([expect.stringContaining("Your standby"), expect.any(String)]);
+        await page.use(toThere);
+        await page.sees("Make your standby the router?", who);
+        await pause(true);
+        await page.use(`${who} [name='route']`);
+        // As the answer has it, then as the page itself says it.
+        await page.sees(why, "#route-said");
+        await refreshed();
+        expect(await page.text("#route-said[data-own]")).toContain(why);
+        await pause(false);
+        await until("it to be said no more", async () => (await page.text("#route-said")) === "");
+        await page.use(`${who} [name='route']`);
+        await page.sees("It never sleeps, and has the queue.", who);
+        await page.sees("Routes now", ".map .hub:not(.by)");
+        expect([await page.address(), await chosen(), kept(), works()]).toEqual([
+          ...["/#/router", expect.stringContaining("Your standby"), expect.any(Number), true],
+        ]);
+        // The keyboard is where it is undone.
+        expect(await at()).toContain("route-here");
+        await page.use("a[href='#/router?do=route-here']");
+        await page.sees("Make mac the router?", who);
+        await page.use(`${who} [name='route']`);
+        await page.sees("It has the queue, and says where each job goes.", who);
+        expect([await chosen(), kept(), works(), lent]).toEqual([
+          ...[expect.stringContaining("mac"), undefined, undefined, false],
+        ]);
+        expect(await at()).toContain("route-there");
       } finally {
         await starter.server.stop(true);
       }

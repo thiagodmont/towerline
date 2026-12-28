@@ -32,6 +32,7 @@ Each release's notes are its section here; the release workflow publishes them.
   every new push, for as long as you like, and this computer goes on running its own jobs, which the standby gives it. It works out
   itself what it runs, from the branch's newest commit. What it did comes to this computer's history
   about once an hour, each job once. `take-back` makes this computer the router again, with nothing to move.
+  On the dashboard you choose between the two under **Who routes** on the Router page, which says what changes first.
   `towerline ls`, the menu bar and the dashboard show what the standby runs meanwhile, and `status`, `logs`, `cancel` and `wait` work for it.
   [Let the standby route](https://towerline.dev/docs/guides/standby#let-the-standby-route-and-keep-working-here)
 - **A standby is set up on the dashboard, without a terminal.** **Set up Cloudflare…** on the Router page has a field for the GitHub token and

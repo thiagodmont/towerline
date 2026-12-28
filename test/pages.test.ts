@@ -996,6 +996,53 @@ describe("the Router page", () => {
     expect(many(["f", "e", "d", "c", "b", "a"])).toEqual(["a", "b", "c", "d", "and 2 more"]);
   });
 
+  it("draws the standby first where its user has it route, and what it can give jobs to", () => {
+    const stands = { since: now - 11 * 60_000, why: null, jobs: null };
+    const its = (more: Partial<Its> = {}, router: Partial<typeof routed> = {}, asked: Asked = {}) =>
+      standby({ lent: now, works: true, brings: false, stands, ...more }, { takes: false, ...router }, asked);
+    const known2 = [...known, { name: "instabox", room: 12 }, { name: "boat", room: 5, unavailable: "no key" }];
+    const asked = { clouds: cloudsOf(["github", "instabox", "boat"], known2) };
+    const keys = ["github", "boat"].map((cloud) => ({ cloud, ends: null, at: null }));
+    const targets = [own, target("github", 5, 20), target("instabox", 2, 12), target("celesto", 0, null)];
+    const machines = [mac, { ...ready, standby: true as const }, { ...ready, name: "mini" }];
+    expect(map(machines, its({}, { keys }, asked), targets)).toEqual([
+      ...["Where jobs go", "Projects", "api", "docs", "web"],
+      ...["Cloudflare", "Routes now", "mac", "Only while Cloudflare can't be reached"],
+      ...["mac", "this machine", "1 of 2 slots in use", "phone", "Linux", "0 of 1 slot in use"],
+      ...["mini", "asks Cloudflare for none", "no jobs go there"],
+      // What this machine lacks for one says nothing of the standby, and how many run there is the standby's to say.
+      ...["GitHub", "5 from here", "jobs come from Cloudflare", "Instabox", "not set up there", "2 from here"],
+      ...["Celesto", "off", "no jobs go there", "Boat", "jobs come from Cloudflare"],
+    ]);
+    // Not known which keys it was sent: nothing is said against one.
+    expect(map([mac], its({}, { keys: null }, asked), targets)).toEqual(
+      expect.arrayContaining(["Instabox", "2 from here", "jobs come from Cloudflare"]),
+    );
+    const hubs = (...of: Parameters<typeof its>) => {
+      const text = page([mac], its(...of), targets);
+      const yellow = [...text.matchAll(/<p class="hub( by)?( routes)?">/g)].map(([, , routes]) => routes !== undefined);
+      return [read(text, '<p class="hub', "</p>")[1], read(text, '<p class="hub by', "</p>")[1], yellow];
+    };
+    const here = "Has the new pushes for now";
+    const rests = "Only while Cloudflare can't be reached";
+    expect(hubs()).toEqual(["Routes now", rests, [true, false]]);
+    expect(hubs({ stands: null })).toEqual(["Is starting", rests, [false, false]]);
+    expect(hubs({ stands: { ...stands, why: "no room" } })).toEqual([
+      "Is there, and doesn't work",
+      rests,
+      [true, false],
+    ]);
+    expect(hubs({ stands: null, brings: true }, { takes: true })).toEqual(["Brings what it did", here, [false, true]]);
+    expect(hubs({ wrong: "no network" }, { takes: true })).toEqual(["Doesn't answer", here, [false, true]]);
+    // While this machine has them its own clouds count again.
+    expect(map([mac], its({ wrong: "no network" }, { takes: true, keys }, asked), targets)).toContain("5 of 20 in use");
+    // Its own part says so too, and has no button of its own for what is chosen above.
+    const text = page([mac], its());
+    expect(text).toContain("<span>your router</span>");
+    expect(text).not.toContain("take-back");
+    expect(text).not.toContain('data-machines="standby"');
+  });
+
   it("draws a runner's router, and itself alone", () => {
     const router = { ...mac, here: false, slots: null, system: null };
     const its = { ...ready, here: true };
@@ -1022,12 +1069,24 @@ describe("the Router page", () => {
       read(page(machines, asked), '<div data-part="who">', "</div>");
     const queue = "has the queue, and says where each job goes.";
     const said = ["Cloudflare takes over while mac is away", "after 2 minutes, and gives everything back"];
-    expect(who([mac], standby())).toEqual(["mac", `${queue} It runs jobs too.`, ...said]);
+    // Who can, to be chosen (`test/whoroutes.test.ts`), then what becomes of the pushes while this one is away.
+    expect(who([mac], standby()).slice(-2)).toEqual(said);
+    expect(page([mac], standby())).toContain('<ul class="routers"');
     expect(page([mac], standby())).toContain('<input type="checkbox" data-machines="standby" checked>');
     expect(page([mac], standby({ paused: true }))).toContain('<input type="checkbox" data-machines="standby">');
-    expect(who([{ ...mac, slots: 0 }], standby({ address: null })).slice(1, 3)).toEqual([
-      ...[`${queue} It has no slots, so it runs none itself.`, "The standby takes over while mac is away"],
+    const none = who([{ ...mac, slots: 0 }], standby({ address: null }));
+    expect([none[2], none.at(-2)]).toEqual([
+      ...[`It ${queue} It has no slots, so it runs none itself.`, "Your standby takes over while mac is away"],
     ]);
+    // A question about a machine or a cloud is none of who routes.
+    const asks = { change: "route-there" };
+    expect(page([mac], standby({}, {}, asks))).toContain("Make Cloudflare the router?");
+    expect(page([mac], standby({}, {}, { ...asks, cloud: "boat" }))).not.toContain("the router?");
+    // The clouds that are on are said there.
+    const clouds = cloudsOf(["github"]);
+    const keys = [{ cloud: "github", ends: null, at: null }];
+    expect(page([mac], standby({}, { keys }, { ...asks, clouds }))).toContain("GitHub gets jobs from it.");
+    expect(page([mac], standby({}, { keys }, { ...asks, clouds: { wrong: "no" } }))).not.toContain("jobs from it.");
     // One set up before this machine joined another's queue is there still, and takes over for this one's.
     const joined = [
       { ...mac, here: false, name: "desk" },

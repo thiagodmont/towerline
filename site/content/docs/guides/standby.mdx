@@ -173,6 +173,8 @@ You can have Cloudflare as the router for good, with your computer as one of the
 towerline router hand-over --keep-working
 ```
 
+Or choose **Cloudflare** under **Who routes** on the Router page (`towerline dashboard router`). It says first what becomes of your queue, your other machines and each cloud.
+
 The standby takes every new push. It runs what goes to your clouds, and your computer asks it for the jobs that are for `local`. Close the lid, and those wait for it, while the rest goes on. `towerline router` says it:
 
 ```text
@@ -180,7 +182,7 @@ pushes: its standby's, for 2 d, until `towerline router take-back`
 this machine: it runs the jobs that its standby gives it
 ```
 
-`towerline router take-back` makes your computer the router again. It keeps its settings, machines and keys all the while, so there is nothing to move either way.
+`towerline router take-back`, or your computer's name under **Who routes**, makes it the router again. It keeps its settings, machines and keys all the while, so there is nothing to move either way.
 
 Which one to choose:
 
