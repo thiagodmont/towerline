@@ -49,6 +49,33 @@ describe("the configuration", () => {
     expect(readConfig(paths(dir))).toEqual({ slots: 1, slotsFrom: "default", keys: { boat: "MY_BOAT_KEY" } });
   });
 
+  it("takes how many jobs run at once on a cloud at most, and the size of its machines", () => {
+    write('{"most": {"boat": 2, "github": 1000}, "size": {"instabox": "8x16"}}');
+    expect(readConfig(paths(dir))).toMatchObject({ most: { boat: 2, github: 1000 }, size: { instabox: "8x16" } });
+    const why = (config: unknown) => {
+      write(JSON.stringify(config));
+      try {
+        readConfig(paths(dir));
+      } catch (error) {
+        return (error as Error).message.split("`: ").slice(1).join("`: ");
+      }
+    };
+    expect(why({ most: 5 })).toBe('`most` says how many jobs run at once at most on a cloud, such as {"instabox": 5}');
+    expect(why({ most: { mars: 1 } })).toBe("`most: mars`: no cloud is called that (github, instabox, boat, celesto)");
+    for (const boat of [0, 1001, 1.5, "2", null]) {
+      expect(why({ most: { boat } })).toBe("`most: boat` is a whole number, 1 to 1000");
+    }
+    expect(why({ size: "8x16" })).toBe('`size` says the size of a cloud\'s machines, such as {"instabox": "8x16"}');
+    expect(why({ size: { boat: "8x16" } })).toBe(
+      "`size: boat`: Towerline chooses the size of no such cloud's machines (only of: instabox)",
+    );
+    for (const instabox of ["8", "8x", "0x4", "8x16GB", 8, null]) {
+      expect(why({ size: { instabox } })).toBe(
+        '`size: instabox` is a number of processors and of GB of memory, such as "8x16"',
+      );
+    }
+  });
+
   it("refuses keys it can't follow, never repeating what may be a key", () => {
     const why = (keys: unknown) => {
       write(JSON.stringify({ keys }));
@@ -122,6 +149,13 @@ describe("a change to the configuration", () => {
     write('{"slots": 3, "targets": [], "keys": {"boat": "B", "instabox": "I"}}');
     expect(change({ slots: null, keys: { boat: null } })).toEqual({ targets: [], keys: { instabox: "I" } });
     expect(change({ keys: { instabox: null }, targets: null })).toEqual({});
+    // So are the clouds' limits and sizes, each by its cloud.
+    expect(change({ most: { boat: 2, github: 5 }, size: { instabox: "8x16" } })).toEqual({
+      most: { boat: 2, github: 5 },
+      size: { instabox: "8x16" },
+    });
+    expect(change({ most: { boat: null }, size: { instabox: null } })).toEqual({ most: { github: 5 } });
+    expect(change({ most: null })).toEqual({});
   });
 
   it("writes a file of the user's alone, and leaves no other behind", () => {

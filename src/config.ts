@@ -1,8 +1,9 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { addressesOf, isAddress } from "./address.ts";
+import { MOST, SIZE } from "./clouds.ts";
 import { labelList, labelsProblem } from "./labels.ts";
 import { ownFolder, type Paths } from "./paths.ts";
-import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE, MACHINE_NAME } from "./routing.ts";
+import { CLOUD_NAMES, GITHUB, KEY_VARS, LOCAL, MACHINE, MACHINE_NAME, SIZED } from "./routing.ts";
 
 /** The port of an address that says none. */
 export const DEFAULT_PORT = 7433;
@@ -20,6 +21,10 @@ export interface Config {
   targets?: string[];
   /** The variable a provider's API key is in, by target, where it isn't the default one (`KEY_VARS`). */
   keys?: Record<string, string>;
+  /** How many jobs run at once at most on a cloud, by its name, where that is to be fewer than its plan runs. */
+  most?: Record<string, number>;
+  /** The size of a cloud's machines, by its name (`SIZED`), as processors and GB: `4x8`. Its provider's own when not said. */
+  size?: Record<string, string>;
   /**
    * Where this machine listens for others that run its jobs, as a host and a port, or several with commas (its network's
    * and Tailscale's); nowhere when the file doesn't say.
@@ -70,7 +75,10 @@ function checked(value: unknown, p: Paths): Config {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`\`${p.config}\` is a JSON object, such as {"slots": 2}`);
   }
-  const { slots, targets, keys, listen, router, name, labels, upgrade, ...rest } = value as Record<string, unknown>;
+  const { slots, targets, keys, most, size, listen, router, name, labels, upgrade, ...rest } = value as Record<
+    string,
+    unknown
+  >;
   const unknown = Object.keys(rest)[0];
   if (unknown !== undefined) throw new Error(`\`${p.config}\` has a setting Towerline doesn't know: \`${unknown}\``);
   if (
@@ -83,7 +91,7 @@ function checked(value: unknown, p: Paths): Config {
       `\`${p.config}\`: \`targets\` is a list of target names, each once, such as ["github", "instabox"]`,
     );
   }
-  const wrong = keysProblem(keys);
+  const wrong = keysProblem(keys) ?? mostProblem(most) ?? sizeProblem(size);
   if (wrong !== undefined) throw new Error(`\`${p.config}\`: ${wrong}`);
   const among = networkProblem(slots, listen, router);
   if (among !== undefined) throw new Error(`\`${p.config}\`: ${among}`);
@@ -105,6 +113,8 @@ function checked(value: unknown, p: Paths): Config {
     ...(upgrade === undefined ? {} : { upgrade: TO_ROUTER as typeof TO_ROUTER }),
     ...(targets === undefined ? {} : { targets: [...(targets as string[])] }),
     ...(keys === undefined ? {} : { keys: { ...(keys as Record<string, string>) } }),
+    ...(most === undefined ? {} : { most: { ...(most as Record<string, number>) } }),
+    ...(size === undefined ? {} : { size: { ...(size as Record<string, string>) } }),
   };
   if (slots === undefined) return { ...DEFAULTS, ...named };
   if (typeof slots !== "number" || !Number.isInteger(slots) || slots < 0) {
@@ -150,14 +160,47 @@ function keysProblem(keys: unknown): string | undefined {
   return undefined;
 }
 
+/** What is wrong with `most`, or nothing. */
+function mostProblem(most: unknown): string | undefined {
+  if (most === undefined) return undefined;
+  if (!isObject(most)) return '`most` says how many jobs run at once at most on a cloud, such as {"instabox": 5}';
+  for (const [name, n] of Object.entries(most)) {
+    if (!CLOUD_NAMES.includes(name)) return `\`most: ${name}\`: no cloud is called that (${CLOUD_NAMES.join(", ")})`;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > MOST) {
+      return `\`most: ${name}\` is a whole number, 1 to ${MOST}`;
+    }
+  }
+  return undefined;
+}
+
+/** What is wrong with `size`, or nothing. */
+function sizeProblem(size: unknown): string | undefined {
+  if (size === undefined) return undefined;
+  if (!isObject(size)) return '`size` says the size of a cloud\'s machines, such as {"instabox": "8x16"}';
+  for (const [name, its] of Object.entries(size)) {
+    if (!SIZED.includes(name)) {
+      return `\`size: ${name}\`: Towerline chooses the size of no such cloud's machines (only of: ${SIZED.join(", ")})`;
+    }
+    if (typeof its !== "string" || !SIZE.test(its)) {
+      return `\`size: ${name}\` is a number of processors and of GB of memory, such as "8x16"`;
+    }
+  }
+  return undefined;
+}
+
+/** The settings that are by cloud: a change to one names those that it changes, and the others stay. */
+const BY_CLOUD: readonly string[] = ["keys", "most", "size"];
+
 /**
- * A change to `config.json`: each setting it names takes its value, or goes back to its default with null. `keys` is
- * by provider; the settings it doesn't name stay as they are.
+ * A change to `config.json`: each setting it names takes its value, or goes back to its default with null. `keys`, `most`
+ * and `size` are by cloud; the settings it doesn't name stay as they are.
  */
 export interface ConfigChange {
   slots?: number | null;
   targets?: string[] | null;
   keys?: Record<string, string | null> | null;
+  most?: Record<string, number | null> | null;
+  size?: Record<string, string | null> | null;
   /** One or several, with commas; each without a port has `DEFAULT_PORT`. */
   listen?: string | null;
   /** The code `towerline machines add` makes on the router (`joining`). */
@@ -212,11 +255,11 @@ export function changeConfig(p: Paths, change: unknown): { config: Config; write
   const after: Record<string, unknown> = { ...(before as Record<string, unknown>) };
   for (const [name, value] of Object.entries(change)) {
     if (value === null) delete after[name];
-    else if (name === "keys" && isObject(value)) {
-      const keys = { ...(after.keys as Record<string, unknown> | undefined), ...value };
-      const left = Object.entries(keys).filter(([, variable]) => variable !== null);
-      if (left.length === 0) delete after.keys;
-      else after.keys = Object.fromEntries(left);
+    else if (BY_CLOUD.includes(name) && isObject(value)) {
+      const all = { ...(after[name] as Record<string, unknown> | undefined), ...value };
+      const left = Object.entries(all).filter(([, its]) => its !== null);
+      if (left.length === 0) delete after[name];
+      else after[name] = Object.fromEntries(left);
     } else if (name === "listen" && typeof value === "string") {
       const all = addressesOf(value).map((address) => address.trim());
       after.listen = all.map((a) => (/:[0-9]+$/.test(a) || a === "" ? a : `${a}:${DEFAULT_PORT}`)).join(",");

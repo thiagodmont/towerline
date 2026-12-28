@@ -2,8 +2,9 @@ import { rmSync } from "node:fs";
 import { addressesOf, hostPort, inWords, NO_ADDRESS } from "./address.ts";
 import type { AgentInfo } from "./api.ts";
 import { writeSecret } from "./certificate.ts";
-import { EXIT, type Io } from "./cli.ts";
+import { cloudText, EXIT, type Io } from "./cli.ts";
 import { AgentClient } from "./client.ts";
+import { TARGETS_VAR } from "./clouds.ts";
 import { parseCode } from "./code.ts";
 import {
   BadChange,
@@ -17,11 +18,12 @@ import {
 } from "./config.ts";
 import { join, type RouterFile, readRouter, routerText } from "./link.ts";
 import { type About, atOnce, isBefore, type MachinesView, olderOf, ownName, runningJobs } from "./machines.ts";
-import { systemsOf } from "./model.ts";
+import { type Job, systemsOf } from "./model.ts";
 import { working } from "./network.ts";
 import { folder, ownFolder, type Paths, paths } from "./paths.ts";
+import { printable } from "./printable.ts";
 import { type Role, roleOf, roleText } from "./role.ts";
-import { CLOUD_NAMES, cloudTargetNames, KEY_VARS, LOCAL, MACHINE } from "./routing.ts";
+import { CLOUD_NAMES, cloudTargetNames, KEY_VARS, type KnownTarget, LOCAL, MACHINE, SIZED } from "./routing.ts";
 import { notReplaceable } from "./selfupgrade.ts";
 import { installed } from "./service.ts";
 import type { System } from "./system.ts";
@@ -46,6 +48,9 @@ export interface ConfigView {
   targets: Setting<string[]>;
   /** The variable each provider's key is in, by provider: its name, never the key. */
   keys: Record<string, Setting<string>>;
+  /** How many jobs run at once at most on each cloud, and the size of its machines, where one can be chosen; null: not said. */
+  most: Record<string, Setting<number | null>>;
+  size: Record<string, Setting<string | null>>;
   /** Where it listens for other machines (several with commas); null: nowhere. */
   listen: Setting<string | null>;
   /** The router it runs jobs for; null: none. */
@@ -56,6 +61,17 @@ export interface ConfigView {
   targetsOver: string | null;
   /** Whether the agent runs with other settings than these, and takes these once restarted. */
   restart: boolean;
+}
+
+/** A job that a change says something of. */
+export type Waiting = Pick<Job, "id" | "project" | "name">;
+
+/** The settings once they were changed, and the jobs that it changes something for. */
+export interface ConfigChanged extends ConfigView {
+  /** Those that run on a cloud that was turned off: they go on to their end. */
+  goesOn?: Waiting[];
+  /** Those waiting that no target would ever start now. */
+  waiting?: Waiting[];
 }
 
 /** The settings in `config.json`, beside those the agent `info` is of runs with. A file that is wrong is thrown. */
@@ -77,6 +93,18 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
       },
     ]),
   );
+  const byCloud = <T>(names: readonly string[], file: Record<string, T> | undefined, what: "most" | "size") =>
+    Object.fromEntries(
+      names.map((name): [string, Setting<T | null>] => {
+        const running = (known?.find((t) => t.name === name)?.[what] as T | undefined) ?? null;
+        return [name, { value: file?.[name] ?? null, set: file?.[name] !== undefined, running }];
+      }),
+    );
+  const most = byCloud(CLOUD_NAMES, config.most, "most");
+  const size = byCloud(SIZED, config.size, "size");
+  // Only of one that the agent has: null is a value here too.
+  const otherwise = (its: Record<string, Setting<unknown>>) =>
+    Object.entries(its).some(([name, one]) => known?.some((t) => t.name === name) && one.value !== one.running);
   const slots = { value: config.slots, set: config.slotsFrom !== "default", running: info?.slots ?? null };
   // Null is a value here (none): with no agent, or one from before these, what runs is the same as what is set.
   const among = (name: "listen" | "router"): Setting<string | null> => ({
@@ -85,13 +113,15 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
     running: info === undefined ? null : (info[name]?.address ?? null),
   });
   const [listen, router] = [among("listen"), among("router")];
-  const targetsOver = info?.targetsFrom === "TOWERLINE_TARGETS" ? info.targetsFrom : null;
+  const targetsOver = info?.targetsFrom === TARGETS_VAR ? info.targetsFrom : null;
   // A name Towerline has no target of is left out by every agent: a restart changes nothing about it.
   const wanted = targets.value.filter((name) => CLOUD_NAMES.includes(name));
   const restart =
     differs(slots) ||
     (targetsOver === null && targets.running !== null && !sameNames(wanted, targets.running)) ||
     Object.values(keys).some(differs) ||
+    otherwise(most) ||
+    otherwise(size) ||
     (info !== undefined && (listen.value !== listen.running || router.value !== router.running));
   return {
     schema: 1,
@@ -100,6 +130,8 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
     slots,
     targets,
     keys,
+    most,
+    size,
     listen,
     router,
     upgrade: { value: config.upgrade ?? null, set: config.upgrade !== undefined, running: null },
@@ -125,6 +157,11 @@ export function configText(view: ConfigView): string {
   const none = (name: string, { value, set }: Setting<string | null>, other = "none") =>
     `${name}: ${value ?? other}${set ? "" : " (the default)"}\n`;
   const names = (list: string[]) => (list.length === 0 ? "none" : list.join(","));
+  // Only those that are set: an agent from before them says none.
+  const given = (what: string, its: Record<string, Setting<unknown>> = {}) =>
+    Object.entries(its)
+      .map(([name, { value, set }]) => (set ? `${what}.${name}: ${value}\n` : ""))
+      .join("");
   return (
     `role: ${roleText(view.role)}\n` +
     line("slots", view.slots, String) +
@@ -132,6 +169,8 @@ export function configText(view: ConfigView): string {
     Object.entries(view.keys)
       .map(([name, key]) => line(`keys.${name}`, key, String))
       .join("") +
+    given("most", view.most) +
+    given("size", view.size) +
     none("listen", view.listen) +
     none("router", view.router) +
     // An agent from before it doesn't say it.
@@ -146,6 +185,8 @@ const SETTINGS = [
   "slots",
   "targets",
   ...Object.keys(KEY_VARS).map((name) => `keys.${name}`),
+  ...CLOUD_NAMES.map((name) => `most.${name}`),
+  ...SIZED.map((name) => `size.${name}`),
   "listen",
   "router",
   "upgrade",
@@ -170,14 +211,18 @@ function changeOf(setting: string, value: string | undefined): ConfigChange | st
       : `\`upgrade\` is \`${TO_ROUTER}\`: this machine then goes to its router's version by itself (\`config unset upgrade\`: by hand)`;
   }
   if (setting === "listen" || setting === "router") return { [setting]: value?.trim() ?? null };
-  return { keys: { [setting.slice("keys.".length)]: value ?? null } };
+  const [what, name] = setting.split(".") as [string, string];
+  if (what === "most" && value !== undefined) {
+    return /^[0-9]+$/.test(value) ? { most: { [name]: Number(value) } } : `\`${setting}\` is a whole number, 1 or more`;
+  }
+  return { [what]: { [name]: value ?? null } };
 }
 
 /**
  * Turns the cloud targets `asked` on, or off, leaving the others as the file has them (`github`, when it says none).
  * Those that were so already are said, and a change of nothing isn't written.
  */
-async function turn(p: Paths, client: AgentClient, asked: string[], on: boolean, io: Io): Promise<ConfigView> {
+async function turn(p: Paths, client: AgentClient, asked: string[], on: boolean, io: Io): Promise<ConfigChanged> {
   const now = cloudTargetNames({}, readConfig(p).targets);
   // One the file names though Towerline has no such target (written by hand) can be taken out.
   for (const name of asked) if (on || !now.includes(name)) checkCloudName(name);
@@ -195,6 +240,18 @@ async function turn(p: Paths, client: AgentClient, asked: string[], on: boolean,
   return view;
 }
 
+/** What a change does to the jobs there are, and whether a cloud turned on by it (`on`) can run some: nothing to say, mostly. */
+function changedText({ goesOn = [], waiting = [] }: ConfigChanged, on: readonly KnownTarget[]): string {
+  const title = ({ project, name }: Waiting) => `${project} › ${name}`;
+  return [
+    ...on.map(cloudText),
+    ...goesOn.map((job) => `${title(job)} runs there still, to its end: \`towerline cancel ${job.id}\` stops it`),
+    ...waiting.map((job) => `${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``),
+  ]
+    .map((line) => `towerline config: ${printable(line)}\n`)
+    .join("");
+}
+
 /** `towerline config`: says this machine's settings, or changes one of them. It starts no agent. */
 export async function configure(args: readonly string[], io: Io, sys: System): Promise<number> {
   const p = paths(folder(sys.env, sys.platform, sys.home));
@@ -206,6 +263,15 @@ export async function configure(args: readonly string[], io: Io, sys: System): P
   };
   const client = new AgentClient(p.socket);
   const show = (view: ConfigView) => io.out(json ? `${JSON.stringify(view)}\n` : configText(view));
+  /** What came of a change, beside the settings: `before` are the targets the agent had. */
+  const said = async (view: ConfigChanged, before: AgentInfo | undefined) => {
+    const now = (await client.info())?.targets ?? [];
+    const had = before?.targets?.map((t) => t.name);
+    // An agent that was started for it has said so already.
+    const on = now.filter((t) => CLOUD_NAMES.includes(t.name) && had?.includes(t.name) === false);
+    io.err(changedText(view, on));
+    restart(view);
+  };
   const restart = (view: ConfigView) => {
     if (view.restart) {
       io.err("towerline config: the agent takes them once restarted: `towerline agent restart` (after its jobs end)\n");
@@ -223,9 +289,10 @@ export async function configure(args: readonly string[], io: Io, sys: System): P
       const names = cloudTargetNames({}, value?.split(","));
       if (rest.length !== 2 || names.length === 0) return usage(USAGE);
       if (setting !== "targets") return usage(`\`${what}\` is for \`targets\`: \`set\` changes the other settings`);
+      const before = await client.info();
       const view = await turn(p, client, names, what === "add", io);
       show(view);
-      restart(view);
+      await said(view, before);
       return EXIT.ok;
     }
     const set = what === "set";
@@ -239,13 +306,14 @@ export async function configure(args: readonly string[], io: Io, sys: System): P
       const why = sys.self.length > 1 ? "it runs from its source here" : notReplaceable(sys.self[0] as string);
       if (why !== undefined) throw new Error(`Towerline can't upgrade itself on this machine: ${why}`);
     }
+    const had = await client.info();
     const view = await apply(p, client, change);
     if (change.upgrade === TO_ROUTER) io.err(upgradeNotes(view, installed(sys) !== undefined));
     // These two are the start of something: what came of it and what is next, in place of every setting.
     if (!json && set && setting === "listen") io.out(await listenText(view, client, { found: find, before }));
     else if (!json && set && setting === "router") io.out(joinedText(view, p, sys));
     else show(view);
-    restart(view);
+    await said(view, had);
     return EXIT.ok;
   } catch (error) {
     io.err(`towerline config: ${(error as Error).message}\n`);
@@ -331,12 +399,12 @@ export function joinedText(view: ConfigView, p: Paths, sys: System): string {
 }
 
 /** Makes a change through the agent that runs, which takes what it can at once; with none, in the file. */
-export async function apply(p: Paths, client: AgentClient, change: ConfigChange): Promise<ConfigView> {
+export async function apply(p: Paths, client: AgentClient, change: ConfigChange): Promise<ConfigChanged> {
   const agent = await client.probe();
   if (agent === "unknown") throw new Error("the agent doesn't answer: nothing was changed; try again");
   if (agent !== "absent") {
     const res = await client.request("POST", "/v1/config", change, AbortSignal.timeout(30_000));
-    const body = (await res.json()) as ConfigView & { error?: string };
+    const body = (await res.json()) as ConfigChanged & { error?: string };
     if (res.ok) return body;
     // An agent from before this: the file is changed here, and it takes it once restarted.
     if (res.status !== 404) throw new Error(body.error ?? `the agent answered ${res.status}`);

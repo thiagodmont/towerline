@@ -809,16 +809,6 @@ describe("the agent", () => {
       },
     );
 
-    it("says what may still run on a provider that is turned off", () => {
-      const mac = join(dir, "mac");
-      new Made(paths(mac).celesto).ask("j1", {});
-      startOn(mac);
-      expect(said).toEqual([
-        expect.stringContaining("1 of its computers may still run on Celesto, which is turned off here"),
-      ]);
-      expect(existsSync(paths(mac).celesto)).toBe(true);
-    });
-
     it("takes a backup of the state put back over it for a copy, though the file is the same one", async () => {
       const mac = join(dir, "mac");
       const { state, mark } = paths(mac);

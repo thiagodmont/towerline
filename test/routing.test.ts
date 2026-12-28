@@ -445,10 +445,10 @@ describe("a project's routing", () => {
     expect(targetsHere(["githb", "instabox"], ["local"])).toEqual({ targets: ["githb"], skipped: ["instabox"] });
     expect(placementProblem("ci/a", ["instabox", "github"], 1, known)).toBeUndefined();
     expect(placementProblem("ci/a", ["instabox"], 1, known)).toBe(
-      "ci/a: none of its targets is on this machine: `instabox` isn't turned on here (`towerline config add targets instabox`, then restart the agent, unless TOWERLINE_TARGETS says its targets; there are: local, github)",
+      "ci/a: none of its targets is on this machine: `instabox` isn't turned on here (`towerline config add targets instabox`, unless TOWERLINE_TARGETS says its targets; there are: local, github)",
     );
     expect(noTargetHere("ci/a", ["instabox", "github"], ["local"])).toContain(
-      "`instabox`, `github` aren't turned on here (`towerline config add targets instabox,github`, then",
+      "`instabox`, `github` aren't turned on here (`towerline config add targets instabox,github`, unless",
     );
     expect(noTargetHere("ci/a", ["mars"], ["local"])).toBeUndefined();
     expect(placementProblem("ci/a", ["mars", "instabox"], 1, known)).toBe(

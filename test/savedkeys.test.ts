@@ -426,7 +426,7 @@ describe("towerline keys", () => {
     );
     expect(readFileSync(file(), "utf8")).toBe(kept);
     // The target goes on, signed in as it was.
-    await agent?.queue.rekeyed("boat");
+    await agent?.queue.lookAt("boat");
     expect(await info()).toMatchObject({ room: 2, key: { saved: { ends: "7f3a" } } });
     expect((await info())?.unavailable).toBeUndefined();
     // Nothing typed, or no key: nothing is asked of it.
@@ -619,7 +619,7 @@ describe("towerline keys", () => {
     // Unlocked, it is read at the next look.
     vault.wrong = undefined;
     vault.keys.set("boat", KEY);
-    await agent?.queue.rekeyed("boat");
+    await agent?.queue.lookAt("boat");
     expect((await info())?.unavailable).toBeUndefined();
     expect(asked().at(-1)).toBe(`limits ${KEY}`);
   });

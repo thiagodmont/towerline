@@ -6,6 +6,7 @@ import { type Agent, startAgent } from "../../src/agent.ts";
 import { withoutGitEnv } from "../../src/checkout.ts";
 import { cli } from "../../src/cli.ts";
 import { AgentClient } from "../../src/client.ts";
+import { CloudSettings } from "../../src/clouds.ts";
 import { Access, startDashboard } from "../../src/dashboard.ts";
 import { findRouters } from "../../src/find.ts";
 import { joinRouter } from "../../src/join.ts";
@@ -61,7 +62,7 @@ async function post<T>(path: string, body: unknown = {}): Promise<T> {
 /** An agent of a machine called `name`, with no cloud target: none asks for a credential of this machine's user. */
 function machine(name: string, dashboardPort = 0, more: Partial<Parameters<typeof startAgent>[0]> = {}): Agent {
   const network = { name, addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20 };
-  const targets = { targets: [], targetsFrom: "TOWERLINE_TARGETS" };
+  const targets = { targets: [], clouds: new CloudSettings({ TOWERLINE_TARGETS: "" }, {}, "") };
   const agent = startAgent({ dir: home(name), dashboardPort, self, ...targets, network, ...more });
   agents.push(agent);
   return agent;

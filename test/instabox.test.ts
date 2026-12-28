@@ -129,6 +129,23 @@ describe("the instabox CLI", () => {
     await expect(half.boxes.plan()).rejects.toThrow("`instabox whoami` failed");
   });
 
+  it("says the sizes its plan has, its own first, and makes a box of one", async () => {
+    const sizes = async (allowedSpecs: unknown) => {
+      const { boxes } = fake({ usage: { code: 0, out: {} }, whoami: { code: 0, out: { allowedSpecs } } });
+      expect(boxes.sizes?.()).toBeUndefined();
+      await boxes.plan();
+      return boxes.sizes?.();
+    };
+    const spec = (vcpus: number, memMiB: number) => ({ vcpus, memMiB, persistentDiskGiB: 20 });
+    // As `whoami` says them on the Pro plan.
+    expect(await sizes([spec(4, 8192), spec(2, 4096), spec(8, 16384)])).toEqual(["4x8", "2x4", "8x16"]);
+    expect(await sizes([spec(4, 8192), spec(4, 8192), spec(1, 512), {}, null])).toEqual(["4x8"]);
+    expect([await sizes([]), await sizes(undefined), await sizes("4x8")]).toEqual([undefined, undefined, undefined]);
+    const { boxes, asked } = fake({ create: { code: 0, out: { id: "m_1" } } });
+    await boxes.create("tl-j1", "j1", "3h", "8x16");
+    expect(asked[0]?.join(" ")).toContain(" --delete-after 3h --vcpus 8 --mem-mib 16384 --meta ");
+  });
+
   it("makes a box with none of its user's credentials, tagged with its job", async () => {
     const { boxes, asked } = fake({ create: { code: 0, out: { id: "m_1", name: "tl-j1" } } });
     expect(await boxes.create("tl-j1", "j1", "3h")).toBe("m_1");
@@ -513,8 +530,8 @@ function fakeBoxes() {
       failing("plan");
       return 1;
     },
-    async create(name, job) {
-      asked.push(`create ${name} ${job}`);
+    async create(name, job, _, size) {
+      asked.push(`create ${name} ${job}${size === undefined ? "" : ` ${size}`}`);
       failing("create");
       const id = `m_${++made}`;
       boxes.set(id, { job, files: {}, state: "new" });
@@ -636,7 +653,7 @@ describe("the Instabox target", () => {
         boxes: fake.api,
         commits: { bundle: async () => true },
         version: "1",
-        ...(room === undefined ? {} : { room }),
+        room: () => room,
       });
       // One until its plan is known.
       expect(instabox.room).toBe(1);
@@ -650,6 +667,35 @@ describe("the Instabox target", () => {
     expect((await at(5, 2)).room).toBe(2);
     expect((await at(undefined)).room).toBe(1);
     expect((await at(1)).room).toBe(1);
+  });
+
+  it("makes boxes of the size its user chose, as it is at each start, while its plan has it", async () => {
+    const fake = fakeBoxes();
+    let [size, sizes]: [string | undefined, string[] | undefined] = [undefined, undefined];
+    const instabox = new InstaboxTarget({
+      boxes: { ...fake.api, sizes: () => sizes },
+      commits: { bundle: async () => true },
+      version: "1",
+      size: () => size,
+    });
+    await instabox.check();
+    await instabox.start(job({ id: "j1" }));
+    size = "8x16";
+    await instabox.start(job({ id: "j2" }));
+    expect(fake.asked.filter((what) => what.startsWith("create")).map((what) => what.split(" ").slice(2))).toEqual([
+      ["j1"],
+      ["j2", "8x16"],
+    ]);
+    // Not known yet whether it has it, or it does: jobs may go there.
+    expect(instabox.unavailable()).toBeUndefined();
+    sizes = ["4x8", "8x16"];
+    expect([instabox.unavailable(), instabox.sizes, instabox.size]).toEqual([undefined, sizes, "8x16"]);
+    sizes = ["4x8"];
+    expect(instabox.unavailable()).toBe(
+      "its plan has no box of 8 processors, 16 GB: choose another size (`towerline config set size.instabox 4x8`), or unset it",
+    );
+    size = undefined;
+    expect(instabox.unavailable()).toBeUndefined();
   });
 
   it("believes the check that began last, as its key may have changed since the others did", async () => {

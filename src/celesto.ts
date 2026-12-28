@@ -396,6 +396,7 @@ export function celestoTarget({
   folder,
   key,
   saved,
+  room,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
@@ -405,9 +406,10 @@ export function celestoTarget({
   folder: string;
   key: ProviderKey;
   saved?: (() => Promise<void>) | undefined;
-}): CelestoTarget {
+} & Pick<BoxTargetOptions, "room">): CelestoTarget {
   const signIn = celestoSignIn(key, env.HOME);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
   const boxes = celestoBoxes({ api: celestoApi(signIn), signIn, key, made: new Made(folder), saved });
-  return new CelestoTarget({ boxes, commits: mirrorCommits(mirrors, git), version, files, key, dir: CELESTO_DIR });
+  const commits = mirrorCommits(mirrors, git);
+  return new CelestoTarget({ boxes, commits, version, files, key, dir: CELESTO_DIR, room });
 }

@@ -9,6 +9,7 @@ import { ASK_MS, ByName, MOST_ASKS, nonce, numberOf, sealOf, spaced } from "../s
 import { fingerprintOf, keptCertificate, makeCertificate } from "../src/certificate.ts";
 import { cli } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
+import { CloudSettings } from "../src/clouds.ts";
 import { type Code, codeText, parseCode } from "../src/code.ts";
 import { machines } from "../src/commands.ts";
 import { answerFinds, beside, findRouters, MOST_FOUND } from "../src/find.ts";
@@ -213,7 +214,14 @@ describe("two machines by name", () => {
   let port: number;
   async function agent(name: string, more: AgentOptions["network"] = {}) {
     const network = { name, addresses: async () => [], holdMs: 100, retryMs: 10, listenAgainMs: 20, ...more };
-    agents.push(startAgent({ dir: home(name), targets: [], targetsFrom: "TOWERLINE_TARGETS", network }));
+    agents.push(
+      startAgent({
+        dir: home(name),
+        targets: [],
+        clouds: new CloudSettings({ TOWERLINE_TARGETS: "" }, {}, ""),
+        network,
+      }),
+    );
   }
   async function router() {
     await agent("mac");

@@ -821,6 +821,8 @@ describe("the settings page", () => {
     slots: setting(3),
     targets: setting(["github", "boat"]),
     keys: { instabox: setting("CI_INSTABOX_KEY"), boat: setting("MY_BOAT_KEY") },
+    most: {},
+    size: {},
     listen: { value: null, set: false, running: null },
     router: { value: null, set: false, running: null },
     upgrade: { value: null, set: false, running: null },

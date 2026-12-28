@@ -13,6 +13,7 @@ import {
   waitOf,
 } from "./boxes.ts";
 import { gitWith } from "./checkout.ts";
+import { SIZE } from "./clouds.ts";
 import { type Exec, execWith } from "./exec.ts";
 import { type ProviderKey, providerKey, signedOut, unsaid } from "./keys.ts";
 import { StartRefused } from "./model.ts";
@@ -85,6 +86,7 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
     const ends = REFUSED[error.code] === true && !(error.code === "no_capacity" && error.retryable === false);
     return new StartRefused(failure("create", said).message, { afterMs: waitOf(error.retryAfterSeconds), ends });
   };
+  let sizes: readonly string[] | undefined;
   return {
     async ready() {
       const said = await exec(["instabox", "whoami", "--json"]);
@@ -96,13 +98,17 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
       if (usage.code !== 0) throw failure("usage", usage);
       if (whoami.code !== 0) throw failure("whoami", whoami);
       const { limits } = Object(parse(usage.out)) as { limits?: { maxMachines?: unknown } };
-      const { org, plans } = Object(parse(whoami.out)) as { org?: { tier?: unknown }; plans?: unknown };
+      const its = Object(parse(whoami.out)) as { org?: { tier?: unknown }; plans?: unknown; allowedSpecs?: unknown };
+      const { org, plans } = its;
+      sizes = sizesIn(its.allowedSpecs);
       // `usage` says how many boxes there may be, stopped ones too; the plans, how many may run. Neither says 0 for none.
-      const its = Array.isArray(plans) ? plans.find((plan) => plan?.tier === org?.tier) : undefined;
-      const known = [limits?.maxMachines, its?.maxRunning].filter((n) => Number.isInteger(n) && n >= 1);
+      const plan = Array.isArray(plans) ? plans.find((one) => one?.tier === org?.tier) : undefined;
+      const known = [limits?.maxMachines, plan?.maxRunning].filter((n) => Number.isInteger(n) && n >= 1);
       return known.length === 0 ? undefined : Math.min(...known);
     },
-    async create(name, job, deleteAfter) {
+    sizes: () => sizes,
+    async create(name, job, deleteAfter, size) {
+      const [, processors, gb] = SIZE.exec(size ?? "") ?? [];
       const said = await cli([
         "create",
         "--name",
@@ -112,6 +118,7 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
         "none",
         "--delete-after",
         deleteAfter,
+        ...(processors === undefined ? [] : ["--vcpus", processors, "--mem-mib", String(Number(gb) * MIB)]),
         "--meta",
         `${JOB_TAG}=${job}`,
         "--json",
@@ -173,6 +180,15 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
   };
 }
 
+const MIB = 1024;
+
+/** The sizes an account may have, as `whoami` says them (`{"vcpus": 4, "memMiB": 8192}`), its default first; or nothing. */
+function sizesIn(specs: unknown): string[] | undefined {
+  if (!Array.isArray(specs)) return undefined;
+  const sizes = specs.map((spec) => `${spec?.vcpus}x${Number(spec?.memMiB) / MIB}`).filter((size) => SIZE.test(size));
+  return sizes.length === 0 ? undefined : [...new Set(sizes)];
+}
+
 /** A command's answer as JSON, or nothing. */
 function parse(text: string): unknown {
   try {
@@ -196,6 +212,8 @@ export function instaboxTarget({
   mirrors,
   files,
   key,
+  room,
+  size,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
@@ -203,7 +221,7 @@ export function instaboxTarget({
   /** Where the files of its jobs are kept. */
   files: string;
   key: ProviderKey;
-}): InstaboxTarget {
+} & Pick<BoxTargetOptions, "room" | "size">): InstaboxTarget {
   const more = () => {
     const { value } = key;
     return {
@@ -216,5 +234,5 @@ export function instaboxTarget({
   const exec = execWith(instaboxPath(env), CLI_MS, more, CLI_MOST);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
   const [boxes, commits] = [instaboxCli(exec, key), mirrorCommits(mirrors, git)];
-  return new InstaboxTarget({ boxes, commits, version, files, key });
+  return new InstaboxTarget({ boxes, commits, version, files, key, room, size });
 }

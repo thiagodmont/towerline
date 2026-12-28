@@ -19,7 +19,7 @@ export interface GitHubOptions {
   /** The Towerline release the dispatcher installs: this agent's own. */
   version: string;
   /** How many of its jobs run at once. */
-  room?: number;
+  room?: () => number | undefined;
   /** The dispatcher's file name in a repository's `.github/workflows`. */
   workflow?: string;
   /** How long a start waits for its commit to reach GitHub (a push in progress), and how often it looks. */
@@ -49,6 +49,9 @@ const hasMachine = ({ runner_id }: RunJob) => typeof runner_id === "number" && r
 const neverStarted = ({ conclusion, runner_id, steps }: RunJob) =>
   conclusion === "failure" && (runner_id === 0 || runner_id === null) && Array.isArray(steps) && steps.length === 0;
 
+/** How many of its jobs run at once, unless its user says: what a GitHub Free account may have. */
+const ROOM = 20;
+
 /** Towerline's own repository: where its releases are, which GitHub's machines install. */
 const RELEASES = "thiagodmont/towerline";
 
@@ -63,7 +66,7 @@ export class GitHubTarget implements Target {
   readonly systems = [...GITHUB_SYSTEMS];
   readonly #api: GitHubApi;
   readonly #version: string;
-  readonly #room: number;
+  readonly #most: () => number | undefined;
   readonly #workflow: string;
   readonly #pushWaitMs: number;
   readonly #pushPollMs: number;
@@ -81,7 +84,7 @@ export class GitHubTarget implements Target {
   constructor({
     api,
     version,
-    room = 20,
+    room = () => undefined,
     workflow = "towerline.yml",
     pushWaitMs = 10 * 60_000,
     pushPollMs = 5_000,
@@ -91,7 +94,7 @@ export class GitHubTarget implements Target {
   }: GitHubOptions) {
     this.#api = api;
     this.#version = version;
-    this.#room = room;
+    this.#most = room;
     this.#workflow = workflow;
     this.#pushWaitMs = pushWaitMs;
     this.#pushPollMs = pushPollMs;
@@ -126,12 +129,16 @@ export class GitHubTarget implements Target {
   }
 
   hasRoom(_job: Pick<Job, "weight">, running: readonly Pick<Job, "weight">[]): boolean {
-    return running.length < this.#room;
+    return running.length < this.room;
   }
 
   /** How many of its jobs run at once. */
   get room(): number {
-    return this.#room;
+    return this.most ?? ROOM;
+  }
+
+  get most(): number | undefined {
+    return this.#most();
   }
 
   /** Each repository's own account pays, and a public one's jobs are free: what GitHub refuses one says nothing of others. */

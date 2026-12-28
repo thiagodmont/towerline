@@ -1125,9 +1125,7 @@ sets:
     expect(said).toContain(
       "target celesto: ready, with the key saved here, which ends in 7f3a, at most 10 at a time\n",
     );
-    expect(said).toContain(
-      "not turned on: github (`towerline config add targets github` turns it on, then restart the agent)\n",
-    );
+    expect(said).toContain("not turned on: github (`towerline config add targets github` turns it on)\n");
     boat.away = "Boat refused the key in `CI_BOAT_KEY`";
     expect((await towerline(sys, "agent", "status")).out).toContain(
       "target boat: can't run jobs now: Boat refused the key in `CI_BOAT_KEY`\n",

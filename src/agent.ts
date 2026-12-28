@@ -22,10 +22,11 @@ import { gitWith } from "./checkout.ts";
 import { runsAgain } from "./click.ts";
 import { selfCommand } from "./client.ts";
 import { removeLeft } from "./cloudflare/wrangler.ts";
+import { CHECK_MS, type CloudChange, type CloudSettings, sizeText, TARGETS_VAR } from "./clouds.ts";
 import { type CodeHost, hostOf as codeHostOf, PullRequests } from "./codehost.ts";
 import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts";
-import { type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
-import { aboutNow, type ConfigView, configView, joining } from "./configure.ts";
+import { BadChange, type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
+import { aboutNow, type ConfigChanged, configView, joining, type Waiting } from "./configure.ts";
 import { noContainersHere, SWEEP_MS, sweepHere } from "./container.ts";
 import { isCopy, keepWhere } from "./copy.ts";
 import { type Dashboard, logPart, startDashboard } from "./dashboard.ts";
@@ -51,7 +52,7 @@ import type { RefusalTimes } from "./refusals.ts";
 import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
-import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
+import { CLOUD_NAMES, cloudTargetNames, LOCAL, MACHINE } from "./routing.ts";
 import { KEY_NAMES, type Keys, type KeysHere, type KeyView, keyProblem, noneSaved } from "./savedkeys.ts";
 import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
@@ -132,8 +133,8 @@ export interface AgentOptions {
   dashboardPort?: number;
   /** Its targets besides this machine's (`local`): each runs its jobs itself. None by default. */
   targets?: readonly Target[];
-  /** Where those targets' names came from (`AgentInfo.targetsFrom`). */
-  targetsFrom?: string;
+  /** What its settings say of those clouds, when they go by them: a change to `config.json` then counts at once. */
+  clouds?: CloudSettings | undefined;
   /** The providers' keys saved here (`towerline keys`): it keeps none without it, as a standby, whose folder is lost. */
   keys?: Keys | undefined;
   /** What waits for a copy to be kept elsewhere (`Saving`), when its targets wait for it too: only a standby has one. */
@@ -292,7 +293,7 @@ export function startAgent({
   hostOf,
   dashboardPort = 0,
   targets,
-  targetsFrom,
+  clouds,
   keys,
   saving: given,
   lookMs,
@@ -536,10 +537,6 @@ export function startAgent({
       say(
         `\`${p.state}\` is a copy: the jobs that hadn't ended in it (${abandoned.length}) are ended here only. Their statuses on their commits, and what runs them on other machines${asked === 0 ? "" : ` (${asked} on Celesto)`}, are left to the agent it is from`,
       );
-    } else if (asked > 0 && targets?.some((target) => target.name === CELESTO) !== true) {
-      say(
-        `${asked} of its computers may still run on Celesto, which is turned off here: it deletes them once that is on again (\`towerline config add targets celesto\`, then \`towerline agent restart\`), or \`celesto computer list\` shows them`,
-      );
     }
     const goesOn = queue.list("running");
     if (goesOn.length > 0) {
@@ -738,7 +735,7 @@ export function startAgent({
         ...(standby === undefined ? {} : { standby }),
         slots: queue.local.slots,
         slotsFrom,
-        ...(targetsFrom === undefined ? {} : { targetsFrom }),
+        ...(clouds === undefined ? {} : { targetsFrom: clouds.from }),
         targets: queue.targets(repo),
         running: jobs.filter((j) => j.state === "running").length,
         queued: jobs.filter((j) => j.state === "queued").length,
@@ -750,9 +747,28 @@ export function startAgent({
             : { why: leaving.why, ...(leaving.version === undefined ? {} : { version: leaving.version }) },
       };
     };
-    // A change to config.json, made here while the agent runs: its slots are taken at once, the rest by the next agent.
-    const configure = async (asked: unknown): Promise<ConfigView> => {
+    const cloudNames = () => queue.targets().map(({ name }) => name);
+    /** Goes by what the settings say of the clouds now: those turned on are looked at first, for a moment. */
+    const takeClouds = async (next: Config): Promise<void> => {
+      if (clouds === undefined) return;
+      const before = cloudNames();
+      clouds.take(next);
+      const news = cloudNames().filter((name) => !before.includes(name));
+      await Promise.race([Promise.all(news.map((name) => queue.lookAt(name))), Bun.sleep(CHECK_MS)]);
+      queue.look();
+    };
+    /** Refuses a size that a cloud's plan hasn't, as far as that is known: each job there would be refused. */
+    const refuseSizes = (asked: unknown) => {
+      for (const [name, size] of Object.entries(Object(Object(asked).size) as Record<string, unknown>)) {
+        const { sizes } = queue.targets().find((target) => target.name === name) ?? {};
+        if (size === null || sizes === undefined || sizes.includes(String(size))) continue;
+        throw new BadChange(`its plan has no box of ${sizeText(String(size))}: it has ${sizes.join(", ")}`);
+      }
+    };
+    // A change to config.json, made here while the agent runs: it counts at once, but for the variables that keys are in.
+    const configure = async (asked: unknown): Promise<ConfigChanged> => {
       const slotsAsked = Object(asked).slots !== undefined;
+      const [on, nowhere] = [cloudNames(), new Set(queue.nowhere().map((job) => job.id))];
       const refuseStranding = (next: Config) => {
         if (!slotsAsked) return;
         const [stranded, ...more] = queue.stranded(next.slots);
@@ -772,6 +788,7 @@ export function startAgent({
       );
       const { config: next, write } = changeConfig(p, change);
       refuseStranding(next);
+      refuseSizes(change);
       write();
       keep();
       if (next.router !== routed) {
@@ -785,10 +802,36 @@ export function startAgent({
         queue.resize(next.slots);
         network.changed();
       }
+      await takeClouds(next);
       await network.follow(next, (change as { router?: unknown }).router !== undefined);
       // Turned off, an upgrade under way ends here.
       if ((change as { upgrade?: unknown }).upgrade !== undefined) lookAtRouter();
-      return configView(p, info());
+      const off = on.filter((name) => CLOUD_NAMES.includes(name) && !cloudNames().includes(name));
+      const goesOn = queue.list("running").filter((job) => off.includes(job.target as string));
+      const waiting = queue.nowhere().filter((job) => !nowhere.has(job.id));
+      return {
+        ...configView(p, info()),
+        ...(goesOn.length === 0 ? {} : { goesOn: goesOn.map(asWaiting) }),
+        ...(waiting.length === 0 ? {} : { waiting: waiting.map(asWaiting) }),
+      };
+    };
+    const changeCloud = async (name: string, { on, end = false, most, size }: CloudChange): Promise<ConfigChanged> => {
+      if (on !== undefined && clouds?.from === TARGETS_VAR) {
+        throw new BadChange(`the agent was started with ${TARGETS_VAR}, which names the clouds that are on`);
+      }
+      const names = cloudTargetNames({}, readConfig(p).targets).filter((other) => other !== name);
+      const its = queue.list("running").filter((job) => job.target === name);
+      const after = await configure({
+        ...(on === undefined ? {} : { targets: on ? [...names, name] : names }),
+        ...(most === undefined ? {} : { most: { [name]: most } }),
+        ...(size === undefined ? {} : { size: { [name]: size } }),
+      });
+      if (on === false && end) {
+        for (const { id } of its) {
+          queue.cancel(id).catch((error: Error) => say(`couldn't stop \`${id}\` on \`${name}\`: ${error.message}`));
+        }
+      }
+      return after;
     };
     // A job's pull request is looked for after it is queued, never holding it up; no answer leaves it without one.
     // A stop waits a moment for the lookups still going, so a job that just ended keeps what they find.
@@ -890,7 +933,7 @@ export function startAgent({
       const running = network.limit(name, projects);
       const waiting = queue.nowhere().filter((job) => !before.has(job.id));
       const mayPush = network.machines().some((m) => m.name.toLowerCase() === name.toLowerCase() && m.mayPush === true);
-      return { projects, mayPush, running, waiting: waiting.map(({ id, project, name }) => ({ id, project, name })) };
+      return { projects, mayPush, running, waiting: waiting.map(asWaiting) };
     };
     const labelMachine = async (name: string, asked: string[]): Promise<Labelled> => {
       const labels = labelList(asked);
@@ -898,7 +941,7 @@ export function startAgent({
       const { own, ...its } = network.label(name, labels);
       if (own) await configure({ labels: labels.length === 0 ? null : labels });
       const waiting = queue.nowhere().filter((job) => !before.has(job.id));
-      return { ...its, labels, waiting: waiting.map(({ id, project, name }) => ({ id, project, name })) };
+      return { ...its, labels, waiting: waiting.map(asWaiting) };
     };
     const renameMachine = async (from: string, to: string) => {
       if (!network.rename(from, to)) await configure({ name: to });
@@ -1276,7 +1319,7 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
   };
   const changed = async (name: string, what: string): Promise<KeyView> => {
     say(`the key of \`${name}\` ${what}`);
-    await queue.rekeyed(name);
+    await queue.lookAt(name);
     return view().find((key) => key.name === name) as KeyView;
   };
   return {
@@ -1288,7 +1331,7 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
     async test(name) {
       const why = await keys.test(name);
       // What its target says of it is as old as its last check.
-      await queue.rekeyed(name);
+      await queue.lookAt(name);
       return { why: why ?? null };
     },
     async remove(name) {
@@ -1303,7 +1346,7 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
       };
       const had = await keys.remove(name, notInUse).catch(async (error: Error) => {
         // It may be used no more all the same: only the Keychain's couldn't be deleted.
-        if (view().some((key) => key.name === name && key.saved === null)) await queue.rekeyed(name);
+        if (view().some((key) => key.name === name && key.saved === null)) await queue.lookAt(name);
         throw error;
       });
       if (!had) throw new Error(noneSaved(name));
@@ -1344,7 +1387,7 @@ interface Context {
   /** The dashboard's address, with its key, and one with a new ticket to open it at: started on the first call. */
   dashboard: (page?: string) => { url: string; open: string };
   /** Changes `config.json`, and says the settings then (`POST /v1/config`). */
-  configure: (change: unknown) => Promise<ConfigView>;
+  configure: (change: unknown) => Promise<ConfigChanged>;
   /** Whose what is pushed is, and how its standby is (`/v1/router`): once its starter was asked now, with `ask`. */
   router: (ask: boolean) => Promise<RouterView>;
   /** The machines that share this queue (`/v1/machines`). */
@@ -1369,6 +1412,8 @@ interface Context {
   logs: string | undefined;
 }
 
+const asWaiting = ({ id, project, name }: Job): Waiting => ({ id, project, name });
+
 /** What came of a machine's limit: its repositories, and the jobs it changes something for. */
 export interface Limited {
   projects: string[] | null;
@@ -1377,7 +1422,7 @@ export interface Limited {
   /** Those the machine has already, of projects it may run no more: they go on. */
   running: { project: string; name: string }[];
   /** Those waiting that no target would ever start now. */
-  waiting: { id: string; project: string; name: string }[];
+  waiting: Waiting[];
 }
 
 /** What came of a machine's labels: its name, those it has now, those it had, and the jobs that it changes something for. */
@@ -1386,7 +1431,7 @@ export interface Labelled {
   labels: string[];
   before: string[];
   /** Those waiting that no target would ever start now. */
-  waiting: { id: string; project: string; name: string }[];
+  waiting: Waiting[];
 }
 
 /**

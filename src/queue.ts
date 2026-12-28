@@ -214,17 +214,25 @@ export class Queue {
     if (targets.some((t) => t.check !== undefined)) {
       this.#checks = setInterval(() => {
         // A target that can run jobs again takes those that wait for it: a pass after each check.
-        for (const target of targets) void target.check?.().then(() => this.#schedule(), this.#onError);
+        for (const target of targets) {
+          // Nothing is asked of a provider whose target is off.
+          if (target.off?.() !== true) void target.check?.().then(() => this.#schedule(), this.#onError);
+        }
         if (this.#serves) void this.#tidy();
       }, checkMs);
       this.#checks.unref?.();
     }
   }
 
-  /** Its provider's key changed: whether a target can run jobs is looked at now, and those that wait for it are given to it. */
-  async rekeyed(name: string): Promise<void> {
+  /**
+   * Its key changed, or it was turned on: whether a target can run jobs is looked at now, when it is on, and those that wait for
+   * it are given to it.
+   */
+  async lookAt(name: string): Promise<void> {
     this.#refusals.forget(name);
-    await this.#targets.find((target) => target.name === name)?.check?.();
+    await this.#on()
+      .find((target) => target.name === name)
+      ?.check?.();
     this.#schedule();
   }
 
@@ -348,7 +356,8 @@ export class Queue {
    * follow a job it didn't start. One asked to stop isn't followed on: only this agent knows that it was.
    */
   #goesOn(job: Job): boolean {
-    const target = this.#on().find((t) => t.name === job.target);
+    // One that was turned off runs what it has to its end.
+    const target = this.#targets.find((t) => t.name === job.target);
     return (
       job.state === "running" &&
       job.remote !== undefined &&
@@ -360,7 +369,7 @@ export class Queue {
 
   /** Whether a job goes on without its run on a standby (`leave`): one that a cloud runs, or is being asked to. */
   #goesOnAlone(job: Job): boolean {
-    const target = this.#on().find((t) => t.name === job.target);
+    const target = this.#targets.find((t) => t.name === job.target);
     const isThere = job.state === "running" && !this.#canceling.has(job.id);
     return this.local.away !== undefined && isThere && target?.follow !== undefined;
   }
@@ -461,6 +470,10 @@ export class Queue {
         ...(unavailable === undefined ? {} : { unavailable }),
         ...(full.length === 0 ? {} : { full }),
         ...(t.room === undefined ? {} : { room: t.room }),
+        ...(t.most === undefined ? {} : { most: t.most }),
+        ...(t.plan === undefined ? {} : { plan: t.plan }),
+        ...(t.sizes === undefined ? {} : { sizes: [...t.sizes] }),
+        ...(t.size === undefined ? {} : { size: t.size }),
         ...(t.key === undefined ? {} : { key: t.key }),
       };
     });
@@ -471,7 +484,7 @@ export class Queue {
    * they list. Such a job is refused when it is queued, so the slots don't go under it while it waits.
    */
   stranded(slots: number): Job[] {
-    const others = this.#targets.filter((t) => t !== this.local);
+    const others = this.#on().filter((t) => t !== this.local);
     return this.#store
       .list("queued")
       .filter(

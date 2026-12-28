@@ -99,7 +99,7 @@ describe("the GitHub target", () => {
     expect(broken.unavailable()).toBe("GitHub couldn't be asked: offline");
     expect(github.systems).toEqual(["linux", "macos"]);
     expect(github.fits()).toBe(true);
-    expect(new GitHubTarget({ api: fake.api, version: "1", room: 1 }).hasRoom(job(), [job()])).toBe(false);
+    expect(new GitHubTarget({ api: fake.api, version: "1", room: () => 1 }).hasRoom(job(), [job()])).toBe(false);
   });
 
   it("takes a commit of a GitHub repository, from a clean tree, pushed or about to be", () => {
@@ -517,8 +517,14 @@ describe("the agent's targets", () => {
   it("are GitHub's unless TOWERLINE_TARGETS says others, each checked as it starts", async () => {
     let said = "";
     const io = { out: () => {}, err: (t: string) => (said += t) };
-    expect(await cloudTargets({ TOWERLINE_TARGETS: "" }, io, "/nowhere")).toEqual([]);
-    expect(await cloudTargets({ TOWERLINE_TARGETS: " nope " }, io, "/nowhere")).toEqual([]);
+    /** Those that are on: there is one of each, on or off. */
+    const on = async (env: Record<string, string>, dir: string) => {
+      const targets = await cloudTargets(env, io, dir);
+      expect(targets.map((target) => target.name)).toEqual(["github", "instabox", "boat", "celesto"]);
+      return targets.filter((target) => target.off?.() !== true);
+    };
+    expect(await on({ TOWERLINE_TARGETS: "" }, "/nowhere")).toEqual([]);
+    expect(await on({ TOWERLINE_TARGETS: " nope " }, "/nowhere")).toEqual([]);
     expect(said).toBe(
       "towerline agent: no target is called `nope` (TOWERLINE_TARGETS, or config.json's targets): left out\n",
     );
@@ -526,10 +532,10 @@ describe("the agent's targets", () => {
     const dir = mkdtempSync(join(tmpdir(), "tl-targets-"));
     try {
       writeFileSync(join(dir, "config.json"), '{"targets": []}');
-      expect(await cloudTargets({}, io, dir)).toEqual([]);
+      expect(await on({}, dir)).toEqual([]);
       writeFileSync(join(dir, "config.json"), '{"targets": ["nope"]}');
       said = "";
-      expect(await cloudTargets({}, io, dir)).toEqual([]);
+      expect(await on({}, dir)).toEqual([]);
       expect(said).toContain("`nope`");
     } finally {
       rmSync(dir, { recursive: true, force: true });

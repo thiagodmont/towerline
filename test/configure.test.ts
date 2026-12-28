@@ -6,6 +6,7 @@ import { type Agent, startAgent } from "../src/agent.ts";
 import type { AgentInfo, Event } from "../src/api.ts";
 import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient, events } from "../src/client.ts";
+import { CloudSettings } from "../src/clouds.ts";
 import { configView } from "../src/configure.ts";
 import type { Target } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
@@ -123,6 +124,7 @@ describe("towerline config", () => {
   it("says them as JSON, with what the agent runs with", async () => {
     agent = startAgent({ dir });
     const { out } = await config("--json");
+    const nothing = { value: null, set: false, running: null };
     expect(JSON.parse(out)).toEqual({
       schema: 1,
       file: paths(dir).config,
@@ -134,6 +136,8 @@ describe("towerline config", () => {
         boat: { value: "CI_BOAT_KEY", set: false, running: null },
         celesto: { value: "CI_CELESTO_KEY", set: false, running: null },
       },
+      most: Object.fromEntries(["github", "instabox", "boat", "celesto"].map((name) => [name, nothing])),
+      size: { instabox: nothing },
       listen: { value: null, set: false, running: null },
       router: { value: null, set: false, running: null },
       upgrade: { value: null, set: false, running: null },
@@ -163,9 +167,13 @@ describe("towerline config", () => {
       expect(err).toContain("usage: towerline config");
     }
     expect((await config("set", "slot", "2")).err).toContain(
-      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, keys.celesto, listen, router, upgrade)",
+      "no setting is called `slot` (slots, targets, keys.instabox, keys.boat, keys.celesto, most.github, most.instabox, most.boat, most.celesto, size.instabox, listen, router, upgrade)",
     );
     expect((await config("set", "slots", "two")).code).toBe(EXIT.usage);
+    expect(await config("set", "most.boat", "many")).toMatchObject({
+      code: EXIT.usage,
+      err: "towerline config: `most.boat` is a whole number, 1 or more\n",
+    });
     const { code, err } = await config("set", "targets", "mars");
     expect(code).toBe(EXIT.error);
     expect(err).toContain("no cloud target is called `mars`");
@@ -336,7 +344,11 @@ describe("towerline config", () => {
   });
 
   it("says when the agent's targets are its environment's, over the file: a restart isn't asked for", async () => {
-    agent = startAgent({ dir, targets: [cloud("boat")], targetsFrom: "TOWERLINE_TARGETS" });
+    agent = startAgent({
+      dir,
+      targets: [cloud("boat")],
+      clouds: new CloudSettings({ TOWERLINE_TARGETS: "boat" }, {}, ""),
+    });
     const { out, err } = await config("set", "targets", "github");
     expect(out).toContain("targets: github; the agent runs with boat, as TOWERLINE_TARGETS said where it started\n");
     expect(err).toBe("");
@@ -418,13 +430,16 @@ describe("the settings' view", () => {
     const sample = JSON.parse(readFileSync(join(import.meta.dir, "..", "docs", "samples", "config.json"), "utf8"));
     writeFileSync(
       paths(dir).config,
-      '{"slots": 3, "targets": ["github", "boat"], "keys": {"boat": "MY_BOAT_KEY"}, "listen": "192.168.1.10:7433"}',
+      '{"slots": 3, "targets": ["github", "boat"], "keys": {"boat": "MY_BOAT_KEY"}, "most": {"github": 5}, "listen": "192.168.1.10:7433"}',
     );
     const info = {
       slots: 3,
-      targets: [{ name: "local", slots: 3 }, { name: "github" }],
+      targets: [
+        { name: "local", slots: 3 },
+        { name: "github", most: 5, room: 5 },
+      ],
       listen: { address: "192.168.1.10:7433" },
-    } as AgentInfo;
+    } as unknown as AgentInfo;
     expect({ ...configView(paths(dir), info), file: sample.file }).toEqual(sample);
   });
 

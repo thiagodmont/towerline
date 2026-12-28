@@ -341,6 +341,7 @@ export function boatTarget({
   files,
   home,
   key,
+  room,
 }: {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
@@ -349,7 +350,7 @@ export function boatTarget({
   files: string;
   home: string;
   key: ProviderKey;
-}): BoatTarget {
+} & Pick<BoxTargetOptions, "room">): BoatTarget {
   const more = () => {
     if (key.value === undefined) return { BOAT_NO_UPDATE: "1" };
     mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -361,5 +362,5 @@ export function boatTarget({
     boatCli(exec, key, () => rmSync(home, { recursive: true, force: true })),
     mirrorCommits(mirrors, git),
   ];
-  return new BoatTarget({ boxes, commits, version, files, key });
+  return new BoatTarget({ boxes, commits, version, files, key, room });
 }
