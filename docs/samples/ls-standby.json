@@ -28,6 +28,7 @@
     "takes": true,
     "paused": false,
     "lent": null,
+    "works": false,
     "is": "ready",
     "since": null,
     "why": null,

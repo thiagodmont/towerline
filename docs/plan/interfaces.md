@@ -187,7 +187,9 @@ that jobs wait meanwhile, and the command that sets one up.
   `standby`). Its items pause it or have it take over again (`towerline
   router pause`, `resume`), and open the dashboard at the Router page. The icon stays as it is: the numbers are of
   jobs, and a standby that is in trouble keeps nothing here from running. Such words are red on the dashboard. That the pushes were
-  handed over (docs/plan/hand-over.md) is said there too; to do it, or take them back, is for the Router page and the command.
+  handed over (docs/plan/hand-over.md) is said there too, and an item takes them back, without asking, as on the Router page (TOW-132). To
+  hand them over is for that page and the command. Where the standby is the router for good (`standby.works`) there is no such item: one
+  click would make another machine the router.
 - **What is said of it is the first that holds**: its starter doesn't answer; it is there, or there and not working; it is paused;
   not ready; it can't start; ready. When its GitHub token isn't enough, or ends within 14 days, that is said too.
 - **What it did while this machine was away has a list of its own** for an hour, or until it stands in again (`back.json`, by the
@@ -198,6 +200,6 @@ that jobs wait meanwhile, and the command that sets one up.
 - **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back, or for as
   long as they are handed over.
 - **On the Router page** its part says whose pushes it hears, and why not the others', what it did last, when its starter
-  answered, and where that is. The box above it, "takes over while this machine is away", does what `pause` and `resume` do: the
-  starter has heard of it by the time the page says so. "Hand over now…" beside its name asks first, and "Take them back" doesn't.
+  answered, and where that is. The box above it, "takes over while this machine is away", does what `pause` and `resume` do, and so do "Pause…", which asks first,
+  and "Resume" beside its name (TOW-132): the starter has heard of it by the time the page says so. "Hand over now…" beside its name asks first, and "Take them back" doesn't.
   The page changes nothing else of it yet (TOW-121 has what will come): setting one up needs a terminal, with keys to type.

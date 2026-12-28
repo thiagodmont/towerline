@@ -148,7 +148,7 @@ describe("towerline router", () => {
     const client = new AgentClient(paths(dir).socket);
     const says = async () => ((await (await client.request("GET", "/v1/agent")).json()) as AgentInfo).standby;
     const ready = { of: ownName({}), on: null, takes: true, paused: false, is: "ready" as const };
-    const rest = { since: null, why: null, short: 0, tokenEnds: null, lent: null, jobs: null };
+    const rest = { since: null, why: null, short: 0, tokenEnds: null, lent: null, works: false, jobs: null };
     await until("the pushes to be its", async () => (await says())?.takes === true);
     expect(await says()).toEqual({ ...ready, ...rest });
     const { url } = (await (await client.request("POST", "/v1/dashboard")).json()) as { url: string };

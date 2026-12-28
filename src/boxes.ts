@@ -55,14 +55,19 @@ export interface Plan {
   boxes?: number;
   /** The sizes there are (`SIZE`), the provider's own first: with none said, there is no choice. */
   sizes?: readonly string[];
+  /** Whether it is a paid one, where that makes a box another. */
+  isPaid?: boolean;
 }
 
 export interface Boxes {
   /** Why boxes can't be made now (no `instabox`, nobody signed in), or nothing when they can. */
   ready(): Promise<string | undefined>;
   plan(): Promise<Plan>;
-  /** Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. Of `size`, if any. */
-  create(name: string, job: string, deleteAfter: string, size?: string): Promise<string>;
+  /**
+   * Makes a box for a job, with none of its user's credentials (`--no-vault --secrets none`): its id. Of `size`, if any. `plan`:
+   * what was said of it last.
+   */
+  create(name: string, job: string, deleteAfter: string, size?: string, plan?: Plan): Promise<string>;
   /** The boxes tagged with a job. */
   tagged(job: string): Promise<string[]>;
   /** A box's job (the one it is tagged with, if any) and state (`running`, `stopped`…), or `null` when there is none. */
@@ -215,7 +220,8 @@ export async function commitInto(
  * the agent's version (checked against the release's checksums), then its steps, as the dispatcher runs them on
  * GitHub's machines. Its values are files beside it, never its words. Its log ends with the result line, and `done`
  * says it ended, however it ended; `pid` is the script's (whether it runs), `pgid` what a cancel stops. `powerOff` is
- * how a box of the provider's is powered off from inside.
+ * how a box of the provider's is powered off from inside. What a provider's boxes need before anything of the commit is
+ * there is beside it (`first.sh`): where that fails, none of it comes there.
  */
 export function jobScript(dir: string, target: string, provider: string, powerOff = "sudo -n poweroff"): string {
   return `#!/bin/bash
@@ -271,6 +277,7 @@ commit=$(cat commit)
 [[ "$version" =~ ^[0-9A-Za-z.+-]+$ ]] || { echo "towerline: not a version: $version"; exit 1; }
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || { echo "towerline: the commit is a full id (40 hex digits): not $commit"; exit 1; }
 echo "towerline: on ${provider}, $(uname -sm), commit $commit"
+[ ! -f first.sh ] || bash first.sh || exit 1
 # The whole history and every branch, as a local checkout has: a job's steps may ask git for them.
 git init -q job &&
   git -C job remote add origin "$(cat repo)" &&
@@ -361,6 +368,8 @@ export interface BoxTargetOptions {
   dir: string;
   /** How its box is powered off from inside, when `sudo poweroff` isn't there. */
   powerOff?: string;
+  /** What its box runs before anything of a job's commit is there: the job doesn't run where this fails, and says why. */
+  first?: string;
   /** Its provider's key, when it can have one from the environment. */
   key?: ProviderKey;
   boxes: Boxes;
@@ -452,6 +461,7 @@ export class BoxTarget implements Target {
   readonly #provider: string;
   readonly #dir: string;
   readonly #powerOff: string | undefined;
+  readonly #first: string | undefined;
   readonly #boxes: Boxes;
   readonly #commits: Commits;
   readonly #version: string;
@@ -501,6 +511,7 @@ export class BoxTarget implements Target {
     systems,
     dir,
     powerOff,
+    first,
     key,
     boxes,
     commits,
@@ -525,6 +536,7 @@ export class BoxTarget implements Target {
     this.systems = [...systems];
     this.#dir = dir;
     this.#powerOff = powerOff;
+    this.#first = first;
     this.#key = key;
     this.#boxes = boxes;
     this.#commits = commits;
@@ -632,6 +644,7 @@ export class BoxTarget implements Target {
       };
       const files: Record<string, string> = {
         "job.sh": jobScript(this.#dir, this.name, this.#provider, this.#powerOff),
+        ...(this.#first === undefined ? {} : { "first.sh": this.#first }),
         "spec.json": JSON.stringify(spec),
         version: this.#version,
         commit: job.commit as string,
@@ -641,7 +654,7 @@ export class BoxTarget implements Target {
       let box: string;
       if (this.#stopped) throw new Error("the agent is stopping");
       try {
-        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, this.size);
+        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, this.size, this.#plan);
       } catch (error) {
         // It may have made one all the same (an answer lost): none is left behind.
         const swept = await this.#sweep(job.id).then(

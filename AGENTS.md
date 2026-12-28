@@ -24,9 +24,10 @@
   `towerline/ci/check`; `menubar/build.sh --check` and `launcher/build.sh --check` as `towerline/checks/menubar`; the
   dashboard's own code (`src/web/app.js`) tested in Chrome (`pnpm check:dashboard`, which `pnpm check` leaves out) as
   `towerline/checks/dashboard`; and the website's typecheck, lint and build (`site/`) as `towerline/site/check`. All but
-  `ci/check` run on the pusher's own machines when GitHub has no room or won't take them. GitHub runs only a workflow's
+  `ci/check` run on the pusher's own machines when GitHub has no room or won't take them, `checks/dashboard` only on one
+  labelled `chrome` (`towerline machines label <name> chrome`). GitHub runs only a workflow's
   jobs (`.towerline/workflows`), never a `run:` one of `towerline.yml`. A pull request from a branch here is
-  ready when all five pass; one from a fork or a bot, which no hook sees, gets the same jobs as the dispatcher's `pull request (…)` checks. Without Towerline 0.20.0 or later, or when it
+  ready when all five pass; one from a fork or a bot, which no hook sees, gets the same jobs as the dispatcher's `pull request (…)` checks. Without Towerline 0.32.0 or later, or when it
   can't queue the set, the hook runs `pnpm check` (and on a Mac the menu bar's check) before the push, and posts
   nothing: the pull request isn't ready until a later push is queued. A tag or a deleted branch has nothing to check.
   Work on a branch and open a pull request.
@@ -34,7 +35,7 @@
   own lockfile (`cd site && pnpm install`, `pnpm dev`, `pnpm check`). Its docs are `site/content/docs`: a change to the
   CLI's behavior updates them in the same pull request, and each target of the cloud has a page there, all in one shape
   (`test/docs.test.ts` says which sections). A new commit of `main` runs the set `main`, which ends with `site/deploy`
-  (wrangler, with the maintainer's Cloudflare sign-in).
+  (wrangler, with the maintainer's Cloudflare sign-in, on a machine of theirs labelled `cloudflare`).
 - Dependabot opens its pull requests weekly (`.github/dependabot.yml`), and once a week an agent handles all that are
   open: nothing starts it by itself, so whoever works here in a week without it does it. Read each update first (its
   release notes, what it now does by default, and what uses it here), then merge it once all its checks are green: the

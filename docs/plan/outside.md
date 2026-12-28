@@ -14,7 +14,8 @@ A stranger's code is root on its box. So whatever any box of that account can re
 used only when **the account itself** has nothing to reach. That is not so of the ones there are, with the key that the user's own jobs have (2026-12-28):
 
 - **Instabox**: on a paid plan every machine of a workspace has the workspace's shared folder, to read and to write, with no access control inside it and no way to leave it out. The template of its CI has none, for want of the
-  program that mounts it: that is no promise. On the **free plan** a workspace has no such folder.
+  program that mounts it: that is no promise. On the **free plan** a workspace has no such folder. Towerline takes it off the
+  boxes of the user's own jobs (docs/plan/boxes.md), which isn't Instabox's promise either: not enough for a stranger's.
 - **Boat, Celesto**: not looked at.
 
 So such a job needs **a workspace of its own**, on the free plan, with a key of its own beside the one of the user's jobs. Towerline asks what plan that key's workspace has (`whoami`) as it is saved, at each check and before

@@ -302,9 +302,10 @@ function arrived(hash) {
       to(from?.replace(/&do=.*/, "")) ??
       // Its machine was removed.
       (from?.startsWith("#/router?machine=") ? view.querySelector("button[data-machines='add']") : null) ??
-      // The pushes were handed over, or the router is another: what undoes it.
+      // The pushes were handed over, the standby was paused, or the router is another: what undoes it.
       (from?.startsWith("#/router?do=")
-        ? (view.querySelector("button[data-machines='take-back']") ?? view.querySelector(".routers a"))
+        ? (view.querySelector("button[data-machines='take-back'], button[data-machines='resume-standby']") ??
+          view.querySelector(".routers a"))
         : null);
     next?.focus({ preventScroll: true });
   }
@@ -515,6 +516,8 @@ view.addEventListener("submit", (event) => {
   else if (event.target.matches("form[data-machines='edit']")) changeMachine(event.target, event.submitter);
   else if (event.target.matches("form[data-machines='number']")) typedNumber(event.target, event.submitter);
   else if (event.target.matches("form[data-machines='lend']")) lend(event.submitter, { lent: true }, "lend-said");
+  else if (event.target.matches("form[data-machines='pause-standby']"))
+    lend(event.submitter, { paused: true }, "lend-said");
   else if (event.target.matches("form[data-machines='route']")) {
     const there = event.target.dataset.to === "there";
     lend(event.submitter, there ? { lent: true, works: true } : { lent: false }, "route-said");
@@ -761,7 +764,7 @@ async function pauseStandby(box) {
 
 /**
  * Hands the new pushes over to this machine's standby, for good when this one is to go on running jobs (`works`), or takes them
- * back: the page says then whose they are. `at`: where it is said why it couldn't.
+ * back; or pauses that one, or resumes it: the page says then how it is. `at`: where it is said why it couldn't.
  */
 async function lend(button, asked, at) {
   const part = button.closest("[data-part]");
@@ -777,20 +780,25 @@ async function lend(button, asked, at) {
   delete part.dataset.saving;
   button.setAttribute("aria-disabled", "false");
   if (done === undefined) keepTried(said, hash);
-  else if (location.hash === hash && hash.startsWith("#/router?do=")) {
+  // What was asked is done, but for a question that waited for the standby to be resumed.
+  else if (asked.paused !== false && location.hash === hash && hash.startsWith("#/router?do=")) {
     location.hash = "/router";
     return;
   }
   await showDropped();
-  // The button is gone, and what hands them over again is in its place.
+  // The button is gone, and what does it again is in its place.
   if (document.activeElement === document.body)
-    view.querySelector("a[href='#/router?do=hand-over']")?.focus({ preventScroll: true });
+    view
+      .querySelector(`a[href='#/router?do=${asked.paused === false ? "pause-standby" : "hand-over"}']`)
+      ?.focus({ preventScroll: true });
 }
 
 view.addEventListener("click", (event) => {
   if (event.target.closest("[data-machines='add']") !== null) addMachine();
   const back = event.target.closest("[data-machines='take-back']");
   if (back !== null) lend(back, { lent: false }, "lend-said");
+  const resumed = event.target.closest("[data-machines='resume-standby']");
+  if (resumed !== null) lend(resumed, { paused: false }, "lend-said");
   // The box of the standby, while the agent is asked for what it said the last time.
   if (event.target.matches("[data-machines='standby'][aria-disabled='true']")) event.preventDefault();
   const copy = event.target.closest("[data-copy]");

@@ -22,6 +22,12 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   the agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's
   own git access, and pushes the commit as a git bundle with its history and the remote's branches
   (`refs/remotes/origin/*`), as a checkout here has them. So a private repository needs nothing more.
+- **Nor has it their shared folder** (TOW-131): on a paid plan Instabox gives every box the workspace's (`/insta_volume`), to read and to
+  write, with no way to leave it out. The box's first script (`first.sh`, `folderOff` in `src/instabox.ts`) takes off the program that
+  mounts it, then the folder, and looks until it stays gone, before anything of the commit is there. Where it can't, the job doesn't run.
+  It never deletes what is in the folder. A box on a paid plan never pauses (`--auto-suspend 0`). So one whose job ended while no agent asks,
+  as its computer sleeps, runs on with the job's log until one does, or until its delete time: some cents, for a folder that stays away. Tried on real boxes (2026-12-28). It isn't Instabox's promise, so code from
+  outside doesn't run there for it (docs/plan/outside.md).
 - **Only a commit on its repository's remote runs there**, as on GitHub: no commit, a dirty tree, or no repository is
   refused, and a run in the foreground needs its commit pushed already; one in the background waits up to 10 minutes
   for it.

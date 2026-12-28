@@ -31,6 +31,13 @@ doesn't ask. What it does: docs/plan/hand-over.md.
 - **One that is refused says why, and the question stays**, through a refresh, also once the page knows that it can't be: it says why
   itself then, for as long as that is so. The keyboard goes to what took the button's place.
 
+## Pausing the standby (TOW-132)
+
+"Pause…" is beside its name too, and asks first (`?do=pause-standby`): what waits meanwhile, and that pushes handed over come back. "Resume" takes its
+place, and doesn't ask. Both do what the box under who routes does, which stays. It is for whoever looks for all of the standby in one
+place: set it up, hand over, pause, remove. Neither is there where the standby routes for good, nor while it is removed or changed over, as it
+rests for that. "Resume" leaves a question that is open as it is: "Hand over now?" says itself that the standby is to be resumed first.
+
 ## Choosing who routes (TOW-120)
 
 With a standby there are two that can route, a card each: this machine and the standby, by their names. The card that isn't chosen leads to
@@ -70,8 +77,7 @@ standby's part has its log and "Remove…", and under it are its keys. What each
 - **"This month" says for how long it stood in**, and the last month beside it (TOW-130): the starter counts it, by UTC's calendar, from when a
   standby begins until it gave back what it did. What it costs isn't said, as in the mockup: that is of each person's account (the owner,
   2026-12-28). The minutes in which Cloudflare prepares one after an upgrade aren't in it. One with an older starter says nothing.
-- **Not as in the mockup**: "Pause" is the box
-  under who routes. The account's plan isn't said, as it isn't known.
+- **Not as in the mockup**: the account's plan isn't said, as it isn't known.
 - **What was sent isn't what would be now** once Towerline was upgraded, or GitHub's machines were turned on: the page says so, with the
   button that sends it again.
 
