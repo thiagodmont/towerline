@@ -67,6 +67,22 @@ describe("towerline router", () => {
       });
   });
 
+  it("has this machine's projects on the dashboard's Router page with no standby too", async () => {
+    // A project that watches no branch: its pushes' jobs come here all the same.
+    const [root, checkout] = [join(dir, "web"), join(paths(dir).checkouts, "web-0123456789")];
+    for (const folder of [root, checkout]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(checkout, REPOSITORY_FILE), JSON.stringify({ project: "web", root }));
+    starts();
+    const { url } = (await (await new AgentClient(paths(dir).socket).request("POST", "/v1/dashboard")).json()) as {
+      url: string;
+    };
+    const { origin, hash } = new URL(url);
+    const headers = { authorization: `Bearer ${hash.slice("#key=".length)}` };
+    const page = await (await fetch(`${origin}/api/router`, { headers })).text();
+    expect(page).toContain("<h3>Projects</h3><ul><li><span>web</span></li></ul>");
+    expect(page).toContain("Nothing takes over while it is away");
+  });
+
   it("says how the standby is, once its starter was heard", async () => {
     setUp();
     told.answers = [{ prepared: { version: "9.9.9", sent: "4be01c77d2f9" } }];
@@ -105,7 +121,7 @@ describe("towerline router", () => {
     expect(await pause(true)).toEqual([200, "{}"]);
     expect(await says()).toEqual({ ...ready, ...rest, paused: true, is: "paused" });
     expect(told.beats.at(-1)?.stand).toBe(false);
-    const page = await (await fetch(`${origin}/api/machines`, { headers: { authorization } })).text();
+    const page = await (await fetch(`${origin}/api/router`, { headers: { authorization } })).text();
     expect(page).toContain("<b>Paused.</b>");
     expect(await pause(false)).toEqual([200, "{}"]);
     expect((await says())?.is).toBe("ready");

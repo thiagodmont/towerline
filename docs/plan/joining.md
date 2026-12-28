@@ -65,7 +65,7 @@ none of the addresses they know, must find it again, and it must listen at the n
 `towerline join mac` needs no code, and a name proves nothing: anyone on the network may answer to it. So two people's
 answers do (decided by the user on 2026-12-21: the new machine's number is typed on the router, rather than a yes there).
 
-1. `towerline machines add` waits at a terminal, or the dashboard's Machines page while it is seen. Only then may a
+1. `towerline machines add` waits at a terminal, or the dashboard's Router page while it is seen. Only then may a
    machine ask by name, and the router be found by it. Without a terminal, with `--may-push`, once the command ends (5
    seconds after it is last heard), or its code is over, the paths are ones there aren't. One wait at a time: the last
    add asked for takes it, and the one before says it ended.

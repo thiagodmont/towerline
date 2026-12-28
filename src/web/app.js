@@ -15,13 +15,15 @@ const PAGES = {
   "/queue": "queue",
   "/performance": "performance",
   "/signals": "signals",
-  "/machines": "machines",
+  "/router": "router",
+  // What the page was called until 0.33.0: an address that is kept leads there still.
+  "/machines": "router",
   "/settings": "settings",
 };
 const LOG_MS = 1000;
 /** The most of a log that one answer has (`LOG_CHUNK`). */
 const LOG_PART = 256 * 1024;
-/** How often the Machines page asks while it waits for a machine: the wait by name stays open only while it asks. */
+/** How often the Router page asks while it waits for a machine: the wait by name stays open only while it asks. */
 const JOIN_MS = 1000;
 
 const view = document.getElementById("view");
@@ -207,7 +209,7 @@ async function show(force = false) {
     unanswered();
   }
   follow(run === null ? null : api);
-  refresh = setTimeout(show, page === "machines" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
+  refresh = setTimeout(show, page === "router" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
 }
 
 /** Words alone in the view: there is no page to show. */
@@ -438,6 +440,7 @@ function filter(form) {
 view.addEventListener("change", (event) => {
   // A field taken away with its page, while it has the focus, says it changed: that asks for nothing.
   if (replacing) return;
+  if (event.target.matches("[data-machines='standby']")) pauseStandby(event.target);
   const form = event.target.closest("form[data-route]");
   if (form !== null) filter(form);
   const choice = event.target.closest(".pick")?.closest("form");
@@ -464,7 +467,7 @@ view.addEventListener("keydown", (event) => {
 /** The code of the machine being added: only the page that asked has it, for as long as it is open. */
 let joinCode;
 
-/** Puts the code in its place on the Machines page, when this page has it, and says what the last change left to say. */
+/** Puts the code in its place on the Router page, when this page has it, and says what the last change left to say. */
 function showCode() {
   const said = document.getElementById("machines-said");
   if (said !== null && toSay !== "") {
@@ -513,7 +516,7 @@ async function addMachine() {
   const added = await change("add", {}, document.getElementById("machines-said"));
   if (added === undefined) return;
   joinCode = { id: added.id, code: added.code, listening: added.listening };
-  location.hash = `/machines?join=${added.id}`;
+  location.hash = `/router?join=${added.id}`;
 }
 
 /** What a machine may run, as it is chosen in this form: null for every project, else the repositories ticked. */
@@ -561,7 +564,7 @@ async function limitAdding(form) {
 /** The labels typed in this form, with a space between them, or a comma as the list shows them. */
 const typedLabels = (form) => form.elements.labels.value.split(/[\s,]+/).filter((label) => label !== "");
 
-/** Sends what a form of the Machines page asks: a number typed, or refused; a limit; labels; a name; a machine removed. */
+/** Sends what a form of the Router page asks: a number typed, or refused; a limit; labels; a name; a machine removed. */
 async function changeMachines(form, submitter) {
   if (form.dataset.saving === "1") return;
   form.dataset.saving = "1";
@@ -600,7 +603,7 @@ async function changeMachines(form, submitter) {
     toSay = (done.waiting ?? [])
       .map((job) => `${job.project} › ${job.name} waits, and can run nowhere now: \`towerline cancel ${job.id}\`. `)
       .join("");
-    location.hash = "/machines";
+    location.hash = "/router";
   } finally {
     delete form.dataset.saving;
     // A refresh asked for meanwhile was dropped: the page asks again, or a wait by name would end unseen.
@@ -608,15 +611,14 @@ async function changeMachines(form, submitter) {
   }
 }
 
-/** Pauses this machine's standby, or has it take over again: the page says then how it is. */
-async function pauseStandby(button) {
-  if (button.getAttribute("aria-disabled") === "true") return;
-  button.setAttribute("aria-disabled", "true");
-  const said = button.closest(".standby").querySelector(".said");
+/** Has this machine's standby take over, or pauses it, as its box was ticked: the page says then how it is. */
+async function pauseStandby(box) {
+  box.setAttribute("aria-disabled", "true");
+  const said = document.getElementById("standby-said");
   said.replaceChildren();
   said.classList.remove("refused");
-  await change("standby", { paused: button.dataset.paused === "true" }, said);
-  button.setAttribute("aria-disabled", "false");
+  if ((await change("standby", { paused: !box.checked }, said)) === undefined) box.checked = !box.checked;
+  box.setAttribute("aria-disabled", "false");
   // What was asked for meanwhile was dropped: a refresh, or the page that the reader went to. The one that is in place stays as
   // it is, with what is being typed there.
   await show(location.hash !== placed);
@@ -624,8 +626,8 @@ async function pauseStandby(button) {
 
 view.addEventListener("click", (event) => {
   if (event.target.closest("[data-machines='add']") !== null) addMachine();
-  const standby = event.target.closest("[data-machines='standby']");
-  if (standby !== null) pauseStandby(standby);
+  // The box of the standby, while the agent is asked for what it said the last time.
+  if (event.target.matches("[data-machines='standby'][aria-disabled='true']")) event.preventDefault();
   const copy = event.target.closest("[data-copy]");
   if (copy === null || joinCode === undefined) return;
   navigator.clipboard.writeText(`towerline join ${joinCode.code}`).then(

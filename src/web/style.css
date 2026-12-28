@@ -639,17 +639,9 @@ button.more {
   margin-top: 12px;
 }
 
-/* This machine's standby: how it is, that it has the pushes now, and what it did while this machine was away. */
+/* This machine's standby: that it has the pushes now, and what it did while this machine was away. */
 .standby {
   margin: 26px 0 40px;
-}
-
-.standby .head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  align-items: center;
-  justify-content: space-between;
 }
 
 .standby h2 span {
@@ -658,28 +650,6 @@ button.more {
   font-weight: 500;
   color: var(--quiet);
   letter-spacing: 0;
-}
-
-.standby .is {
-  max-width: 62ch;
-  margin-top: 6px;
-}
-
-.standby dl {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 18px;
-  margin-top: 14px;
-  font-size: 15px;
-}
-
-.standby dt {
-  color: var(--quiet);
-}
-
-.standby dd {
-  grid-column: 2;
-  overflow-wrap: anywhere;
 }
 
 .strip {
@@ -1401,7 +1371,6 @@ details ul {
   background: var(--ink);
 }
 
-.standby .b[aria-disabled="true"],
 .setting .save[aria-disabled="true"] {
   border-color: var(--quiet);
   color: var(--quiet);
@@ -1566,6 +1535,279 @@ details ul {
   text-underline-offset: 0.2em;
   background: none;
   cursor: pointer;
+}
+
+/*
+ * Who routes, as the line it is: from the projects through the router's station to each place that jobs can go to, and by a
+ * dotted line to its standby. The line comes in at 70 px, and each branch leaves it below the last.
+ */
+.map {
+  display: grid;
+  grid-template-columns: minmax(140px, 210px) 300px minmax(0, 1fr);
+  margin: 26px 0 44px;
+}
+
+.map.bare {
+  grid-template-columns: 300px minmax(0, 1fr);
+}
+
+.of {
+  padding-top: 26px;
+}
+
+.of h3 {
+  height: 22px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--quiet);
+}
+
+.of ul {
+  position: relative;
+}
+
+.of li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  height: 44px;
+  margin-right: 54px;
+  font-weight: 600;
+}
+
+.of li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.of li::after {
+  flex: 1 0 16px;
+  height: 8px;
+  background: var(--ink);
+  content: "";
+}
+
+.of ul::before,
+.of ul::after,
+.who::before,
+.to::before {
+  position: absolute;
+  background: var(--ink);
+  content: "";
+}
+
+.of ul::before {
+  top: 18px;
+  right: 54px;
+  bottom: 18px;
+  width: 8px;
+}
+
+.of ul::after {
+  top: 18px;
+  right: 0;
+  width: 54px;
+  height: 8px;
+}
+
+.who {
+  position: relative;
+  min-height: 160px;
+}
+
+.who:has(.by) {
+  min-height: 270px;
+}
+
+.who::before {
+  top: 66px;
+  right: 0;
+  left: 0;
+  height: 8px;
+}
+
+.bare .who::before {
+  left: 120px;
+}
+
+.hub {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 240px;
+  text-align: center;
+}
+
+.hub b {
+  display: block;
+  overflow: hidden;
+  font-size: 20px;
+  font-weight: 850;
+  text-overflow: ellipsis;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+.hub > span {
+  display: block;
+  margin-top: 74px;
+  font-size: 14px;
+  color: var(--quiet);
+}
+
+.hub::before {
+  position: absolute;
+  top: 46px;
+  left: 96px;
+  width: 48px;
+  height: 48px;
+  border: 7px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  content: "";
+}
+
+.hub.routes::before {
+  background: var(--signal);
+}
+
+/* With a standby below it, its words are beside the dotted line. */
+.hub:has(+ .by) > span {
+  width: 108px;
+  text-align: right;
+}
+
+.hub.by {
+  top: 204px;
+  padding-left: 48px;
+  left: 102px;
+  width: 190px;
+  text-align: left;
+}
+
+.hub.by b {
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.hub.by > span {
+  margin-top: 0;
+  line-height: 1.35;
+}
+
+.hub.by::before {
+  top: 0;
+  left: 0;
+  width: 36px;
+  height: 36px;
+  border-width: 5px;
+}
+
+.hub.by:not(.routes)::before {
+  border-color: var(--quiet);
+}
+
+.hub.by::after {
+  position: absolute;
+  top: -106px;
+  left: 15px;
+  height: 104px;
+  border-left: 6px dotted var(--quiet);
+  content: "";
+}
+
+.to {
+  position: relative;
+  align-self: start;
+  padding-top: 12px;
+}
+
+.to::before {
+  top: 66px;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+}
+
+.to li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 0 16px;
+  align-items: end;
+  min-height: 62px;
+  padding: 12px 0 5px 22px;
+  border-bottom: 8px solid var(--c);
+  overflow-wrap: anywhere;
+}
+
+.to li.none {
+  border-bottom-style: dotted;
+}
+
+.to b {
+  font-weight: 700;
+}
+
+/* A part of the page: who routes, the standby, the machines, the clouds. Its own words: not the forms of the machines. */
+.routing {
+  margin: 0 0 40px;
+  padding-top: 16px;
+  border-top: 3px solid var(--ink);
+}
+
+.routing > p:not(.said, .in-terminal),
+.standby > dl,
+[data-part="who"] > p,
+[data-part="clouds"] > p {
+  max-width: 90ch;
+  margin-top: 8px;
+}
+
+.routing > .in-terminal {
+  max-width: 90ch;
+  margin-top: 16px;
+}
+
+[data-part="list"] > .scroll,
+[data-part="clouds"] > .scroll {
+  margin-top: 8px;
+}
+
+[data-part="who"] .turn {
+  margin-top: 6px;
+}
+
+[data-part="who"] .quiet {
+  font-weight: 400;
+}
+
+[data-part="who"] input {
+  flex: none;
+}
+
+[data-part="who"] input[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.standby > dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+}
+
+.standby > dl > dt {
+  color: var(--quiet);
+}
+
+.standby > dl > dd {
+  grid-column: 2;
+  overflow-wrap: anywhere;
+}
+
+.clouds td {
+  height: 54px;
+  vertical-align: middle;
 }
 
 .machines td {
@@ -1879,15 +2121,96 @@ fieldset {
     justify-self: start;
   }
   .away li,
-  .standby dl {
+  .standby > dl {
     grid-template-columns: minmax(0, 1fr);
   }
-  .standby dl {
+  .standby > dl {
     gap: 2px;
   }
-  .standby dd {
+  .standby > dl > dd {
     grid-column: 1;
     margin-bottom: 8px;
+  }
+  /* The line goes down the page, on the left: the projects, the stations, then the branches. */
+  .map,
+  .map.bare {
+    position: relative;
+    display: block;
+  }
+  .map::before {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 14px;
+    width: 8px;
+    background: var(--ink);
+    content: "";
+  }
+  .map.bare::before {
+    top: 20px;
+  }
+  .of {
+    padding: 0 0 18px 48px;
+  }
+  .of li {
+    display: inline;
+    margin: 0 10px 0 0;
+  }
+  .of li span {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .of li::after,
+  .of ul::before,
+  .of ul::after,
+  .who::before,
+  .bare .who::before,
+  .to::before,
+  .hub.by::after {
+    content: none;
+  }
+  .who,
+  .who:has(.by) {
+    min-height: 0;
+  }
+  .hub,
+  .hub.by {
+    position: relative;
+    top: 0;
+    left: 0;
+    width: auto;
+    min-height: 36px;
+    margin-bottom: 14px;
+    padding-left: 48px;
+    text-align: left;
+  }
+  .hub > span,
+  .hub:has(+ .by) > span {
+    width: auto;
+    margin-top: 0;
+    text-align: left;
+  }
+  .hub::before {
+    top: 2px;
+    left: 0;
+    width: 36px;
+    height: 36px;
+    border-width: 6px;
+  }
+  .hub.by {
+    padding-left: 84px;
+  }
+  .hub.by::before {
+    left: 48px;
+    width: 26px;
+    height: 26px;
+  }
+  .to {
+    margin-left: 14px;
+    padding-top: 0;
+  }
+  .to li {
+    padding-left: 34px;
   }
   .wrap {
     padding: 0 20px;
@@ -1995,6 +2318,51 @@ fieldset {
   }
   .machines tr.choose td {
     padding: 14px 12px;
+  }
+  /* A cloud too: its name and what is in use, how it is, how much it takes and where its key is. */
+  .clouds,
+  .clouds tbody {
+    display: block;
+  }
+  .clouds {
+    border-top: 3px solid var(--ink);
+  }
+  .clouds thead {
+    display: none;
+  }
+  .clouds tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .clouds td {
+    grid-column: 1 / -1;
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .clouds td.none {
+    display: none;
+  }
+  .clouds td:nth-child(1) {
+    grid-column: 1;
+  }
+  .clouds td:nth-child(3) {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .clouds td:nth-child(3)::after {
+    content: " in use";
+  }
+  .clouds td:nth-child(4)::before {
+    content: "At most: ";
+    color: var(--quiet);
+  }
+  .clouds td:nth-child(5)::before {
+    content: "Key: ";
+    color: var(--quiet);
   }
   .pick .list {
     margin-left: 0;

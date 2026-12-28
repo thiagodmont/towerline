@@ -83,7 +83,7 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   sideways but a table of numbers. The policy allows no inline style, so a share is an SVG's, and a colour a class.
 - **Tested in a browser** (TOW-84): its script is run by no other test, and one of its pages lets a machine in. A check of its
   own (`pnpm check:dashboard`, `checks/dashboard`) uses it as a person does, against agents of its own: once with the
-  pointer and once with the keyboard alone. It is apart from `pnpm check`, which runs on machines without a browser, and
+  pointer and once with the keyboard alone. What a page's scripts throw, or its policy keeps out, fails it. It is apart from `pnpm check`, which runs on machines without a browser, and
   one without Chrome fails it, saying that it didn't run. The browser is driven by Bun itself (`Bun.WebView`), so no
   package is added, as Playwright or Puppeteer would be. It is the Chrome that is installed, always one started for the tests, with
   a profile that goes with it. WebKit, which a Mac has without installing anything, runs all of it but the keyboard: Tab
@@ -127,14 +127,21 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
 - **Signals**: `signals` as a page: each that shows, with its jobs (each leading to its runs on the dashboard, with the
   runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
   didn't.
-- **Machines**: `towerline machines` as a page: every machine that shares this queue, the router first. On a router it
-  adds one (TOW-49): the code to run there, which only the page that asked for it has, in its memory (never kept, nor in
-  an address); while the page is seen it asks every second, which keeps the wait by name open, and shows a machine that
-  asks: what it calls itself, its system and address, and a field for the number it shows. The page never has that
-  number before it is typed: the agent says it once it was right, with the ✓, so the yes on the new machine can be
-  checked against it. Never a machine that may push: that takes a terminal. It renames and removes them in their row,
-  removing once asked again, and has what each may run and its labels chosen under it (`docs/plan/labels.md`). A runner's page
-  changes nothing.
+- **Router** (Machines until 0.33.0, whose address and name still lead there; TOW-122, as in the mockup the owner said yes to):
+  who says where each job goes, and all that it can go to. First a picture of it, whose words are all text: the projects, the
+  router's station, its standby's beside it (yellow is the one that has the pushes), and a line for each machine and cloud,
+  dotted while it gets no job. Then who routes, with a box to have the standby take over or not; the standby (› The standby);
+  the machines; and the clouds: how each is, how many of its jobs run, and the variable its key is in. A runner's page has its
+  router and itself: which others that one has isn't known there. When `config.json` can't be read, only the clouds say so.
+  - **On a router it adds machines** (TOW-49): the code to run there, which only the page that asked for it has, in its memory
+    (never kept, nor in an address); while the page is seen it asks every second, which keeps the wait by name open, and shows
+    a machine that asks: what it calls itself, its system and address, and a field for the number it shows. The page never has
+    that number before it is typed: the agent says it once it was right, with the ✓, so the yes on the new machine can be
+    checked against it. Never a machine that may push: that takes a terminal.
+  - **It renames and removes them** in their row, removing once asked again, and has what each may run and its labels chosen
+    under it (`docs/plan/labels.md`). A runner's page changes nothing.
+  - **Each part is put in place alone** at a refresh, so what is being typed in one stays: every part is there whatever it has
+    to say. Its one link to another site, the standby's guide, opens a tab of its own: a join's code is in this one's memory.
 - **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
   the variable each provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its
   own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
@@ -186,11 +193,12 @@ job, its log and a cancel. What it shows and what its items do are the CLI's.
 ## The standby
 
 This machine's standby ([standby](standby.md)) in the menu bar and on the dashboard (TOW-106; the owner said yes to a mockup). It
-is there only on a machine that has one set up. Who has none is shown nothing about it.
+is there only on a machine that has one set up. Who has none is shown nothing about it, but on the Router page: that one says
+that jobs wait meanwhile, and the command that sets one up.
 
 - **Whose the pushes are is one line** of the menu, above the targets: "Your pushes: this Mac" or "the standby", and under it how
   the standby is (`agent.standby`, which `ls --json` has as `standby`). Its items pause it or have it take over again (`towerline
-  router pause`, `resume`), and open the dashboard at its part of the Machines page. The icon stays as it is: the numbers are of
+  router pause`, `resume`), and open the dashboard at the Router page. The icon stays as it is: the numbers are of
   jobs, and a standby that is in trouble keeps nothing here from running. Such words are red on the dashboard.
 - **What is said of it is the first that holds**: its starter doesn't answer; it is there, or there and not working; it is paused;
   not ready; it can't start; ready. When its GitHub token isn't enough, or ends within 14 days, that is said too.
@@ -200,6 +208,7 @@ is there only on a machine that has one set up. Who has none is shown nothing ab
   any other job. One that only waited there, for this machine or until a newer run replaced it, did nothing: it isn't in this list
   but in that one. `ls --json` alone asks for it (`/v1/jobs?back=1`), so nothing else reads the file.
 - **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back.
-- **On the Machines page** its part says whose pushes it hears, and why not the others', when its starter answered, and where that
-  is. Pause does what the command does: the starter has heard of it by the time the page says so. The page changes nothing else of
-  it: setting one up needs a terminal, with keys to type.
+- **On the Router page** its part says whose pushes it hears, and why not the others', what it did last, when its starter
+  answered, and where that is. The box above it, "takes over while this Mac is away", does what `pause` and `resume` do: the
+  starter has heard of it by the time the page says so. The page changes nothing else of it yet (TOW-121 has what will come):
+  setting one up needs a terminal, with keys to type.

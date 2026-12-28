@@ -333,7 +333,7 @@ towerline signals --project web
 
 ## dashboard
 
-Opens the dashboard in the browser: what runs, a run's log and timeline, the queue over a stretch, performance, the signals, your machines and this machine's settings. Its address, with its key after `#`, goes to stdout. Since 0.7.0.
+Opens the dashboard in the browser: what runs, a run's log and timeline, the queue over a stretch, performance, the signals, who sends your jobs where, and this machine's settings. Its address, with its key after `#`, goes to stdout. Since 0.7.0.
 
 ```sh
 towerline dashboard [page] [--no-open] [--no-start]
@@ -341,7 +341,7 @@ towerline dashboard [page] [--no-open] [--no-start]
 
 | Argument or flag | What it does | Default |
 | ---------------- | ------------ | ------- |
-| `page` | The page to open: `runs`, `queue`, `performance`, `signals`, `machines` or `settings`. Since 0.32.0. | `runs` |
+| `page` | The page to open: `runs`, `queue`, `performance`, `signals`, `router` or `settings`. Since 0.32.0. Before 0.33.0 `router` was `machines`, which still opens it. | `runs` |
 | `--no-open` | Print the address only; don't open the browser. | Off |
 | `--no-start` | Don't start an agent; exit 1 when none runs. | Off (it starts one) |
 

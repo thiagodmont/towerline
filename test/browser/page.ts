@@ -30,6 +30,8 @@ export async function startBrowser(): Promise<void> {
 const TELL = `
   addEventListener("error", (event) => console.error(event.message));
   addEventListener("unhandledrejection", (event) => console.error(String(event.reason)));
+  // What the page's policy kept from it: a style in an attribute would be gone with no other word.
+  addEventListener("securitypolicyviolation", (e) => console.error("not allowed: " + e.violatedDirective + " " + e.blockedURI + " " + e.sample));
 `;
 
 const quote = (text: string) => JSON.stringify(text);

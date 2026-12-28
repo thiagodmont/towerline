@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { changeConfig, Stranded } from "../src/config.ts";
-import { configView } from "../src/configure.ts";
+import { type ConfigView, configView } from "../src/configure.ts";
 import {
   Access,
   type DashboardSource,
@@ -112,8 +112,10 @@ describe("the dashboard's server", () => {
       expect(dashboard.url()).toBe(`http://127.0.0.1:${dashboard.port}/#key=${KEY}`);
       expect(dashboard.open()).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${dashboard.port}/#ticket=[0-9a-f]{64}$`));
       // At one of its pages, and never with anything else that is asked for.
-      expect(dashboard.url("machines")).toEndWith(`/#key=${KEY}&page=machines`);
-      expect(dashboard.open("machines")).toMatch(/#ticket=[0-9a-f]{64}&page=machines$/);
+      expect(dashboard.url("router")).toEndWith(`/#key=${KEY}&page=router`);
+      expect(dashboard.open("router")).toMatch(/#ticket=[0-9a-f]{64}&page=router$/);
+      // What it was called until 0.33.0.
+      expect(dashboard.url("machines")).toBe(dashboard.url("router"));
       expect(dashboard.url("x&key=1")).toEndWith(`/#key=${KEY}`);
       const res = await fetch(`http://127.0.0.1:${dashboard.port}/api/runs`, {
         headers: { authorization: `Bearer ${KEY}` },
@@ -376,10 +378,20 @@ describe("the dashboard's server", () => {
         ["pauseStandby", false],
       ]);
       const page = async (more: Partial<DashboardSource>) =>
-        (await serve(ask("/api/machines"), { ...of(), ...more }, ACCESS, PORT)).text();
-      expect(await page({})).not.toContain("Standby");
-      expect(await page({ router: async () => ({ ...routed, standby: null }) })).not.toContain("Standby");
-      expect(await page({ router: async () => routed })).toContain('data-machines="standby" data-paused="true">Pause<');
+        (await serve(ask("/api/router"), { ...of(), ...more }, ACCESS, PORT)).text();
+      const box = '<input type="checkbox" data-machines="standby"';
+      expect(await page({})).not.toContain(box);
+      expect(await page({ router: async () => ({ ...routed, standby: null }) })).not.toContain(box);
+      expect(await page({ router: async () => routed })).toContain(`${box} checked>`);
+      // What it did last, by the clock; and the clouds, or why their settings can't be read.
+      expect(await page({ router: async () => routed, back: () => back })).toContain("<dt>Stood in last</dt>");
+      const config = { targets: { value: ["instabox"], set: true, running: null }, targetsOver: null } as ConfigView;
+      const targets = [{ name: "instabox", room: 12 }];
+      expect(await page({ settings: () => ({ config, targets }) })).toContain("<b>Instabox</b></td><td>Ready</td>");
+      const settings = () => {
+        throw new Error("`config.json` is no JSON");
+      };
+      expect(await page({ settings })).toContain('<p class="bad"><code>config.json</code> is no JSON.</p>');
     });
 
     it("are limited to the projects given, or to none with null, and never by what is left out", async () => {
@@ -435,13 +447,11 @@ describe("the dashboard's server", () => {
     it("show the labels of each, written in its row, and which waiting jobs need them", async () => {
       const page = async (query = "", machines = sample, changeMachines: MachineChanges | undefined = changes()) => {
         const its = { ...source(), machines: () => machines, ...(changeMachines && { changeMachines }) };
-        return (await serve(ask(`/api/machines?${query}`), its, ACCESS, PORT)).text();
+        return (await serve(ask(`/api/router?${query}`), its, ACCESS, PORT)).text();
       };
       const list = await page();
       expect(list).toContain('aria-label="Labels of mac: chrome, cloudflare">chrome, cloudflare</a></td>');
-      expect(list).toContain(
-        '<a class="act none" href="#/machines?label=phone" aria-label="Labels of phone: none">None',
-      );
+      expect(list).toContain('<a class="act none" href="#/router?label=phone" aria-label="Labels of phone: none">None');
       expect(calls).toEqual([]);
       // This machine too: it is asked about as no other's name.
       needing = [
@@ -481,7 +491,7 @@ describe("the dashboard's server", () => {
     it("offer no repository by the path from its folder that its old jobs have", async () => {
       const limited = (m: MachineView) => ({ ...m, projects: ["../web.git", "/src/web.git"] });
       const machines = { ...sample, machines: sample.machines.map(limited) };
-      const served = await serve(ask("/api/machines?limit=phone"), { ...of(), machines: () => machines }, ACCESS, PORT);
+      const served = await serve(ask("/api/router?limit=phone"), { ...of(), machines: () => machines }, ACCESS, PORT);
       const page = await served.text();
       expect(page).toContain('value="/src/web.git" checked>');
       expect(page).not.toContain('value="../web.git"');
@@ -489,7 +499,7 @@ describe("the dashboard's server", () => {
 
     it("show what one may run in its row, chosen from the repositories jobs ran of here", async () => {
       const page = async (query: string, machines = sample) =>
-        (await serve(ask(`/api/machines?${query}`), { ...of(), machines: () => machines }, ACCESS, PORT)).text();
+        (await serve(ask(`/api/router?${query}`), { ...of(), machines: () => machines }, ACCESS, PORT)).text();
       const phone = await page("limit=phone");
       expect(phone).toContain('<form data-part="list" data-machines="limit" data-from="phone">');
       expect(phone).toContain("<legend>What may phone run?</legend>");
@@ -522,7 +532,7 @@ describe("the dashboard's server", () => {
     });
 
     it("show the one being added as its add goes, asked for again and again while it waits", async () => {
-      const page = async (query: string) => (await serve(ask(`/api/machines?${query}`), of(), ACCESS, PORT)).text();
+      const page = async (query: string) => (await serve(ask(`/api/router?${query}`), of(), ACCESS, PORT)).text();
       const waiting = await page(`join=${ID}`);
       expect(calls).toEqual([["joining", ID]]);
       expect(waiting).toContain(`id="join-code" data-id="${ID}"`);
@@ -583,7 +593,7 @@ describe("the dashboard's server", () => {
 
     it("show one being renamed or removed in its row, and only where it can be", async () => {
       const page = async (query: string, from = of()) =>
-        (await serve(ask(`/api/machines?${query}`), from, ACCESS, PORT)).text();
+        (await serve(ask(`/api/router?${query}`), from, ACCESS, PORT)).text();
       const renaming = await page("rename=phone");
       expect(renaming).toContain('<form data-part="list" data-machines="rename" data-from="phone">');
       expect(renaming).toContain('<input name="name" value="phone" aria-label="New name for phone"');

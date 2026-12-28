@@ -5,7 +5,7 @@ import type { FullAt } from "./api.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
 import { AgentClient, ensureAgent, unansweringText } from "./client.ts";
-import { LOG_CHUNK, PAGES } from "./dashboard.ts";
+import { LOG_CHUNK, PAGES, pageNamed } from "./dashboard.ts";
 import { filesOf, keptOf, listFiles } from "./files.ts";
 import {
   HISTORY_STATES,
@@ -587,7 +587,7 @@ export function parseReport(name: ReportName, args: readonly string[]): ReportOp
  */
 export async function dashboard(args: readonly string[], io: Io, sys: System): Promise<number> {
   const [page, ...rest] = args.filter((arg) => arg !== "--no-open" && arg !== "--no-start");
-  const unknown = page === undefined || PAGES.includes(page) ? rest[0] : page;
+  const unknown = page === undefined || pageNamed(page) !== undefined ? rest[0] : page;
   if (unknown !== undefined) {
     const what = unknown.startsWith("-") ? "option" : "page";
     const usage = `towerline dashboard [${PAGES.join("|")}] [--no-open] [--no-start]`;
@@ -606,7 +606,9 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
         return EXIT.error;
       }
     }
-    const res = await client.request("POST", "/v1/dashboard", { page }, AbortSignal.timeout(10_000));
+    // By the name that an agent from before 0.33.0 has for it too: that one opens at the runs for a name it doesn't know.
+    const at = page === "router" ? "machines" : page;
+    const res = await client.request("POST", "/v1/dashboard", { page: at }, AbortSignal.timeout(10_000));
     if (res.status === 404) {
       const version = (await client.info())?.version ?? "an older one";
       io.err(
