@@ -57,6 +57,7 @@ import {
   isPushed,
   madeFor,
   type Options,
+  onAgain,
   projectOf,
   RUN_EXIT,
   runHere,
@@ -677,7 +678,9 @@ export async function jobPlan(
     const targets = targetsOf(options, routing);
     if (runsCommand({ ...routing, targets, container: containerOf(options, routing, sys) })) return undefined;
     const said =
-      options.on === undefined ? `its targets in ${SETTINGS_FILE} are ${targets.join(", ")}` : `--on ${options.on}`;
+      options.on === undefined
+        ? `its targets in ${SETTINGS_FILE} are ${targets.join(", ")}`
+        : `--on ${options.onMachine ?? options.on}`;
     return {
       why: `${job} doesn't run on this machine (${said}): \`towerline run\` runs a command here, or on another of your machines when it says \`runs-on\` or \`labels\` (\`--on ${HERE}\` runs it here this once)`,
       code: 2,
@@ -2013,9 +2016,9 @@ async function runEntry(
 }
 
 /** What a run says of its jobs this once, over their settings: kept, for when one is run again. */
-function once({ on, container, weight, locks }: Options): Omit<Again, "job" | "entry" | "folder"> {
+function once({ container, weight, locks, ...options }: Options): Omit<Again, "job" | "entry" | "folder"> {
   return {
-    ...(on === undefined ? {} : { on }),
+    ...onAgain(options),
     ...(container === undefined ? {} : { container }),
     ...(weight === undefined ? {} : { weight }),
     ...(locks === undefined ? {} : { locks }),
@@ -2283,14 +2286,15 @@ export async function misplacement(
 /** An agent's targets for the jobs of this folder's repository, or the run's: other machines may run only some. */
 async function targetsHereFor(
   info: AgentInfo,
-  options: Pick<Options, "commit" | "branch" | "repo" | "pr">,
+  options: Pick<Options, "commit" | "branch" | "repo" | "pr" | "onMachine">,
   dir: string,
   sys: System,
 ): Promise<KnownTarget[]> {
   const all = info.targets ?? [{ name: LOCAL, slots: info.slots }];
   if (!othersRun(all)) return all;
   const { repo } = await madeFor(options, sys);
-  return (repo === undefined ? undefined : await new AgentClient(paths(dir).socket).targetsFor(repo)) ?? all;
+  const client = new AgentClient(paths(dir).socket);
+  return (repo === undefined ? undefined : await client.targetsFor(repo, options.onMachine)) ?? all;
 }
 
 /**

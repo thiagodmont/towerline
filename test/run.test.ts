@@ -534,6 +534,25 @@ describe("towerline run", () => {
     expect(existsSync(ran)).toBe(true);
   });
 
+  it("leaves rather than run on any machine, when the agent drops the one it is for (one from before that)", async () => {
+    agent = startAgent({ dir });
+    const submit = agent.queue.submit.bind(agent.queue);
+    agent.queue.submit = (request, listen) => {
+      const { onMachine: _, ...old } = request;
+      return submit({ ...old, targets: ["local"] }, listen);
+    };
+    const { sys } = machine();
+    const said = { out: "", err: "" };
+    const io = { out: (t: string) => (said.out += t), err: (t: string) => (said.err += t) };
+    const ran = join(dir, "ran");
+    const options = { command: ["touch", ran], on: "machine", onMachine: "phone" };
+    expect(await runHere(options, io, sys, dir)).toBe(125);
+    expect(said.err).toMatch(
+      /doesn't know jobs for one machine, and would run it on any: restart it into this version /,
+    );
+    expect(existsSync(ran)).toBe(false);
+  });
+
   it("leaves rather than run where its labels may be missing, when the agent drops them (one from before labels)", async () => {
     agent = startAgent({ dir });
     const submit = agent.queue.submit.bind(agent.queue);

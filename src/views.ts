@@ -63,6 +63,8 @@ export interface LsJob {
   locksOn: Record<string, string[]>;
   /** What the user's machine that runs it must have (`labels` in towerline.yml), all of them. */
   labels: string[];
+  /** The one machine of the user's that it is for, by name (`towerline run --on phone`); nothing for any that can run it. */
+  onMachine: string | null;
   /** For a queued job, the lock it waits for, when it waits for one; nothing when it waits for a slot, or runs. */
   waitsFor: WaitsFor | null;
   /**
@@ -512,6 +514,7 @@ function lsJob(
     locks: [...(job.locks ?? [])],
     locksOn: locksByTarget(job.locksOn ?? {}),
     labels: [...(job.labels ?? [])],
+    onMachine: job.onMachine ?? null,
     waitsFor: waitsFor(wait),
     away: [...away],
     paused: away.filter((name) => paused.includes(name)),
@@ -697,6 +700,7 @@ export type StatusJob = Omit<
   | "locks"
   | "locksOn"
   | "labels"
+  | "onMachine"
   | "cpuP95"
   | "cpuAvg"
   | "peakRss"
@@ -715,6 +719,8 @@ export type StatusJob = Omit<
   locksOn: Record<string, string[]>;
   /** What the user's machine that runs it must have, all of them. */
   labels: string[];
+  /** The one machine of the user's that it is for, by name; nothing for any that can run it. */
+  onMachine: string | null;
   /** For a queued job, the lock it waits for, when it waits for one; nothing otherwise. */
   waitsFor: WaitsFor | null;
   /**
@@ -778,6 +784,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       locks: [...(job.locks ?? [])],
       locksOn: locksByTarget(job.locksOn ?? {}),
       labels: [...(job.labels ?? [])],
+      onMachine: job.onMachine ?? null,
       waitsFor: waitsFor(wait),
       away: [...(estimate.away ?? [])],
       paused: (estimate.away ?? []).filter((name) => estimate.paused?.includes(name) === true),
@@ -853,6 +860,7 @@ export function statusText(
   const locks = locksText(job);
   if (locks !== "") rows.push(["locks", printable(locks)]);
   if (job.labels !== undefined) rows.push(["labels", job.labels.join(", ")]);
+  if (job.onMachine !== undefined) rows.push(["for", `${printable(job.onMachine)} alone`]);
   rows.push(["queued", ago(job.createdAt)]);
   const machine = machineOf(job);
   const on = printable(machine ?? (there !== undefined && job.target === LOCAL ? there.router : `${job.target}`));

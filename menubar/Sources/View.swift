@@ -561,15 +561,14 @@ func endedHow(_ state: String, exitCode: Int?, replaced: Bool) -> String {
   }
 }
 
-/// A target's name for a command that sends a job there: "Instabox", "Local or GitHub".
+/// A target's name for a command that sends a job there: "Instabox", "Local or GitHub"; or a machine's, as its user wrote it.
 func named(_ targets: [String]) -> String {
   let names = targets.map { target -> String in
     switch target {
     case "github": return "GitHub"
     case "machine": return "another of your machines"
-    default:
-      let name = printable(target, max: 40)
-      return name.prefix(1).uppercased() + name.dropFirst()
+    case "local", "instabox", "boat", "celesto": return target.prefix(1).uppercased() + target.dropFirst()
+    default: return printable(target, max: 40)
     }
   }
   guard let last = names.last, names.count > 1 else { return names.first ?? "" }

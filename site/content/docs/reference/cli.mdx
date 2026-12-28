@@ -67,7 +67,7 @@ Everything after `--` is the command, word for word. Give exactly one of `-- <co
 | `--entry NAME` | Of the matrix of a `--job`, run this entry only, by its name in `towerline ls` (`"ci/test (1)"`). Repeat it for several. Since 0.30.0. | Every entry |
 | `--reuse` | Don't run again the jobs it needs that passed for this commit: use their results and outputs. With `--detach`. Since 0.30.0. | Off |
 | `--set NAME` | Run the jobs of a set in towerline.yml, at the same time where there is room (without `--detach`, those that may run here take turns). All of them run; it exits with the code of the first in the set's order that failed. Since 0.8.0; one after the other before 0.16.0. | None |
-| `--on TARGET` | Run the job (and those it needs) on this target, this once, over what towerline.yml says. `--on here` is this machine only. For `--job` and `--set`. Since 0.8.0. | The job's `targets` |
+| `--on TARGET` | Run the job (and those it needs) on this target, this once, over what towerline.yml says. `--on here` is this machine only, and [a machine's name](/docs/targets/machine#on-one-machine-by-its-name) that one alone (since 0.34.0). For `--job` and `--set`. Since 0.8.0. | The job's `targets` |
 | `--container IMAGE` | Run the job (and those it needs) in [a container](/docs/guides/containers) of this image, this once. The job's other `container` settings still apply. For `--job` and `--set`. Since 0.25.0. | The job's `container`, else none |
 
 ```sh
@@ -257,7 +257,7 @@ towerline rerun --failed [--commit C] [--on TARGET]
 | ---- | ------------ | ------- |
 | `--failed` | Run again every job of a commit that didn't pass, and those that never ran because of it. A project's jobs are one run; each background command is a run of its own. | A job's id |
 | `--commit C` | With `--failed`, the commit whose jobs to run again. | `HEAD` |
-| `--on TARGET` | Run on this target, this once. | Where the job was sent with `--on`, else its `targets`. Jobs that were sent to different targets go to their `targets` |
+| `--on TARGET` | Run on this target, this once, or on the one machine of that name (since 0.34.0). | Where the job was sent with `--on`, else its `targets`. Jobs that were sent to different targets go to their `targets` |
 
 ```sh
 towerline rerun jmxm8f       # one job, from any folder

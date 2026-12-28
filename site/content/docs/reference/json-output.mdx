@@ -62,13 +62,14 @@ What runs and waits, by target. A waiting job is listed under the first target i
 | `targets[].queued[].waitsFor` | object or `null` | The `lock` it waits for and the `job` holding it; `null` when it waits for a slot. `on` is the target it needs the lock on, when it is for that one only, else `null` (since 0.26.0). |
 | `…locks`, `…locksOn` | array, object | The locks it needs wherever it runs, and those it needs on one target only, by target (`{ "local": ["web:db"] }`, since 0.26.0). |
 | `…labels` | string[] | What the machine of yours that runs it must have. Since 0.32.0. |
+| `…onMachine` | string or `null` | The one machine of yours that it is for, by name ([`--on phone`](/docs/targets/machine#on-one-machine-by-its-name)); `null` for any that can run it. Since 0.34.0. |
 | `targets[].queued[].away` | string[] | The machines that alone could run it, by name, while none of them takes one: it waits for one. Empty otherwise. Since 0.32.0. |
 | `targets[].queued[].paused` | string[] | Those of `away` that you [paused](/docs/targets/machine#pause-a-machine-or-use-less-of-it): the others aren't connected. Since 0.33.0. |
 | `…usualMs` | number or `null` | The job's usual time: the median of its passed runs lately. |
 | `…endsAt`, `…startsAt` | number or `null` | About when a running job ends, or a waiting one starts, from usual times. |
 | `…log` | string or `null` | A log file's path or a URL, once it runs and keeps one. |
 | `recent[]` | array | The last jobs that ended, newest first, 5 at most. |
-| `recent[].again` | array or `null` | The targets one may run on when [`towerline rerun`](/docs/reference/cli#rerun) runs it again without a terminal; `null` when it passed, was replaced or needs one. Since 0.31.0. |
+| `recent[].again` | array or `null` | The targets one may run on when [`towerline rerun`](/docs/reference/cli#rerun) runs it again without a terminal, or the name of the one machine it was for (since 0.34.0); `null` when it passed, was replaced or needs one. Since 0.31.0. |
 | `standby` | object | This machine's [standby](/docs/reference/cli#router), when one is set up: `of` (this machine, by its name; since 0.33.0), `on` (`Cloudflare`, or the name of the machine that it is on since 0.33.0; `null` when that isn't known), `takes` (whether new pushes are this machine's), `is` (`ready`, `preparing`, `broken`, `paused`, `there` or `silent`), `since` when it is there, `why` it is broken, silent or doesn't work, `paused`, `lent` (since when you handed the pushes over to it, or `null`, also for the few minutes in which [what it did comes here](/docs/guides/standby#let-the-standby-route-and-keep-working-here); since 0.33.0), `jobs` (how many of its own are `running` and `waiting` while it is there, or `null`; since 0.33.0), `short` (how many projects its GitHub token isn't enough for) and `tokenEnds`. Absent otherwise. Since 0.32.0. |
 | `back` | object | What the standby did while this machine was away, for an hour after it came back: `since` when it stood in, `at` (when its work was here), `ended` (how many of its jobs ended, without those that only waited there, for this machine or until a newer run replaced them) and `jobs`, 5 at most, those that didn't pass first, each as in `recent[]`, which leaves them out meanwhile. Absent otherwise. Since 0.32.0. |
 | `pushed` | object | The jobs [pushed from this machine](/docs/targets/machine#push-from-another-machine), which its router runs; in no count or list above. Since 0.33.0 also what a [standby](/docs/guides/standby) runs, on its router, for as long as it stands in. Absent on a machine that may not push, and on a router with no standby at work. Since 0.30.0. |
@@ -119,6 +120,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "locks": ["port:8787"],
           "locksOn": {},
           "labels": [],
+          "onMachine": null,
           "waitsFor": null,
           "away": [],
           "paused": [],
@@ -149,6 +151,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "locks": [],
           "locksOn": {},
           "labels": [],
+          "onMachine": null,
           "waitsFor": null,
           "away": [],
           "paused": [],
@@ -177,6 +180,7 @@ What runs and waits, by target. A waiting job is listed under the first target i
           "locks": ["port:8787"],
           "locksOn": {},
           "labels": [],
+          "onMachine": null,
           "waitsFor": {
             "lock": "port:8787",
             "on": null,
@@ -306,6 +310,7 @@ One job, under `job`.
 | `job.replacedBy` | string or `null` | The newer job that replaced it (`--replace`). |
 | `job.why` | string or `null` | Why it never ran, when its target couldn't start it, or no machine of yours has its labels. Since 0.30.0. |
 | `job.locks`, `waitsFor` | | Its locks, and the lock it waits for. |
+| `job.onMachine` | string or `null` | The one machine of yours that it is for, by name; `null` for any that can run it. Since 0.34.0. |
 | `job.labels`, `away` | string[] | What the machine of yours that runs it must have, and the machines it waits for while none of them takes a job. Since 0.32.0. |
 | `job.paused` | string[] | Those of `away` that you paused. Since 0.33.0. |
 | `job.exitCode` | number or `null` | Its exit code, once it ended. |
@@ -334,6 +339,7 @@ One job, under `job`.
     "locks": ["port:8787"],
     "locksOn": {},
     "labels": [],
+    "onMachine": null,
     "waitsFor": null,
     "away": [],
     "paused": [],
@@ -421,6 +427,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
       "locks": [],
       "locksOn": {},
       "labels": [],
+      "onMachine": null,
       "waitsFor": null,
       "away": [],
       "paused": [],
@@ -459,6 +466,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
       "locks": [],
       "locksOn": {},
       "labels": [],
+      "onMachine": null,
       "waitsFor": null,
       "away": [],
       "paused": [],

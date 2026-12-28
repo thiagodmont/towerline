@@ -14,7 +14,7 @@ import {
 } from "./model.ts";
 import type { NetworkStatus } from "./network.ts";
 import type { Role } from "./role.ts";
-import { isContainer, type KnownTarget } from "./routing.ts";
+import { isContainer, type KnownTarget, MACHINE, MACHINE_NAME } from "./routing.ts";
 import { DISPATCHER } from "./settings.ts";
 import type { OpenRun } from "./store.ts";
 import type { LsStandby } from "./views.ts";
@@ -240,6 +240,11 @@ export function parseRequest(body: unknown): JobRequest | string {
   if (b.maxJobs !== undefined && !isMaxJobs(b.maxJobs)) {
     return '`maxJobs` is an object of whole numbers from 1, by target (`{"instabox": 5}`)';
   }
+  if (b.onMachine !== undefined && !(typeof b.onMachine === "string" && MACHINE_NAME.test(b.onMachine)))
+    return "`onMachine` is a machine's name";
+  // Nothing else may take it: it was asked for there.
+  if (b.onMachine !== undefined && !Bun.deepEquals(b.targets, [MACHINE]))
+    return "a job for one machine has `machine` as its only target";
   const badLabels = b.labels === undefined ? undefined : labelsProblem(b.labels);
   if (badLabels !== undefined) return badLabels;
   if (b.steps !== undefined && !isSteps(b.steps)) {
@@ -276,6 +281,7 @@ export function parseRequest(body: unknown): JobRequest | string {
       : { locksOn: locksByTarget(b.locksOn) }),
     ...(b.maxJobs === undefined || Object.keys(b.maxJobs).length === 0 ? {} : { maxJobs: { ...b.maxJobs } }),
     ...((b.labels as string[] | undefined)?.length ? { labels: labelList(b.labels as string[]) } : {}),
+    ...(b.onMachine === undefined ? {} : { onMachine: b.onMachine as string }),
     ...(b.steps === undefined ? {} : { steps: b.steps }),
     ...(b.pushedBy === undefined ? {} : { pushedBy: b.pushedBy }),
     ...(b.run === undefined ? {} : { run: b.run }),

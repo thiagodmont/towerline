@@ -266,6 +266,9 @@ export function targetsHere(
   return { targets: targets.filter((name) => !skipped.includes(name)), skipped };
 }
 
+/** Why a job for one machine alone runs nowhere, with that one removed. */
+export const aloneRemoved = (machine: string): string => `it was for ${machine} alone, which was removed`;
+
 /** Why a job's targets leave none on this agent, or nothing: all of them Towerline's, none turned on here. */
 export function noTargetHere(key: string, targets: readonly string[], here: readonly string[]): string | undefined {
   const { targets: left, skipped } = targetsHere(targets, here);

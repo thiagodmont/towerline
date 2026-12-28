@@ -220,6 +220,18 @@
       "again": ["machine", "boat", "celesto"]
     },
     {
+      "id": "jmxm7h00000000000",
+      "project": "web",
+      "name": "ci/check",
+      "state": "failed",
+      "exitCode": 1,
+      "replacedBy": null,
+      "endedAt": 1799999700000,
+      "ranMs": 60000,
+      "log": null,
+      "again": ["macbook-pro"]
+    },
+    {
       "id": "j4",
       "project": "web",
       "name": "ci/lint",

@@ -96,6 +96,8 @@ export interface JobRequest {
    * runs it without. Sorted, each once; nothing when it names none.
    */
   labels?: readonly string[];
+  /** The one machine of the user's that runs it, by its name (`towerline run --on phone`): its only target is `machine` then. */
+  onMachine?: string;
   /**
    * A workflow job's recipe, for a target that runs it itself (not `local`): what its step runner runs there
    * (`towerline steps`), the system it asks for, and the tools to set up first. Nothing for a command.
@@ -247,7 +249,7 @@ export interface StartTurn {
 }
 
 /** What a target is told of a job to say whether it has room for it. */
-export type Placed = Pick<Job, "id" | "weight" | "steps" | "repo" | "labels">;
+export type Placed = Pick<Job, "id" | "weight" | "steps" | "repo" | "labels" | "onMachine">;
 
 /**
  * A place a job can run: this machine, and later a cloud provider. Every target answers the same questions, so the
@@ -257,7 +259,7 @@ export interface Target {
   /** Its name, as jobs list it ("local"). */
   readonly name: string;
   /** Whether it could ever run `job`, with nothing else running on it. */
-  fits(job: Pick<Job, "weight" | "steps" | "repo" | "labels">): boolean;
+  fits(job: Omit<Placed, "id">): boolean;
   /**
    * Whether it has room for `job` now, while `running` (the jobs it was given that haven't ended) run on it. `ahead`:
    * the jobs that wait for it already, told only to a target of several machines (`severalMachines`).
@@ -307,8 +309,11 @@ export interface Target {
   refuses?(job: JobRequest): string | undefined;
   /** Why it can't run any job now (its login is missing), or nothing when it can: said at once, from what it checked last. */
   unavailable?(): string | undefined;
-  /** What it is for the jobs of one repository (`Job.repo`), when it doesn't take every one's. */
-  forRepository?(repo: string): Pick<Target, "systems" | "mostSlots" | "containers" | "machines"> & {
+  /** What it is for the jobs of one repository (`Job.repo`), when it doesn't take every one's; and for one machine, when it is named. */
+  forRepository?(
+    repo: string,
+    onMachine?: string,
+  ): Pick<Target, "systems" | "mostSlots" | "containers" | "machines"> & {
     /** Why it can't run them now. */ unavailable?: string;
   };
   /** Checks again whether it can run jobs (`unavailable`): the agent asks now and then. */

@@ -2,6 +2,13 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **`towerline run --on phone` runs a job on one machine of yours, by its name**, this once: to try it there, or to see why it fails
+  there. It waits for that machine and goes to no other, `towerline rerun` sends it there again, and it says at once when that machine could
+  never run it. The names are the ones that `towerline machines` lists, and a target's name (`github`) comes first. `ls` and `status` say
+  which machine a job is for (`onMachine` in `--json`). Restart the agent after the upgrade: one from before this doesn't know such jobs.
+
 ## 0.33.0
 
 You choose who sends your jobs where, and manage all of it on the dashboard: this computer, Cloudflare or another machine of yours, with
