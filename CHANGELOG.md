@@ -44,6 +44,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **You see which keys your standby has on Cloudflare**, by the last 4 characters of each: `towerline router keys`, and `router keys remove boat`
   deletes one there. For one that is set up already, run `towerline router add cloudflare` again first. The end of a key is known once you
   give it again.
+- **The menu bar and the dashboard call your machine by its own name**, as `towerline machines` does, and nothing says "this Mac" of it any
+  more: it may as well run Linux. `towerline ls --json` has the name as `standby.of`.
 - **A computer whose standby can't be reached waits a little longer before it runs a push itself**, 75 seconds instead of 45, so that the two
   don't both run it.
 
