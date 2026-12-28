@@ -2,7 +2,9 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.32.1
+
+A standby takes your pushes sooner while a Mac sleeps with its lid closed, and setting one up says more.
 
 - **A computer that wakes for a moment in its sleep no longer holds its standby up.** A Mac with its lid closed does so every few
   minutes, and each time the standby took no push for 2 minutes more: the first status could be minutes late. Now it goes on until
