@@ -660,8 +660,17 @@ describe("what it says of a standby", () => {
     ];
     const starter = "starter: https://its.example, on phone, which answered 20 s ago";
     const [ready, hears] = ["standby: ready, with Towerline 1.2.3", "hears: the pushes of web"];
-    // What is on Cloudflare says nothing of the one on a machine.
-    expect(lines({ machine: "phone" }, [phone], { version: "0.1.0" })).toEqual([ready, starter, hears]);
+    expect(lines({ machine: "phone" }, [phone])).toEqual([ready, starter, hears]);
+    // The version of the one on Cloudflare is nothing of the one on a machine.
+    const old = { version: "0.1.0" };
+    expect(lines({ machine: "phone" }, [phone, cloudflare], old).join("\n")).not.toContain("0.1.0");
+    // With none in use there, something of it is there all the same.
+    const cut =
+      "one on Cloudflare was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
+    expect(lines({ machine: "phone" }, [phone], old)).toEqual([ready, starter, cut, hears]);
+    expect(lines(null, [{ ...phone, inUse: false, isThere: false }], old)).toEqual([
+      ...["standby on phone: it isn't there yet", cut],
+    ]);
     expect(lines({ machine: "phone" }, [{ ...phone, why: "it left\n10.0.0.7" }, cloudflare])).toEqual([
       ...[ready, starter, "on phone: it left?10.0.0.7"],
       ...["also set up: one on Cloudflare, which `towerline router use cloudflare` changes over to", hears],
@@ -685,9 +694,9 @@ describe("what it says of a standby", () => {
     // Asked for, and not there yet: there is no starter.
     expect(lines(null, [asked])).toEqual(["standby on phone: it isn't there yet"]);
     // An agent from before says neither which machine, nor where else.
-    const old = { ...standby(), machine: undefined };
-    const view = { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], standby: old } as never;
-    expect(routerText(view, NOW)).not.toMatch(/undefined|phone/);
+    const older = { ...standby(), machine: undefined };
+    const view = { schema: 1, takes: true, keys: null, hears: HEARS, missing: [], standby: older } as never;
+    expect(routerText(view, NOW, { version: VERSION } as never)).not.toMatch(/undefined|phone|cut short/);
     const day = 24 * 3600_000;
     expect(lines({ machine: "phone", tokenEnds: NOW + day }, [phone]).at(-1)).toBe(
       "its GitHub token ends in 24 h: renew it on phone",

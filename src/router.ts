@@ -200,10 +200,17 @@ export function routerText(its: RouterView, now: number, made?: Made): string {
   // Neither is said by an agent from before 0.33.0, which runs until its jobs ended after an upgrade.
   const places = its.places ?? [];
   const machine = standby?.machine ?? null;
+  // Something is there that no standby of this machine's is on.
+  const isCut =
+    made !== undefined && (standby === null || machine !== null) && places.every((its) => its.machine !== null);
+  const cut = "was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
   if (standby === null) {
-    const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
-    const none = made === undefined ? "none is set up" : left;
-    return `${["pushes: this machine's", ...(places.length === 0 ? [`standby: ${none}`] : places.map(placeText))].join("\n")}\n`;
+    const none = isCut ? `one ${cut}` : "none is set up";
+    const all =
+      places.length === 0
+        ? [`standby: ${none}`]
+        : [...places.map(placeText), ...(isCut ? [`one on Cloudflare ${cut}`] : [])];
+    return `${["pushes: this machine's", ...all].join("\n")}\n`;
   }
   const { address, heard, lent, works, brings, wrong, stands, prepared, tokenEnds } = standby;
   // As what that one did comes here; and they are its again once one can start, and hears any.
@@ -235,6 +242,7 @@ export function routerText(its: RouterView, now: number, made?: Made): string {
           `starter: ${address}${machine === null ? "" : `, on ${machine}`}${heard === null ? "" : `, which answered ${ago(now - heard)} ago`}`,
         ]),
     ...places.filter(({ inUse, why }) => !inUse || why !== null).map(placeText),
+    ...(isCut ? [`one on Cloudflare ${cut}`] : []),
     ...(hears.length === 0
       ? []
       : [`hears: the pushes of ${hears.map(({ project }) => printable(project)).join(", ")}`]),

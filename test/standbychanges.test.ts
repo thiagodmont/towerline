@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RouterView, StandbyView } from "../src/beats.ts";
@@ -128,7 +128,61 @@ describe("a standby on one of a router's machines", () => {
     expect((await does("add", "tablet")).why).toBe("phone hosts it: `towerline router remove phone` first");
     // One that isn't known here any more hosts it still.
     names = { tablet: "f".repeat(32) };
-    expect((await does("add", "tablet")).why).toContain("a machine that isn't known here hosts it");
+    expect((await does("add", "tablet")).why).toBe(
+      "another machine hosts it: `towerline router remove 'another machine'` first",
+    );
+    expect((await does("remove", "tablet")).why).toBe("tablet hosts no standby of this machine's");
+    expect((await does("remove", "another machine")).ok).toBe(true);
+  });
+
+  it("isn't asked for any more once that is stopped, unless it hosted it before", async () => {
+    begins = false;
+    its = make({ hostMs: 60_000 });
+    const stops = async () => {
+      its.begin({ what: "add", on: "phone" });
+      await until("it to wait", () => (its.view()?.lines.length ?? 0) > 0);
+      await its.stop();
+      return its.view()?.ended?.why;
+    };
+    expect([await stops(), hosted.state]).toEqual(["stopped", undefined]);
+    // Asked for before, and tried on.
+    hosted.begins(PHONE);
+    expect([await stops(), hosted.state?.machine]).toEqual(["stopped", PHONE]);
+  });
+
+  it("is there all the same when the wait for its sign-ins is stopped", async () => {
+    standby = { prepared: null };
+    its = make({ waitMs: 60_000 });
+    its.begin({ what: "add", on: "phone" });
+    await until("it to wait", () => its.view()?.lines.at(-1) === "Trying its sign-ins…");
+    await its.stop();
+    expect(its.view()).toMatchObject({ ended: { ok: false, why: null } });
+    expect(its.view()?.lines.at(-1)).toBe(
+      "Stopped waiting: this machine's standby is the one on phone all the same. `towerline router` says how it is",
+    );
+    expect(readStarter(p.starter)?.machine).toBe(PHONE);
+    // What fails by itself is no such stop.
+    meanwhile = () => {
+      if (its.view()?.lines.at(-1) === "Trying its sign-ins…") throw new Error("no answer");
+    };
+    expect((await does("add", "phone")).why).toBe("no answer");
+  });
+
+  it("isn't said to take over while its user has it paused, or it has the pushes", async () => {
+    await does("add", "phone");
+    pauses(p.starter, true);
+    const again = await does("add", "phone");
+    expect([again.ok, again.lines.slice(2)]).toEqual([
+      true,
+      ["It is paused, as it was: `towerline router resume` has it take over again"],
+    ]);
+    pauses(p.starter, false);
+    lends(p.starter, 5);
+    const lent = await does("add", "phone");
+    expect([lent.ok, lent.lines.slice(2).join(" ")]).toEqual([
+      true,
+      "It has your new pushes still, as you asked, and runs them as it was. Once `towerline router take-back` has given them back, it is made ready to take over with this Towerline",
+    ]);
   });
 
   it("isn't there yet while that machine says nothing, or why it can't: it goes on trying", async () => {
@@ -298,14 +352,49 @@ describe("a machine that is to host the standby no more", () => {
     expect(readStarter(p.starter)).toEqual({ ...CLOUDFLARE, paused: false });
   });
 
-  it("keeps a pause that its user asked for when it is cut short", async () => {
+  it("keeps what its user asked for when it is cut short: a pause, or the pushes that are handed over", async () => {
     await does("add", "phone");
-    pauses(p.starter, true);
     standby = { owes: true };
-    its.begin({ what: "remove", on: "phone" });
-    await until("it to wait", () => (its.view()?.lines.length ?? 0) > 0);
-    await its.stop();
-    expect([its.view()?.ended?.why, readStarter(p.starter)?.paused]).toEqual(["stopped", true]);
+    const stops = async () => {
+      its.begin({ what: "remove", on: "phone" });
+      await until("it to wait", () => (its.view()?.lines.length ?? 0) > 0);
+      const meanwhile = readStarter(p.starter);
+      await its.stop();
+      expect(its.view()?.ended?.why).toBe("stopped");
+      const { paused, lent, works } = readStarter(p.starter) ?? {};
+      return [
+        [meanwhile?.paused, meanwhile?.lent],
+        [paused, lent, works],
+      ];
+    };
+    pauses(p.starter, true);
+    expect(await stops()).toEqual([
+      [true, undefined],
+      [true, undefined, undefined],
+    ]);
+    pauses(p.starter, false);
+    lends(p.starter, 5, true);
+    expect(await stops()).toEqual([
+      [true, undefined],
+      [false, 5, true],
+    ]);
+  });
+
+  it("is let go when which one it is can't be read: by the name that is known, or else as its user says", async () => {
+    await does("add", "phone");
+    const broken = () => {
+      writeFileSync(p.host, "{");
+      hosted = new Hosted({ p, say: () => {}, changed: () => {} });
+    };
+    broken();
+    expect((await does("add", "phone")).why).toEndWith("`towerline router remove` with that machine's name first");
+    expect((await does("remove", "tablet")).why).toBe("tablet hosts no standby of this machine's");
+    expect(await does("remove", "phone")).toMatchObject({ ok: true });
+    expect([hosted.state, existsSync(p.host), existsSync(p.starter)]).toEqual([undefined, false, false]);
+    broken();
+    expect((await does("add", "phone")).why).toStartWith("another machine hosts it");
+    expect(await does("remove", "phone")).toMatchObject({ ok: true });
+    expect((await does("add", "phone")).ok).toBe(true);
   });
 });
 
@@ -326,6 +415,8 @@ describe("a change that goes on in the agent", () => {
     await until("it to wait", () => (its.view()?.lines.length ?? 0) > 0);
     await its.close();
     expect(its.view()?.ended).toEqual({ ok: false, why: "the agent stopped" });
+    // The next one goes on with it.
+    expect(hosted.state?.machine).toBe(PHONE);
     expect(() => its.begin({ what: "add", on: "phone" })).toThrow("the agent stopped");
     // Nothing goes on: there is nothing to stop.
     await new StandbyChanges({ p, router, hosted: () => undefined, nameOf: () => undefined, host: () => {} }).stop();

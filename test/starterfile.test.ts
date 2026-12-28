@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeCertificate } from "../src/certificate.ts";
-import { drops, isSame, keeps, lends, pauses, readStarter, setUpOn, swaps } from "../src/starterfile.ts";
+import { drops, idles, isSame, keeps, lends, pauses, readStarter, setUpOn, swaps } from "../src/starterfile.ts";
 
 const KEY = "k".repeat(43);
 const PHONE = "0123456789abcdef".repeat(2);
@@ -69,6 +69,39 @@ describe("where a starter is", () => {
     expect(readStarter(file)).toEqual(its);
   });
 
+  it("stands in for nobody while what it did is waited for, and is as its user left it after that", () => {
+    const file = join(dir, "starter.json");
+    expect(() => idles(file, true)).toThrow("no standby is set up from this machine");
+    const its = { address: "https://its.example", key: KEY, paused: false };
+    const [lent, waits] = [
+      { ...its, lent: 5, works: true as const },
+      { ...its, paused: true, idle: true as const },
+    ];
+    written(JSON.stringify(lent));
+    idles(file, true);
+    expect(readStarter(file)).toEqual(waits);
+    // Nothing that is found of it meanwhile, and nothing that its user asks for, is lost by the wait.
+    keeps(file, { ...its, address: "https://again.example" });
+    expect(() => lends(file, 6)).toThrow("the standby is paused");
+    expect(readStarter(file)).toEqual({ ...waits, address: "https://again.example" });
+    idles(file, false);
+    expect(readStarter(file)).toEqual({ ...lent, address: "https://again.example" });
+    idles(file, true);
+    lends(file, undefined);
+    idles(file, false);
+    expect(readStarter(file)).toEqual({ ...its, address: "https://again.example" });
+    // A pause of its user's stays, and one that is resumed is waited for no more.
+    idles(file, true);
+    pauses(file, true);
+    expect(readStarter(file)?.idle).toBe(true);
+    idles(file, false);
+    expect(readStarter(file)).toEqual({ ...its, address: "https://again.example", paused: true });
+    written(JSON.stringify(lent));
+    idles(file, true);
+    pauses(file, false);
+    expect(readStarter(file)).toEqual(lent);
+  });
+
   it("is over https, with a key, or refused", () => {
     const its = { address: "https://its.example", key: KEY };
     for (const [change, why] of [
@@ -80,6 +113,7 @@ describe("where a starter is", () => {
       [{ paused: "yes" }, "`paused`"],
       [{ lent: true }, "`lent`"],
       [{ lent: 5, works: false }, "`works`"],
+      [{ idle: false }, "`idle`"],
       [{ celesto: 5 }, "`celesto`"],
       [{ celesto: [5] }, "`celesto`"],
       [{ machine: PHONE }, "`cert`"],
@@ -113,12 +147,16 @@ describe("two starters", () => {
     keeps(file(), { ...cloud, address: "https://again.example" });
     const all = { ...cloud, address: "https://again.example", paused: false, lent: 5, works: true, aside: moved };
     expect(at()).toEqual(all as never);
-    pauses(file(), true);
+    idles(file(), true);
     expect(at()?.aside).toEqual(moved);
     swaps(file());
     expect(at()).toEqual({ ...moved, paused: false, aside: { ...cloud, address: "https://again.example" } });
     keeps(file(), ON_PHONE);
     expect(at()?.address).toBe(AT);
+    // Paused by its user meanwhile, the other is too.
+    pauses(file(), true);
+    swaps(file());
+    expect([at()?.machine, at()?.paused]).toEqual([undefined, true]);
   });
 
   it("change over only when there are two, and one that is forgotten leaves the other in use", () => {

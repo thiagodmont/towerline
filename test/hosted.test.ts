@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { makeCertificate } from "../src/certificate.ts";
 import { Hosted, parseHosts, placesOf } from "../src/hosted.ts";
 import { type Paths, paths } from "../src/paths.ts";
-import { keeps, readStarter } from "../src/starterfile.ts";
+import { idles, keeps, lends, readStarter } from "../src/starterfile.ts";
 
 const [PHONE, OTHER] = ["0123456789abcdef".repeat(2), "f".repeat(32)];
 const [HOME, WORK] = ["https://192.168.1.10:7433", "https://10.0.0.7:7433"];
@@ -168,6 +168,14 @@ describe("the machine that hosts a router's standby", () => {
     expect(said).toEqual([`its standby can be on another machine now, at ${HOME}`]);
   });
 
+  it("is as its user left it as the next agent starts, when the one before was ended as it waited for it", () => {
+    keeps(p.starter, CLOUDFLARE);
+    lends(p.starter, 5, true);
+    idles(p.starter, true);
+    make();
+    expect(readStarter(p.starter)).toEqual({ ...CLOUDFLARE, paused: false, lent: 5, works: true });
+  });
+
   it("isn't known when that can't be read: no machine is told that it hosts none, which deletes all of it", () => {
     keeps(p.starter, { address: HOME, cert, addresses: [HOME], key: KEY, machine: PHONE });
     for (const text of ["{", "5", JSON.stringify({ schema: 1, machine: PHONE }), '{"schema":2}']) {
@@ -176,8 +184,10 @@ describe("the machine that hosts a router's standby", () => {
       const its = make();
       const why = `\`${p.host}\` doesn't say which machine hosts the standby`;
       expect(said).toEqual([`can't say which machine hosts its standby: ${why}`]);
-      expect([its.wants(PHONE), its.wants(OTHER), its.state]).toEqual([undefined, undefined, undefined]);
-      expect(() => its.begins(PHONE)).toThrow(why);
+      expect([its.wants(PHONE), its.wants(OTHER)]).toEqual([undefined, undefined]);
+      // Which one it is, the starter's own file says still.
+      expect(its.state).toEqual({ machine: PHONE, isThere: true, why });
+      expect(() => its.begins(PHONE)).toThrow(`${why}: \`towerline router remove\` with that machine's name first`);
       its.hears(PHONE, { hash, cert, addresses: [WORK] });
       expect(readStarter(p.starter)?.address).toBe(HOME);
     }
@@ -189,7 +199,11 @@ describe("the machine that hosts a router's standby", () => {
     writeFileSync(p.host, "{");
     const its = make();
     its.ends();
-    expect([its.wants(PHONE), readStarter(p.starter)]).toEqual([null, undefined]);
+    expect([its.wants(PHONE), its.state, readStarter(p.starter)]).toEqual([null, undefined, undefined]);
+    // With nothing that says which one it is, that one is to host it is known all the same.
+    writeFileSync(p.host, "{");
+    expect(make().state).toMatchObject({ machine: undefined, isThere: false, why: expect.stringContaining(p.host) });
+    expect(placesOf(p.starter, make().state, () => "phone")).toMatchObject([{ machine: "another machine" }]);
   });
 
   it("goes on when what it says can't be kept, and says so once", () => {

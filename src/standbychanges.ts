@@ -1,9 +1,19 @@
 import type { RouterView } from "./beats.ts";
-import type { HostState } from "./hosted.ts";
+import { type HostState, nameOfHost } from "./hosted.ts";
 import { takeLock } from "./lock.ts";
 import { ownFolder, type Paths } from "./paths.ts";
 import { printable } from "./printable.ts";
-import { isOn, NO_STANDBY, type On, PAUSED, pauses, readStarter, setUpOn, swaps } from "./starterfile.ts";
+import {
+  idles,
+  isOn,
+  NO_STANDBY,
+  type On,
+  PAUSED,
+  readStarter,
+  type StarterAt,
+  setUpOn,
+  swaps,
+} from "./starterfile.ts";
 import { VERSION } from "./version.ts";
 
 /*
@@ -106,6 +116,21 @@ export async function readyView(
   return view;
 }
 
+/**
+ * Whether the one in use is as its user has it stay, paused or with the pushes, and not made ready to take over: that is said then,
+ * with what has it be made ready.
+ */
+export function staysAsItWas({ paused, lent }: Pick<StarterAt, "paused" | "lent">, say: Waits["say"]): boolean {
+  if (paused) say("It is paused, as it was: `towerline router resume` has it take over again");
+  else if (lent !== undefined) {
+    say(
+      "It has your new pushes still, as you asked, and runs them as it was. Once `towerline router take-back` has given",
+    );
+    say("them back, it is made ready to take over with this Towerline");
+  }
+  return paused || lent !== undefined;
+}
+
 /** Waits until the standby has ended its jobs and gone, and what it did is here. `anyway`: what doesn't wait for that. */
 export async function untilIdle({ say, router, signal, options }: Waits, anyway: string): Promise<void> {
   for (let waits = false; ; waits = true) {
@@ -165,8 +190,8 @@ export interface StandbyChangesOptions {
 const HOST_MS = 30_000;
 
 const CLOUDFLARE = "Cloudflare";
-/** How the command calls it. */
-const asWritten = (on: string) => (on === CLOUDFLARE ? "cloudflare" : on);
+/** How the command calls it, as a shell takes it. */
+const asWritten = (on: string) => (on === CLOUDFLARE ? "cloudflare" : on.includes(" ") ? `'${on}'` : on);
 const same = (one: string, other: string) => one.toLowerCase() === other.toLowerCase();
 
 interface Going extends ChangeView {
@@ -218,7 +243,7 @@ export class StandbyChanges {
     this.#going = going;
   }
 
-  /** Stops what goes on, as Ctrl-C does a command: which standby is in use is as it was then. */
+  /** Stops what goes on, as Ctrl-C does a command: which standby is in use is as it was then, unless that was said to be done. */
   async stop(): Promise<void> {
     this.#going?.stopping.abort(new Error("stopped"));
     await this.#going?.over;
@@ -238,7 +263,7 @@ export class StandbyChanges {
   /** What the machine that hosts it is called now; none, when none does. */
   get #host(): string | undefined {
     const its = this.#o.hosted();
-    return its === undefined ? undefined : (this.#o.nameOf(its.machine) ?? "a machine that isn't known here");
+    return its === undefined ? undefined : nameOfHost(its.machine, this.#o.nameOf);
   }
 
   /** What there is on that: Cloudflare's, by its own name. */
@@ -253,7 +278,7 @@ export class StandbyChanges {
       throw new Error(`a standby would have nothing to run: ${nothingToRun(missing)}`);
     const before = this.#host;
     if (before !== undefined && !same(before, name))
-      throw new Error(`${before} hosts it: \`towerline router remove ${before}\` first`);
+      throw new Error(`${before} hosts it: \`towerline router remove ${asWritten(before)}\` first`);
     host(name, true);
     here.say(`Waiting for ${name} to begin…`);
     const until = performance.now() + (options.hostMs ?? HOST_MS);
@@ -265,7 +290,13 @@ export class StandbyChanges {
         here.say(`It goes on trying. \`towerline router\` says how it is, and \`router remove ${name}\` ends it`);
         return false;
       }
-      await unlessStopped(Bun.sleep(Math.min(options.pollMs ?? POLL_MS, 200)), here.signal);
+      try {
+        await unlessStopped(Bun.sleep(Math.min(options.pollMs ?? POLL_MS, 200)), here.signal);
+      } catch (error) {
+        // Its user wants it no more, and it did nothing yet. The agent that starts after this one goes on with it.
+        if (before === undefined && !this.#stopped.signal.aborted) host(name, false);
+        throw error;
+      }
     }
     const at = readStarter(p.starter);
     here.say(`✓ ${name} hosts it, at ${setUpOn(at, "machine")?.address}`);
@@ -300,7 +331,9 @@ export class StandbyChanges {
   async #removes(name: string, force: boolean, here: Waits): Promise<boolean> {
     const { p, host } = this.#o;
     const its = this.#host;
-    if (its === undefined || !same(its, name)) throw new Error(`${name} hosts no standby of this machine's`);
+    // Where it isn't known which one does, it is as its user says.
+    if (its === undefined || (this.#o.hosted()?.machine !== undefined && !same(its, name)))
+      throw new Error(`${name} hosts no standby of this machine's`);
     const at = readStarter(p.starter);
     // The one that isn't in use had nothing left as it was put aside.
     if (at !== undefined && isOn(at) === "machine" && !force) await this.#idles(here, "`--force`");
@@ -318,29 +351,40 @@ export class StandbyChanges {
   /** Has the one in use stand in no more, and waits until nothing that it did is there only. What cuts it short changes nothing. */
   async #idles(here: Waits, anyway: string): Promise<void> {
     const { starter } = this.#o.p;
-    const wasPaused = readStarter(starter)?.paused === true;
-    pauses(starter, true);
+    idles(starter, true);
     try {
       await untilIdle(here, anyway);
-      if (readStarter(starter)?.paused !== true) throw new Error("it was resumed meanwhile");
+      if (readStarter(starter)?.idle !== true) throw new Error("it was resumed meanwhile");
     } catch (error) {
-      if (!wasPaused && readStarter(starter)?.paused === true) pauses(starter, false);
+      if (readStarter(starter)?.idle) idles(starter, false);
       void here.router(true).catch(() => {});
       throw error;
     }
   }
 
+  /** Waits until the one in use could start, and says so. It is there already: what stops this ends the wait alone. */
   async #isReady(on: On, here: Waits): Promise<boolean> {
     const name = this.#called(on);
-    const view = await readyView(here, {
-      isIts: ({ version }) => version === VERSION,
-      first: on === "machine" ? "Trying its sign-ins…" : "Making it ready there (about a minute)…",
-      token:
-        on === "machine"
-          ? `${name}'s sign-in to GitHub isn't enough for it (\`gh auth login\` there)`
-          : "it needs another GitHub token, or this one with more rights",
-      on: asWritten(name),
-    });
+    const at = readStarter(this.#o.p.starter);
+    if (at !== undefined && staysAsItWas(at, here.say)) return true;
+    let view: RouterView | undefined;
+    try {
+      view = await readyView(here, {
+        isIts: ({ version }) => version === VERSION,
+        first: on === "machine" ? "Trying its sign-ins…" : "Making it ready there (about a minute)…",
+        token:
+          on === "machine"
+            ? `${name}'s sign-in to GitHub isn't enough for it (\`gh auth login\` there)`
+            : "it needs another GitHub token, or this one with more rights",
+        on: asWritten(name),
+      });
+    } catch (error) {
+      if (!here.signal.aborted) throw error;
+      here.say(
+        `Stopped waiting: this machine's standby is the one on ${name} all the same. \`towerline router\` says how it is`,
+      );
+      return false;
+    }
     for (const { project, why } of view?.missing.filter(({ repo }) => repo !== undefined) ?? [])
       here.say(`It doesn't hear those of ${printable(project)}: ${printable(why)}`);
     return view !== undefined && view.hears.length > 0;

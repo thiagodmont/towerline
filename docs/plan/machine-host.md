@@ -20,10 +20,11 @@ Decided on 2026-12-28, as the owner left it to be decided (TOW-129's three quest
 
 **One standby is in use, and the other stays set up.** A user may have one on Cloudflare and one on a machine, and chooses between them as
 between who routes, back and forth, without typing a key again. Two in use would each think that the router is away. So
-`starter.json` has the one in use, and the other in its `aside` (`src/starterfile.ts`): that one's starter was told that it stands in for nobody
-(`paused`), and said so, before it was put there, or never heard of this router at all. Changing over is: the one in use is paused, what it did
-comes home, the two change places in one write, and the other is told that it takes over. Cut short at any point, there is one in use, and it is as
-it was. One that is paused, or has the pushes (`lent`), isn't changed over: what its user asked for of it would be over with it, unsaid.
+`starter.json` has the one in use, and the other in its `aside` (`src/starterfile.ts`): that one's starter was told that it stands in for nobody,
+and said so, before it was put there, or never heard of this router at all. Changing over is: the one in use is told so, what it did
+comes home, the two change places in one write, and the other is told that it takes over. Meanwhile `starter.json` has it as `idle`, beside what its user
+asked of it (`paused`, `lent`, `works`), which so stays: cut short at any point, there is one in use, and it is as it was, also once the next
+agent starts after one that was killed. One that is paused, or has the pushes (`lent`), isn't changed over: what its user asked for of it would be over with it, unsaid.
 
 ## What the machine that hosts it has
 
@@ -73,20 +74,20 @@ Over the connection of that machine to its router (`POST …/next`, `src/link.ts
 
 - **The router keeps what it wants** in `host.json` (`src/hosted.ts`): which machine, by what doesn't change with its name (`Machines.standbyId`), and the
   starter's key. It says that key's hash to that machine alone, `host: { hash }`, and `host: null` to any other. A machine that hears null deletes what it hosts,
-  so a router that can't read `host.json` says neither.
+  so a router that can't read `host.json` says neither, until its user has that machine removed as the host.
 - **The machine says what it hosts** with each ask, `hosts: { hash, addresses, cert, celesto }`, with what is wrong there as `why`, or null. `celesto` is the hash of
   the key that its standby asks Celesto with, by which the router knows which computers are its own. A Towerline from before this says nothing,
   and `towerline router` says that it is to be upgraded.
 - When both have the same hash, the router writes `starter.json` with the addresses, the certificate and the key, and from there on it is a standby
   like any: in use when there is no other, and else aside. Another address of it is news in the same way, and the other machines hear of it from their router.
 - **The end**: the router deletes `host.json` first and then its starter, and an agent that starts between the two does the rest. It took the work home before
-  (`pause`, then what the standby did), so a machine that can't be reached is only let go by `--force`, and hears it when it is back. The machine that
+  (`idle`, as for changing over), so a machine that can't be reached is only let go by `--force`, and hears it when it is back. The machine that
   hosts can't be removed or limited meanwhile. With its key gone all the same (`machines remove --all`) it is refused, and hosts nothing from then on, as when it leaves its router.
 
 **The router's agent does it, not the command** (`src/standbychanges.ts`): a change takes a while, as nothing of what a standby did may be lost, and
 a terminal and the dashboard both ask for one and read how it goes, a line at a time (`/v1/router/standby`). There is one at a time, also with what
-sets one up on Cloudflare (`cloudflare.lock`). Ctrl-C stops it, and so does the agent's end: the standby in use is as it was then. An upgrade of
-the agent waits for it.
+sets one up on Cloudflare (`cloudflare.lock`). Ctrl-C stops it, and so does the agent's end: the standby in use is as it was then. A machine that is asked to host one,
+and hasn't begun, is asked no more after Ctrl-C, and still after the agent's end. An upgrade of the agent waits for it.
 
 **The certificate is pinned** (`src/starterlink.ts`): `starter.json` and what the machines are told of the standby (`ToldStandby`) have it, and no authority's is
 taken in its place. The first of its addresses to show it is asked, and again until it doesn't answer: that request fails, as it may have been heard,

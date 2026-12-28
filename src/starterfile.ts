@@ -26,6 +26,11 @@ export interface StarterAt extends SetUp {
   lent?: number;
   /** Whether this router goes on running jobs meanwhile, which its standby gives it (docs/plan/cloud-router.md). */
   works?: true;
+  /**
+   * Whether it stands in for nobody for now, as this router's agent waits until nothing of what it did is there only: read as paused
+   * and not lent, and beside both, as its user asked for neither. An agent that starts ends it.
+   */
+  idle?: true;
   /** The one that is set up too: it was told that it stands in for nobody, and had nothing left, before it was put there. */
   aside?: SetUp;
 }
@@ -37,8 +42,16 @@ export const isOn = ({ machine }: SetUp): On => (machine === undefined ? "cloudf
 export const NO_STANDBY = "no standby is set up from this machine";
 export const PAUSED = "the standby is paused: `towerline router resume` first";
 
-/** The starter that `file` says, or none when there is no such file. Throws when it can't be read, or says none. */
+/** The starter that `file` says, as it is to be now, or none when there is no such file. Throws when it can't be read, or says none. */
 export function readStarter(file: string): StarterAt | undefined {
+  const at = keptIn(file);
+  if (at?.idle !== true) return at;
+  const { lent: _, works: __, ...its } = at;
+  return { ...its, paused: true };
+}
+
+/** The same, with what its user asked of it as they left it: what is written again. */
+function keptIn(file: string): StarterAt | undefined {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -69,10 +82,20 @@ export function setUpOn(at: StarterAt | undefined, on: On): SetUp | undefined {
   return its === undefined ? undefined : only(its);
 }
 
-/** Keeps in `file` whether its standby is to take over: said to the starter with the next beat. A paused one is lent nothing. */
+/**
+ * Keeps in `file` whether its standby is to take over: said to the starter with the next beat. A paused one is lent nothing, and one
+ * that is resumed is waited for no more (`idles`).
+ */
 export function pauses(file: string, paused: boolean): void {
-  const { lent, works, ...at } = starterIn(file);
-  write(file, { ...at, paused, ...(paused || lent === undefined ? {} : { lent, ...(works ? { works } : {}) }) });
+  const { lent, works, idle, ...at } = starterIn(file);
+  const rest = paused ? (idle ? { idle } : {}) : lent === undefined ? {} : { lent, ...(works ? { works } : {}) };
+  write(file, { ...at, paused, ...rest });
+}
+
+/** Has it stand in for nobody while what it did is waited for, or be again as its user left it. */
+export function idles(file: string, on: boolean): void {
+  const { idle: _, ...at } = starterIn(file);
+  write(file, { ...at, ...(on ? { idle: true } : {}) });
 }
 
 /**
@@ -81,31 +104,34 @@ export function pauses(file: string, paused: boolean): void {
  */
 export function lends(file: string, since: number | undefined, works = false): void {
   const { works: _, lent: __, ...at } = starterIn(file);
-  if (since !== undefined && at.paused) throw new Error(PAUSED);
+  if (since !== undefined && (at.paused || at.idle)) throw new Error(PAUSED);
   write(file, { ...at, ...(since === undefined ? {} : { lent: since }), ...(works ? { works } : {}) });
 }
 
 /** Keeps where a starter is, and what else was found of it: in use when there is none, and else as the one on the same was. */
 export function keeps(file: string, its: SetUp): void {
-  const at = readStarter(file);
+  const at = keptIn(file);
   if (at === undefined) write(file, { ...only(its), paused: false });
   else if (isOn(at) !== isOn(its)) write(file, { ...at, aside: only(its) });
   else {
-    const { paused, lent, works, aside } = at;
-    const rest = { ...(lent === undefined ? {} : { lent }), ...(works ? { works } : {}) };
+    const { paused, lent, works, idle, aside } = at;
+    const rest = { ...(lent === undefined ? {} : { lent }), ...(works ? { works } : {}), ...(idle ? { idle } : {}) };
     write(file, { ...only(its), paused, ...rest, ...(aside === undefined ? {} : { aside }) });
   }
 }
 
-/** The one aside is in use from now on, and the other is aside. Whoever asks sees to it that this one has nothing left. */
+/**
+ * The one aside is in use from now on, and the other is aside. Whoever asks sees to it that this one has nothing left. A pause is of
+ * whichever is in use.
+ */
 export function swaps(file: string): void {
   const at = starterIn(file);
-  if (at.aside !== undefined) write(file, { ...at.aside, paused: false, aside: only(at) });
+  if (at.aside !== undefined) write(file, { ...at.aside, paused: at.paused, aside: only(at) });
 }
 
 /** Forgets the one there: the other, when there is one, is in use from now on. The one that is in use then, or none. */
 export function drops(file: string, on: On): StarterAt | undefined {
-  const at = readStarter(file);
+  const at = keptIn(file);
   if (at === undefined || setUpOn(at, on) === undefined) return at;
   const { aside, ...rest } = at;
   if (isOn(at) !== on) write(file, rest);
@@ -122,7 +148,7 @@ export function forgets(p: Pick<Paths, "starter" | "told" | "back">, on: On): St
 }
 
 function starterIn(file: string): StarterAt {
-  const at = readStarter(file);
+  const at = keptIn(file);
   if (at === undefined) throw new Error(NO_STANDBY);
   return at;
 }
@@ -140,16 +166,18 @@ function parseStarter(text: string): StarterAt | string {
   }
   const its = parseSetUp(value);
   if (typeof its === "string") return its;
-  const { paused = false, lent, works, aside: other } = Object(value) as Record<string, unknown>;
+  const { paused = false, lent, works, idle, aside: other } = Object(value) as Record<string, unknown>;
   if (typeof paused !== "boolean") return "`paused` is true or false";
   if (lent !== undefined && !Number.isSafeInteger(lent)) return "`lent` says since when the pushes are its standby's";
   if (works !== undefined && works !== true) return "`works` is true, or not there";
+  if (idle !== undefined && idle !== true) return "`idle` is true, or not there";
   const aside = other === undefined ? undefined : parseSetUp(other);
   if (typeof aside === "string") return `\`aside\`: ${aside}`;
   if (aside !== undefined && isOn(aside) === isOn(its)) return "`aside` is the one on something else";
   return {
     ...{ ...its, paused },
     ...(lent === undefined ? {} : { lent: lent as number, ...(works === true ? { works } : {}) }),
+    ...(idle === true ? { idle } : {}),
     ...(aside === undefined ? {} : { aside }),
   };
 }

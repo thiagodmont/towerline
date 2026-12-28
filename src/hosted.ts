@@ -6,7 +6,17 @@ import type { Hosts } from "./hosting.ts";
 import type { Paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { isObject } from "./standby.ts";
-import { forgets, isOn, keeps, type On, readStarter, type SetUp, type StarterAt, setUpOn } from "./starterfile.ts";
+import {
+  forgets,
+  idles,
+  isOn,
+  keeps,
+  type On,
+  readStarter,
+  type SetUp,
+  type StarterAt,
+  setUpOn,
+} from "./starterfile.ts";
 import { pinnedOf } from "./starterlink.ts";
 
 /*
@@ -42,8 +52,8 @@ export function parseHosts(value: unknown): Hosts | undefined {
 
 /** How it is with the machine that is to host the standby. */
 export interface HostState {
-  /** By its id (`Machines.standbyId`). */
-  machine: string;
+  /** By its id (`Machines.standbyId`); undefined when it isn't known which one is to (`why`). */
+  machine: string | undefined;
   /** Whether it is known where the starter there is. */
   isThere: boolean;
   /** Why it isn't, or not at each of that machine's addresses; or what else is wrong. Nothing when all is well. */
@@ -73,7 +83,10 @@ export class Hosted {
     const { p, say } = options;
     try {
       this.#kept = readKept(p.host);
-      const its = setUpOn(readStarter(p.starter), "machine");
+      const at = readStarter(p.starter);
+      // The agent before was ended as it waited for the one in use: that one is as its user left it.
+      if (at?.idle) idles(p.starter, false);
+      const its = setUpOn(at, "machine");
       // It was to end, or another was to have it, and this agent was ended in between.
       if (its !== undefined && (its.machine !== this.#kept?.machine || its.key !== this.#kept?.key))
         forgets(p, "machine");
@@ -83,20 +96,21 @@ export class Hosted {
     }
   }
 
-  /** Which machine it is, and how that goes: none, when none is to. */
+  /** Which machine it is, and how that goes: none, when none is to. As the starter's file says it, when its own can't be read. */
   get state(): HostState | undefined {
-    if (this.#kept === undefined) return undefined;
-    const { machine } = this.#kept;
+    if (this.#kept === undefined && this.#broken === undefined) return undefined;
     const said = this.#said;
-    let isThere = false;
-    let why = this.#cant ?? (said === "nothing" ? "its Towerline is from before this: upgrade it" : said?.why);
+    let its: SetUp | undefined;
+    let why =
+      this.#broken ?? this.#cant ?? (said === "nothing" ? "its Towerline is from before this: upgrade it" : said?.why);
     try {
-      isThere = setUpOn(readStarter(this.#o.p.starter), "machine") !== undefined;
+      its = setUpOn(readStarter(this.#o.p.starter), "machine");
     } catch (error) {
       why ??= (error as Error).message;
     }
+    const isThere = its !== undefined;
     if (!isThere && said === undefined) why ??= "it wasn't heard yet";
-    return { machine, isThere, ...(why === undefined ? {} : { why }) };
+    return { machine: this.#kept?.machine ?? its?.machine, isThere, ...(why === undefined ? {} : { why }) };
   }
 
   /**
@@ -147,7 +161,8 @@ export class Hosted {
 
   /** That machine is to host it from now on. Throws when another does, or that isn't known. */
   begins(machine: string): void {
-    if (this.#broken !== undefined) throw new Error(this.#broken);
+    if (this.#broken !== undefined)
+      throw new Error(`${this.#broken}: \`towerline router remove\` with that machine's name first`);
     if (this.#kept?.machine === machine) return;
     if (this.#kept !== undefined) throw new Error("another machine hosts this one's standby");
     const kept: Kept = { schema: 1, machine, key: randomBytes(32).toString("base64url") };
@@ -193,6 +208,10 @@ function readKept(file: string): Kept | undefined {
   return { schema, machine, key };
 }
 
+/** What the machine that hosts it is called here: one that isn't known, or no more, has a name still. */
+export const nameOfHost = (machine: string | undefined, nameOf: (standbyId: string) => string | undefined): string =>
+  (machine === undefined ? undefined : nameOf(machine)) ?? UNNAMED;
+
 /** Where a standby is set up, or is to be, the one in use first: `state`, as the machine's is by `Hosted`. */
 export function placesOf(
   starter: string,
@@ -209,7 +228,7 @@ export function placesOf(
   const all: StandbyPlace[] = [];
   if (state !== undefined) {
     const { machine, isThere, why = null } = state;
-    all.push({ machine: nameOf(machine) ?? UNNAMED, inUse: inUse("machine"), isThere, why });
+    all.push({ machine: nameOfHost(machine, nameOf), inUse: inUse("machine"), isThere, why });
   }
   if (setUpOn(at, "cloudflare") !== undefined)
     all.push({ machine: null, inUse: inUse("cloudflare"), isThere: true, why: null });

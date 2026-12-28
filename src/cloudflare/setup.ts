@@ -11,7 +11,7 @@ import { ownName } from "../machines.ts";
 import type { Paths } from "../paths.ts";
 import { printable } from "../printable.ts";
 import { CELESTO, CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
-import { nothingToRun, readyView, untilIdle } from "../standbychanges.ts";
+import { nothingToRun, readyView, staysAsItWas, untilIdle } from "../standbychanges.ts";
 import { hashOf } from "../starterapi.ts";
 import { forgets, isOn, keeps, pauses, readStarter, type StarterAt, setUpOn } from "../starterfile.ts";
 import type { System } from "../system.ts";
@@ -252,17 +252,7 @@ export async function send(
     );
     return true;
   }
-  if (used.paused) {
-    say("It is paused, as it was: `towerline router resume` has it take over again");
-    return true;
-  }
-  if (used.lent !== undefined) {
-    say(
-      "It has your new pushes still, as you asked, and runs them as it was. Once `towerline router take-back` has given",
-    );
-    say("them back, it is made ready to take over with this Towerline");
-    return true;
-  }
+  if (staysAsItWas(used, say)) return true;
   // As this sending of it says, not what one before it said.
   const last = await readyView(here, {
     isIts: (prepared) => prepared.sent === sent,

@@ -169,7 +169,7 @@ It says what that machine will do, and asks. A moment later:
 ✓ It is ready: it takes over once this machine is away for 2 minutes, and gives back what it did when it returns
 ```
 
-There is nothing to do on that machine, now or after an upgrade: the standby has its Towerline. It starts only while your computer is away or you hand your pushes over, and that machine runs the jobs that are for `machine` too, for the standby.
+There is nothing to set up on that machine. After you upgrade Towerline on your computer, upgrade it there too, or let that machine [upgrade itself](/docs/targets/machine#let-a-runner-upgrade-itself): the standby has that machine's Towerline, and doesn't start while the two versions differ. It starts only while your computer is away or you hand your pushes over, and that machine runs the jobs that are for `machine` too, for the standby.
 
 **With one on Cloudflare too**, one of the two is in use, and the other stays set up with its keys:
 
@@ -307,7 +307,7 @@ Or choose **Remove…** on the dashboard's Router page (since 0.33.0). It waits 
 
 ## After an upgrade
 
-Once your computer has a new version of Towerline, the next standby gets the same one by itself. The starter stays as it was, and `towerline router` says so. It goes on working. To bring it up to date, run `towerline router add cloudflare` again: Enter at each key keeps the one that is there, then `y`. Or choose **Bring it up to date** on the dashboard's Router page (since 0.33.0).
+Once your computer has a new version of Towerline, the next standby gets the same one by itself. The starter stays as it was, and `towerline router` says so. It goes on working. To bring it up to date, run `towerline router add cloudflare` again: Enter at each key keeps the one that is there, then `y`. Or choose **Bring it up to date** on the dashboard's Router page (since 0.33.0). A standby [on a machine of yours](#on-a-machine-of-yours) has that machine's Towerline: upgrade it there too.
 
 ## When it doesn't work
 
@@ -317,8 +317,8 @@ Once your computer has a new version of Towerline, the next standby gets the sam
 | --- | --- |
 | `none is set up` | `towerline router add cloudflare`, or `add` with a machine's name. |
 | `standby on mini: it isn't there yet: …` | That machine is off, has another version of Towerline, or can't listen at its port: the line says which. It begins by itself once that is over. |
-| `one was cut short: …` | The last `add` or `remove` didn't get to its end. The same command goes on from there. |
-| `not known: its starter doesn't answer (…)` | Your computer has no network, or Cloudflare can't be reached. Your pushes run here meanwhile. If it stays so, run `add cloudflare` again. |
+| `one was cut short: …`, or `one on Cloudflare was cut short: …` | The last `add` or `remove` didn't get to its end. The same command goes on from there. |
+| `not known: its starter doesn't answer (…)` | Your computer has no network, or Cloudflare or the machine that hosts the standby can't be reached. Your pushes run here meanwhile. If it stays so, run `add cloudflare` again, or see that the machine is on, and can be reached at port 7433. |
 | `not ready yet: it is being prepared` | Wait a minute or two: it is installing Towerline in a container. |
 | `it can't start: …` | The reason is what failed there, such as an install. It tries again by itself, at least once an hour. |
 | `there for …, and it doesn't work: …` | It stands in, and something fails, which it says. It is tried again by itself. If it stays so, `pause` it and look at the reason. |
