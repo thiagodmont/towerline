@@ -780,7 +780,8 @@ async function lend(button, asked, at) {
   delete part.dataset.saving;
   button.setAttribute("aria-disabled", "false");
   if (done === undefined) keepTried(said, hash);
-  else if (location.hash === hash && hash.startsWith("#/router?do=")) {
+  // What was asked is done, but for a question that waited for the standby to be resumed.
+  else if (asked.paused !== false && location.hash === hash && hash.startsWith("#/router?do=")) {
     location.hash = "/router";
     return;
   }
@@ -788,7 +789,7 @@ async function lend(button, asked, at) {
   // The button is gone, and what does it again is in its place.
   if (document.activeElement === document.body)
     view
-      .querySelector(`a[href='#/router?do=${asked.paused === false ? "pause" : "hand-over"}']`)
+      .querySelector(`a[href='#/router?do=${asked.paused === false ? "pause-standby" : "hand-over"}']`)
       ?.focus({ preventScroll: true });
 }
 

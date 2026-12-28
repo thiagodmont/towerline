@@ -1687,14 +1687,15 @@ function lendPanel({ missing }: RouterView, on: string, name: string): Html {
 <p class="do"><button class="b solid" name="lend">Hand over</button> <a class="b" href="${route(ROUTER)}">Cancel</a></p></form>`;
 }
 const HAND_OVER = "hand-over";
-const PAUSE = "pause";
+// Not a machine's `pause`: with that machine gone, its question isn't this one.
+const PAUSE = "pause-standby";
 
 /**
  * What pauses the standby, which asks first, or has it take over again: only on this router's own page. One that routes for good
- * is paused by nobody: who does is chosen.
+ * is paused by nobody: who does is chosen. Nor is one that is being removed or changed over, which rests for that.
  */
 function pauseButton(router: RouterView, asked: RouterAsked, isAsked: boolean): Html | "" {
-  if (asked.pauses !== true || isAsked) return "";
+  if (asked.pauses !== true || isAsked || !isFree(asked)) return "";
   return router.standby?.paused === true
     ? html`<button type="button" class="b" data-machines="resume-standby">Resume</button>`
     : html`<a class="b" href="${route(ROUTER, { do: PAUSE })}">Pause…</a>`;
@@ -1702,7 +1703,7 @@ function pauseButton(router: RouterView, asked: RouterAsked, isAsked: boolean): 
 
 /** Whether that was pressed, and the page asks for sure. One that is paused already isn't asked about. */
 const asksToPause = (router: RouterView, asked: RouterAsked): boolean =>
-  asked.pauses === true && asked.change === PAUSE && !isOfMachine(asked) && router.standby?.paused === false;
+  asked.pauses === true && asked.change === PAUSE && isFree(asked) && router.standby?.paused === false;
 
 /** What comes of pausing it, before it is done. */
 function pausePanel({ lent, machine }: StandbyView, on: string, name: string): Html {

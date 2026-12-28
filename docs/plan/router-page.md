@@ -33,9 +33,10 @@ doesn't ask. What it does: docs/plan/hand-over.md.
 
 ## Pausing the standby (TOW-132)
 
-"Pause…" is beside its name too, and asks first (`?do=pause`): what waits meanwhile, and that pushes handed over come back. "Resume" takes its
+"Pause…" is beside its name too, and asks first (`?do=pause-standby`): what waits meanwhile, and that pushes handed over come back. "Resume" takes its
 place, and doesn't ask. Both do what the box under who routes does, which stays. It is for whoever looks for all of the standby in one
-place: set it up, hand over, pause, remove. Neither is there where the standby routes for good.
+place: set it up, hand over, pause, remove. Neither is there where the standby routes for good, nor while it is removed or changed over, as it
+rests for that. "Resume" leaves a question that is open as it is: "Hand over now?" says itself that the standby is to be resumed first.
 
 ## Choosing who routes (TOW-120)
 

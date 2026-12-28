@@ -648,8 +648,11 @@ for (const hand of ["pointer", "keyboard"] as const) {
           ...[expect.stringContaining(why), expect.stringContaining("Hand over")],
         ]);
         await page.js("unheld()");
-        await pause(false);
-        await until("it to be said no more", async () => (await page.text("#lend-said")) === "");
+        // Resumed right there, the question stays: it said to do that first.
+        await page.use("button[data-machines='resume-standby']");
+        await until("the keyboard on what pauses it", async () => `${await at()}`.includes("Pause…"));
+        await page.sees("Hand over now?", ".standby");
+        expect([await page.address(), await page.text("#lend-said")]).toEqual(["/#/router?do=hand-over", ""]);
         await page.use(".standby [name='lend']");
         await page.sees("It has your new pushes for ", ".standby");
         await page.sees("as you asked: 1 job runs there, 2 wait.", ".standby");
@@ -662,7 +665,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
         expect([await at(), kept(), lent]).toEqual([expect.stringContaining("Hand over now…"), undefined, false]);
         // Paused beside its name once that is asked, and resumed without: the keyboard goes to what undoes each.
         const paused = () => (JSON.parse(readFileSync(file, "utf8")) as { paused?: boolean }).paused;
-        const rests = "a[href='#/router?do=pause']";
+        const rests = "a[href='#/router?do=pause-standby']";
         await page.use(rests);
         await page.sees("Pause the standby?", ".standby");
         expect([await at(), paused()]).toEqual([expect.stringContaining("Pause the standby?"), false]);

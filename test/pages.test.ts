@@ -1219,7 +1219,7 @@ describe("the Router page", () => {
   };
 
   it("pauses the standby once that is asked for sure, and has it go on", () => {
-    const link = '<a class="b" href="#/router?do=pause">Pause…</a>';
+    const link = '<a class="b" href="#/router?do=pause-standby">Pause…</a>';
     const resume = '<button type="button" class="b" data-machines="resume-standby">Resume</button>';
     const form = '<form class="panel" data-machines="pause-standby" aria-labelledby="pause-title">';
     expect([section({}).includes(link), section({}).includes(resume)]).toEqual([true, false]);
@@ -1231,23 +1231,29 @@ describe("the Router page", () => {
       true,
     ]);
     // Not by a dashboard that changes nothing, nor where that one routes for good.
-    expect(section({}, {}, { pauses: false, change: "pause" })).not.toMatch(/Pause…|pause-standby/);
+    expect(section({}, {}, { pauses: false, change: "pause-standby" })).not.toMatch(/Pause…|pause-standby/);
     const stands = { since: now, why: null, jobs: null };
-    const routes = section({ lent: now, works: true, stands }, { takes: false }, { change: "pause" });
+    const routes = section({ lent: now, works: true, stands }, { takes: false }, { change: "pause-standby" });
     expect(routes).not.toMatch(/Pause…|pause-standby/);
-    const asks = section({}, {}, { change: "pause" });
+    const asks = section({}, {}, { change: "pause-standby" });
     expect([asks.includes(form), asks.includes(link)]).toEqual([true, false]);
     expect(asks).toContain('data-first tabindex="-1">Pause Cloudflare?</h2>');
     expect(asks).toContain(
       "<p>While mac is away, your pushes wait for it. What Cloudflare began goes on to its end, and comes here. It stays set up, with its keys, until you resume it.</p>",
     );
     // The pushes that it was handed for now, and one on a machine, which has that one's own sign-ins.
-    const lent = section({ lent: now, works: false, stands }, { takes: false }, { change: "pause" });
+    const lent = section({ lent: now, works: false, stands }, { takes: false }, { change: "pause-standby" });
     expect(lent).toContain("your pushes wait for it. Your new pushes are mac&#39;s again first. What Cloudflare began");
-    expect(section({ machine: "phone" }, {}, { change: "pause" })).toContain("It stays set up, until you resume it.");
-    // Paused already, or a machine's own question: nothing is asked of it.
-    expect(section({ paused: true }, {}, { change: "pause" })).not.toContain(form);
-    expect(section({}, {}, { change: "pause", machine: "mac" })).toContain(link);
+    expect(section({ machine: "phone" }, {}, { change: "pause-standby" })).toContain(
+      "It stays set up, until you resume it.",
+    );
+    // Not while it is removed or changed over: it rests for that, and going on would end it.
+    const changing = { what: "use", on: "phone", since: now, lines: [], ended: null } as unknown as never;
+    for (const paused of [true, false])
+      expect(section({ paused }, {}, { changing, change: "pause-standby" })).not.toMatch(/Pause…|Resume|pause-standby/);
+    // Paused already, or a machine's own question, also once that one is gone: nothing is asked of it.
+    expect(section({}, {}, { change: "pause" })).not.toContain(form);
+    expect(section({ paused: true }, {}, { change: "pause-standby" })).not.toContain(form);
   });
 
   it("has it take the new pushes though this machine is there, once that is asked for sure, and gives them back", () => {
