@@ -43,7 +43,8 @@ out for itself what it runs (`src/ownjob.ts`).
 - **What is run is made from that commit's files** (`recipeOf`), as a run on the router makes it: the set that its settings name for the
   branch, a job of that set, an entry of its matrix, its container, `github` and `inputs`. The job's `targets:` let a machine have it,
   this one has its labels (as the router said them) and the system of its `runs-on`, and its weight is the settings', so it takes
-  no fewer slots than it should. Its `if:` is asked here too.
+  no fewer slots than it should. Its `if:` is asked here too. Where a job may go is said by the same functions as in a run there: a
+  command that doesn't say what it runs on stays on the router's own machine, and what needs a secret or services goes to none.
 - **What the jobs before it gave is believed, as far as it is words** (`isPlain`). A script has such a text in it as if it had been
   typed there, so what is taken is what is known to be harmless, and not all but what is known to do harm. It is an output that the
   job in question has: letters, digits, spaces and `. _ / : @ + , % -`, with no word that is an option of a command (`--x`); or

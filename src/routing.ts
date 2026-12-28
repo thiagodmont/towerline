@@ -174,6 +174,22 @@ export function onlyOwn(targets: readonly string[]): boolean {
 }
 
 /**
+ * What a command may run on: in a container it has nothing of one machine's own, so any that makes one will do; and one
+ * with labels of its own says with them what it needs, so any machine that has them will (none named).
+ */
+export function commandSystems({
+  runsOn,
+  container,
+  ownLabels,
+}: {
+  runsOn?: string[];
+  container?: unknown;
+  ownLabels?: true;
+}): string[] | undefined {
+  return runsOn ?? (container !== undefined ? ["linux"] : ownLabels === true ? [] : undefined);
+}
+
+/**
  * The queue's targets for those a project's settings list. `local` is this machine, then the user's others when `others`
  * can run jobs; a list that names `machine` itself says where those come. `here` is this machine alone.
  */

@@ -31,6 +31,7 @@ import {
   awayNotes,
   type Container,
   cloudTargetNames,
+  commandSystems,
   GITHUB,
   HERE,
   HERE_VAR,
@@ -331,22 +332,6 @@ function containerSuits(runsOn: Value, sys: Pick<System, "arch">): boolean {
 function knownTo(container: Container | string | undefined, known: readonly KnownTarget[] | undefined) {
   if (container === undefined) return known;
   return known?.map((k) => (k.name === MACHINE ? { ...k, systems: ["linux"] } : k));
-}
-
-/**
- * What a command may run on: in a container it has nothing of one machine's own, so any that makes one will do; and one
- * with labels of its own says with them what it needs, so any machine that has them will (none named).
- */
-function commandSystems({
-  runsOn,
-  container,
-  ownLabels,
-}: {
-  runsOn?: string[];
-  container?: unknown;
-  ownLabels?: true;
-}): string[] | undefined {
-  return runsOn ?? (container !== undefined ? ["linux"] : ownLabels === true ? [] : undefined);
 }
 
 export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): ProjectJob {

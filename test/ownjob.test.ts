@@ -35,9 +35,12 @@ jobs:
   ci/here: { targets: [here] }
   ci/boxed: { container: "node:24" }
   ci/labelled: { labels: [gpu, prod-net] }
+  ci/stays: { run: "./deploy.sh" }
+  ci/has: { run: "./deploy.sh", labels: [gpu] }
+  ci/deploys: { on: { here: { skip: [deploy] } } }
   ci/lint: { run: "echo linted", targets: [machine], runs-on: linux }
 sets:
-  all: [ci/test, ci/cloud, ci/here, ci/boxed, ci/lint, ci/labelled]
+  all: [ci/test, ci/cloud, ci/here, ci/boxed, ci/lint, ci/labelled, ci/stays, ci/has, ci/deploys, ci/served]
   deploys: [site/deploy]
 watch: { main: all, "release/*": deploys, "wip/*": false }
 `;
@@ -61,6 +64,10 @@ jobs:
   here: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
   boxed: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
   labelled: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  deploys:
+    runs-on: ubuntu-latest
+    steps: [{ run: "true" }, { name: deploy, run: "deploy \${{ secrets.KEY }}" }]
+  served: { runs-on: ubuntu-latest, services: { db: { image: postgres } }, steps: [{ run: "true" }] }
   person: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
 `;
 const SITE = `
@@ -176,6 +183,10 @@ describe("what a standby says of a job", () => {
         " ",
         "true",
         "-1",
+        "-1.5 a",
+        "a -10",
+        "-",
+        '["-1", "-"]',
         "1.2.3-rc.1",
         "src/a b.ts, ../c",
         "a - b",
@@ -209,7 +220,20 @@ describe("what a standby says of a job", () => {
         "f(x)",
       ],
       // Options, also as a shell makes them of braces.
-      ...["--upload-pack=evil", "--x", "main -x", '["--x"]', '{"--x":1}', "{a,--b}", "{,}--x", '["a -x"]'],
+      ...[
+        "--upload-pack=evil",
+        "--x",
+        "main -x",
+        "-4o.bashrc x",
+        "a -4K./f",
+        "-1x",
+        '["-4o"]',
+        '["--x"]',
+        '{"--x":1}',
+        "{a,--b}",
+        "{,}--x",
+        '["a -x"]',
+      ],
       // What begins a comment, sets a variable, or names files.
       ...["prod #", "#3", '["#"]', "BASH_ENV=x", "a=b", "*", "~/x", "a?", "!x", "a^"],
       // A quote that isn't closed, or closes one of the script's: only whole JSON has any.
@@ -283,6 +307,14 @@ describe("what a machine runs for a job that a standby names", () => {
     const mac = { system: "macos" };
     expect(await refusal(recipe({}, mac))).toBe("it runs on ubuntu-latest (`runs-on`), which this machine isn't");
     expect(await refusal(recipe({ name: "ci/lint", needs: {} }, mac))).toContain("it runs on linux (`runs-on`)");
+    // A command that says nothing of what it needs may need what its router's machine alone has.
+    expect(await no({ name: "ci/stays" })).toBe(
+      "it doesn't say what it runs on (`runs-on`), so it stays on its router's own machine",
+    );
+    expect((await recipe({ name: "ci/has", needs: {} }, mac)).spec).toEqual({ command: "ci/has" });
+    // What the steps ask for that no machine gives: a secret, unless they are left out there, and services.
+    expect(await no({ name: "ci/deploys" })).toBe("a machine can't run it: the secret `KEY`");
+    expect(await no({ name: "ci/served" })).toContain("a machine can't run it: ");
     // In a container it has Linux there too.
     expect((await recipe({ name: "ci/boxed", needs: {} }, mac)).container).toEqual({ image: "node:24" });
   });

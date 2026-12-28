@@ -7,13 +7,14 @@ import { labelsNamed, lacking } from "./labels.ts";
 import type { GivenJob } from "./machine.ts";
 import { weightAway } from "./model.ts";
 import { printable } from "./printable.ts";
-import { jobRouting, MACHINE, queueTargets } from "./routing.ts";
+import { commandSystems, jobRouting, MACHINE, queueTargets } from "./routing.ts";
 import { commitFiles, readSettings, type Settings, watchedBy } from "./settings.ts";
 import type { Heard } from "./standby.ts";
 import type { StepsSpec } from "./steps.ts";
 import { headOf } from "./watch.ts";
 import { Refusal, type RouterSide } from "./worker.ts";
 import {
+  blockersOn,
   type Entry,
   entryName,
   field,
@@ -66,11 +67,10 @@ const COMMIT_MS = 10 * 60_000;
 /** The longest output of a job that is believed. */
 const MOST_OUTPUT = 64 * 1024;
 
-/**
- * Words with spaces between: letters, digits, and what paths, versions and addresses have. None is an option of the command that
- * is given it (`-1` is no option).
- */
-const WORDS = String.raw`(?!-[^\s\d])(?:[\p{L}\p{N}._/:@+,%-]| (?!-[^\s\d]))*`;
+/** An option of the command that a word is given to: anything after a `-`, but for a number, whole. */
+const OPTION = String.raw`-(?!(?:\d+(?:\.\d+)?)?(?:[\s"]|$))`;
+/** Words with spaces between: letters, digits, and what paths, versions and addresses have. None is an option. */
+const WORDS = String.raw`(?!${OPTION})(?:[\p{L}\p{N}._/:@+,%-]| (?!${OPTION}))*`;
 const PLAIN = new RegExp(`^${WORDS}$`, "u");
 /** The same in JSON, each text by itself: of two values with one name, a parser says the last. */
 const LISTED = new RegExp(
@@ -200,10 +200,14 @@ export async function recipeOf(
   const machine = { system: routing.container === undefined ? its.system : "linux", arch: its.arch };
   if (job === undefined) {
     if (name !== key) throw new Refusal("a command has no matrix");
-    if (!suits({ runsOn: routing.runsOn ?? [], command: true }, machine))
-      throw new Refusal(otherSystem(routing.runsOn));
+    const runsOn = commandSystems(routing);
+    if (runsOn === undefined)
+      throw new Refusal("it doesn't say what it runs on (`runs-on`), so it stays on its router's own machine");
+    if (!suits({ runsOn, command: true }, machine)) throw new Refusal(otherSystem(runsOn));
     return { spec: { command: key }, ...container };
   }
+  const barred = blockersOn(job, settings, MACHINE);
+  if (barred.length > 0) throw new Refusal(`a machine can't run it: ${printable(barred.join("; "))}`);
   try {
     return { spec: specOf(job, name, needs, { repo, branch, commit }, machine), ...container };
   } catch (error) {
@@ -258,7 +262,7 @@ function specOf(
   };
 }
 
-const otherSystem = (runsOn: readonly string[] = []) =>
+const otherSystem = (runsOn: readonly string[]) =>
   `it runs on ${printable(runsOn.join(", "))} (\`runs-on\`), which this machine isn't`;
 
 /** Throws unless what is said of the jobs that one needs is of those alone, and what they gave is outputs of theirs. */
