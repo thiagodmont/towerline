@@ -9,6 +9,7 @@ import { AgentClient, ensureAgent } from "./client.ts";
 import { type Given, type RunHow, TELL_MS, Telling } from "./coming.ts";
 import { type Config, readConfig } from "./config.ts";
 import { type ContainSpec, noContainers } from "./container.ts";
+import { dispatchInputs, githubOf, type Strategy, statusOf, strategyOf } from "./contexts.ts";
 import {
   condition,
   ExpressionFailure,
@@ -650,12 +651,6 @@ function asksBefore(job: WorkflowJob, platform: string, github: Record<string, V
 
 /** Each job's result and outputs, for the `needs` of those after it. */
 type Needs = StepsSpec["needs"];
-
-/** A job's `strategy`, read. */
-interface Strategy {
-  failFast: boolean;
-  maxParallel: number;
-}
 
 /** A job of the project's and those it needs, itself last: or one command of the settings (`run:`). */
 interface JobPlan {
@@ -1599,14 +1594,7 @@ async function runWorkflowJob(
       return [id, { result, outputs }];
     }),
   );
-  const results = Object.values(needs).map((n) => n.result);
-  const status: Status = results.includes("cancelled")
-    ? "cancelled"
-    : results.includes("failure")
-      ? "failure"
-      : results.includes("skipped")
-        ? "skipped"
-        : "success";
+  const status = statusOf(needs);
   const context = await run.contextOf(job.workflow);
   const { github, inputs } = context;
   const contexts: Record<string, Value> = { github, inputs, vars: {}, secrets: {}, needs };
@@ -1707,11 +1695,7 @@ async function runWorkflowJob(
       const sent = placesSent(could, asked, context.pushed, options, run.background !== undefined, hasLabels);
       return { entry, targets: planned.away && context.pushed ? placesAway(sent, labels, run.known) : sent };
     });
-    const given = field(job.token, "strategy");
-    strategy = {
-      failFast: truthy(valueOf(field(given, "fail-fast"), scope) ?? true),
-      maxParallel: Number(valueOf(field(given, "max-parallel"), scope) ?? entries.length) || entries.length,
-    };
+    strategy = strategyOf(job, scope, entries.length);
   } catch (error) {
     if (!(error instanceof ExpressionFailure || error instanceof MatrixFailure)) throw error;
     // Its if, matrix or strategy can't be read (a needed job's output that isn't there): it fails, saying why.
@@ -2379,44 +2363,5 @@ function labelsOf(runsOn: Value): string[] {
 /** The `github` context of a run here: its commit, branch and repository, and the event (a dispatch when it can be). */
 export async function githubContext(workflow: Workflow, options: Options, sys: System): Promise<Record<string, Value>> {
   const made = await madeFor(options, sys);
-  const repository = made.repo === undefined ? "" : (/[:/]([^/:]+\/[^/]+?)(?:\.git)?$/.exec(made.repo)?.[1] ?? "");
-  // A pull request's run (`towerline pull-request run`): its event, and the branches it is between.
-  const pull = options.pull?.event.pull_request as { head?: { ref?: unknown }; base?: { ref?: unknown } } | undefined;
-  return {
-    event_name: options.pull !== undefined ? "pull_request" : workflow.dispatch ? "workflow_dispatch" : "push",
-    event: options.pull?.event ?? {},
-    sha: made.commit ?? "",
-    ref: made.branch === undefined ? "" : `refs/heads/${made.branch}`,
-    ref_name: made.branch ?? "",
-    ref_type: "branch",
-    head_ref: typeof pull?.head?.ref === "string" ? pull.head.ref : "",
-    base_ref: typeof pull?.base?.ref === "string" ? pull.base.ref : "",
-    repository,
-    repository_owner: repository.split("/")[0] ?? "",
-    workspace: sys.cwd,
-    workflow: workflow.title ?? workflow.file,
-    actor: sys.env.USER ?? "",
-    run_id: "1",
-    run_number: "1",
-    run_attempt: "1",
-    server_url: "https://github.com",
-    action: "",
-    token: "",
-  };
-}
-
-/** A dispatch's inputs, each its default: what `inputs` says when the job is started by hand with none given. */
-function dispatchInputs(workflow: Workflow): Record<string, Value> {
-  const inputs = field(field(field(workflow.root, "on"), "workflow_dispatch"), "inputs");
-  const none: Scope = { contexts: {}, status: "success" };
-  const said = valueOf(inputs, none);
-  if (said === null || typeof said !== "object" || Array.isArray(said)) return {};
-  return Object.fromEntries(
-    Object.entries(said).map(([name, input]) => [
-      name,
-      input !== null && typeof input === "object" && !Array.isArray(input)
-        ? ((input as Record<string, Value>).default ?? "")
-        : "",
-    ]),
-  );
+  return githubOf(workflow, made, { workspace: sys.cwd, actor: sys.env.USER ?? "" }, options.pull);
 }

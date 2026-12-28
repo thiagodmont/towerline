@@ -90,6 +90,12 @@ export function field(token: TemplateToken | undefined, key: string): TemplateTo
   return token !== undefined && isMapping(token) ? token.find(key) : undefined;
 }
 
+/** A mapping's keys; none for what isn't one. */
+export function keysOf(token: TemplateToken | undefined): string[] {
+  if (token === undefined || !isMapping(token)) return [];
+  return [...token].flatMap(({ key }) => (isString(key) ? [key.value] : []));
+}
+
 /** A plain string's value (no expression in it), or nothing. */
 export function literal(token: TemplateToken | undefined): string | undefined {
   return token !== undefined && isString(token) ? token.value : undefined;
@@ -188,7 +194,7 @@ function triggers(on: TemplateToken | undefined): string[] {
   if (on === undefined) return [];
   if (isString(on)) return [on.value];
   if (isSequence(on)) return strings(on);
-  if (isMapping(on)) return [...on].flatMap(({ key }) => (isString(key) ? [key.value] : []));
+  if (isMapping(on)) return keysOf(on);
   return [];
 }
 
