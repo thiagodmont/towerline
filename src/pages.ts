@@ -27,7 +27,6 @@ import {
   capital,
   Html,
   html,
-  itself,
   listed,
   type Part,
   plural,
@@ -1291,11 +1290,11 @@ ${mapPart(view, ls, now, asked)}
 <section class="routing" aria-labelledby="who-title"><h2 id="who-title">Who routes</h2>
 ${whoPart(view, asked)}
 <p class="said" id="standby-said" role="status"></p></section>
-${standbyPart(asked, itself(here), now, clock)}
+${standbyPart(asked, now, clock)}
 ${
   asked.cloudflare === undefined || asked.router === undefined
     ? ""
-    : html`${keysThere(asked.cloudflare, asked.router, asked, { here: itself(here), now, clock })}
+    : html`${keysThere(asked.cloudflare, asked.router, asked, { now, clock })}
 ${doingPart(asked.cloudflare, isOfMachine(asked) ? {} : asked, clock)}`
 }
 ${machinesPart(view, ls, now, asked)}
@@ -1331,7 +1330,7 @@ function placesOf(
   const own = machines
     .filter((m) => m.here || m !== router)
     .map((m): Place => {
-      const place = { name: m.here ? capital(itself(m)) : m.name, target: LOCAL };
+      const place = { name: m.here ? "This machine" : m.name, target: LOCAL };
       const what = m.here ? m.name : m.system === null ? "" : systemName(m.system);
       const nowhere = { ...place, said: "no jobs go there", goes: false };
       // Its permission to push isn't about the jobs that go there.
@@ -1407,7 +1406,7 @@ function mapPart(
         : rests
           ? ["Routes again in a minute", false]
           : ["Routes now", true];
-  const name = router === undefined ? "No router" : router.here ? capital(itself(router)) : router.name;
+  const name = router === undefined ? "No router" : router.here ? "This machine" : router.name;
   return html`<section class="map${projects.length === 0 ? " bare" : ""}" data-part="map" aria-labelledby="map-title"><h2 class="sr" id="map-title">Where jobs go</h2>
 ${
   projects.length === 0
@@ -1419,7 +1418,7 @@ ${
 <div class="who"><p class="hub${on ? " routes" : ""}"><b>${name}</b> <span>${is}</span></p>${
     standby === undefined
       ? ""
-      : html`<p class="hub by${away ? " routes" : ""}"><b>${standby.on ?? "Its standby"}</b> <span>${standbyShort(standby, its?.hears.length === 0, itself(here))}</span></p>`
+      : html`<p class="hub by${away ? " routes" : ""}"><b>${standby.on ?? "Its standby"}</b> <span>${standbyShort(standby, its?.hears.length === 0)}</span></p>`
   }</div>
 <ul class="to" aria-label="Places that jobs can go to">${placesOf(view, ls, now, clouds).map(
     ({ name, what, said, target, goes }) =>
@@ -1428,7 +1427,7 @@ ${
 }
 
 /** How a standby is, in the few words beside its station. */
-function standbyShort({ is, takes, lent, why }: LsStandby, isDeaf: boolean, here: string): Part {
+function standbyShort({ is, takes, lent, why }: LsStandby, isDeaf: boolean): Part {
   if (is === "silent") return html`<span class="bad">Doesn't answer</span>`;
   if (is === "there" && why !== null) return html`<span class="bad">Is there, and doesn't work</span>`;
   if (is === "there") return takes ? "Ends what it began" : "Has your pushes now";
@@ -1436,26 +1435,25 @@ function standbyShort({ is, takes, lent, why }: LsStandby, isDeaf: boolean, here
   if (is === "preparing") return "Not ready yet";
   if (is === "broken") return html`<span class="bad">Can't start</span>`;
   if (lent !== null && !takes) return "Is starting";
-  return isDeaf ? html`<span class="bad">Hears no push</span>` : `Takes over when ${here} is away`;
+  return isDeaf ? html`<span class="bad">Hears no push</span>` : `Takes over when this machine is away`;
 }
 
 /** Who has the queue, and what becomes of it while that one is away: its standby takes over, or not, as it is ticked here. */
 function whoPart(view: MachinesView, { router: its, pauses, cloudflare }: RouterAsked): Html {
   const router = view.machines.find((m) => m.role.router);
   const here = view.machines.find((m) => m.here);
-  const me = itself(here);
   const does = "has the queue, and says where each job goes";
-  const turn = takesOver(its?.standby ?? null, me, pauses === true);
+  const turn = takesOver(its?.standby ?? null, pauses === true);
   if (router !== undefined && !router.here) {
     // One that had a standby before it joined another machine's queue has it still, for its own.
-    return html`<div data-part="who"><p><b>${router.name}</b> ${does}. ${capital(me)} runs jobs for it, and what you start here.</p>${
+    return html`<div data-part="who"><p><b>${router.name}</b> ${does}. This machine runs jobs for it, and what you start here.</p>${
       router.connected
         ? ""
-        : html`<p>It isn't connected now: what you push here goes to the queue of ${me} meanwhile.</p>`
+        : html`<p>It isn't connected now: what you push here goes to the queue of this machine meanwhile.</p>`
     }${turn}</div>`;
   }
   const runs = here?.slots === 0 ? "It has no slots, so it runs none itself." : "It runs jobs too.";
-  const who = html`<p><b>${capital(me)}</b> ${does}. ${runs}</p>`;
+  const who = html`<p><b>This machine</b> ${does}. ${runs}</p>`;
   // One is being made, or deleted: how that goes is below.
   if (turn === "" && cloudflare?.work?.ended === null)
     return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away now.</p></div>`;
@@ -1477,14 +1475,14 @@ function whoPart(view: MachinesView, { router: its, pauses, cloudflare }: Router
 }
 
 /** Whether its standby takes over while this machine is away, to be ticked where it can be changed; nothing without one. */
-function takesOver(standby: RouterView["standby"], me: string, pauses: boolean): Html | "" {
+function takesOver(standby: RouterView["standby"], pauses: boolean): Html | "" {
   if (standby === null) return "";
   const { paused, address } = standby;
   const on = placeOf(address) ?? "The standby";
   const minutes = plural(SILENT_MS / 60_000, "minute");
   return pauses
-    ? html`<label class="turn"><input type="checkbox" data-machines="standby"${paused ? "" : html` checked`}><span>${on} takes over while ${me} is away <span class="quiet">after ${minutes}, and gives everything back</span></span></label>`
-    : html`<p>${on} ${paused ? "is paused: it takes over no more" : `takes over while ${me} is away, after ${minutes}, and gives everything back`}.</p>`;
+    ? html`<label class="turn"><input type="checkbox" data-machines="standby"${paused ? "" : html` checked`}><span>${on} takes over while this machine is away <span class="quiet">after ${minutes}, and gives everything back</span></span></label>`
+    : html`<p>${on} ${paused ? "is paused: it takes over no more" : `takes over while this machine is away, after ${minutes}, and gives everything back`}.</p>`;
 }
 
 /**
@@ -1636,10 +1634,10 @@ function asksToLend(router: RouterView, asked: RouterAsked): boolean {
 }
 
 /** What comes of handing the new pushes over, before it is done. */
-function lendPanel({ missing }: RouterView, on: string, here: string): Html {
+function lendPanel({ missing }: RouterView, on: string): Html {
   const left = missing.filter(({ why }) => why !== WATCHES_NONE).map(({ project }) => project);
   return html`<form class="panel" data-machines="lend" aria-labelledby="lend-title"><h2 id="lend-title" data-first tabindex="-1">Hand over now?</h2>
-<p>${on} takes your new pushes from now on, though ${here} is awake, until you take them back. What runs here goes on to its end. Good for trying it without closing the lid.</p>
+<p>${on} takes your new pushes from now on, though this machine is awake, until you take them back. What runs here goes on to its end. Good for trying it without closing the lid.</p>
 <p class="quiet">A job that only your own machines can run waits until then${
     left.length === 0 ? "" : `, and so do the pushes of ${listed(left)}`
   }. What a pre-push hook or a terminal here starts still runs here.</p>
@@ -1648,7 +1646,7 @@ function lendPanel({ missing }: RouterView, on: string, here: string): Html {
 const HAND_OVER = "hand-over";
 
 /** This router's standby: how it is, whose pushes it hears and whose it doesn't, and what it did last. Nothing, with none. */
-function standbyPart(asked: RouterAsked, here: string, now: number, clock: Clock): Html {
+function standbyPart(asked: RouterAsked, now: number, clock: Clock): Html {
   const { router, back } = asked;
   if (router?.standby == null) return html`<section data-part="standby" hidden></section>`;
   const { standby, hears, missing } = router;
@@ -1690,8 +1688,8 @@ function standbyPart(asked: RouterAsked, here: string, now: number, clock: Clock
     .join(
       ", ",
     )}</span></h2>${buttons.length === 0 ? "" : html`<span class="right">${buttons.map((one, i) => html`${i === 0 ? "" : " "}${one}`)}</span>`}</div>${
-    isFine ? "" : html`<p class="is">${standbyWords(its, now, hears.length === 0, here)}</p>`
-  }${isAsked ? lendPanel(router, its.on ?? "The standby", here) : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
+    isFine ? "" : html`<p class="is">${standbyWords(its, now, hears.length === 0)}</p>`
+  }${isAsked ? lendPanel(router, its.on ?? "The standby") : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
     whyNot === undefined ? "" : quoted(`${capital(whyNot)}.`)
   }</p><dl>${rows
     .filter(([, values]) => values.length > 0)
@@ -1701,18 +1699,17 @@ function standbyPart(asked: RouterAsked, here: string, now: number, clock: Clock
 }
 
 /** How a standby is, as its part of the page says it. */
-function standbyWords(its: LsStandby, now: number, isDeaf: boolean, here: string): Part {
+function standbyWords(its: LsStandby, now: number, isDeaf: boolean): Part {
   const { takes, paused, lent, is, since, why } = its;
   const because = quoted(why === null ? "" : `${why}.`);
   const rests = paused ? " It is paused, and takes over no more." : "";
   // Whether it heard of the pause isn't known then.
   const kept = paused ? " It is paused here, and its starter is told once it answers." : "";
-  const meanwhile = lent !== null && takes ? ` New pushes run on ${here} until it does.` : "";
+  const meanwhile = lent !== null && takes ? ` New pushes run on this machine until it does.` : "";
   if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${kept}${meanwhile}`;
   if (is === "there") {
     const there = span(now - (since ?? now));
-    const back =
-      lent === null ? "" : ` ${capital(here)} takes your pushes back by itself when that lasts for 10 minutes.`;
+    const back = lent === null ? "" : ` This machine takes your pushes back by itself when that lasts for 10 minutes.`;
     if (why !== null)
       return html`<b class="bad">It is there for ${there}, and doesn't work:</b> ${because}${rests}${back}`;
     if (lent !== null) {
@@ -1720,10 +1717,10 @@ function standbyWords(its: LsStandby, now: number, isDeaf: boolean, here: string
       return html`<b>It has your new pushes</b> for ${lentFor(now - lent)}, as you asked${does === undefined ? "" : `: ${does}`}.`;
     }
     return takes
-      ? html`<b>It ends what it began.</b> It is there for ${there}. New pushes are ${here}'s.${rests}`
-      : html`<b>It has your pushes</b>, for ${there}. ${capital(here)} takes them back in a minute, with all that it did.${rests}`;
+      ? html`<b>It ends what it began.</b> It is there for ${there}. New pushes are this machine's.${rests}`
+      : html`<b>It has your pushes</b>, for ${there}. This machine takes them back in a minute, with all that it did.${rests}`;
   }
-  if (is === "paused") return html`<b>Paused.</b> Pushes wait for ${here} while it is away.`;
+  if (is === "paused") return html`<b>Paused.</b> Pushes wait for this machine while it is away.`;
   if (is === "preparing") return html`<b>Not ready yet.</b> Its starter prepares it.`;
   if (is === "broken") return html`<b class="bad">It can't start.</b> ${because}`;
   if (lent !== null) return html`<b>It gets your new pushes</b> in a moment, as you asked.`;
@@ -1739,7 +1736,6 @@ function cloudsPart(
   { clouds, edits = false, keys, cloud, change }: RouterAsked,
 ): Html {
   const router = view.machines.find((m) => m.role.router);
-  const here = itself(view.machines.find((m) => m.here));
   const edited = edits && clouds !== undefined && !("wrong" in clouds) && CLOUD_NAMES.includes(cloud ?? "");
   const saved = keys?.keys.find((key) => key.name === cloud)?.saved;
   const over = clouds !== undefined && "config" in clouds ? clouds.config.targetsOver : null;
@@ -1764,7 +1760,7 @@ function cloudsPart(
         : "";
       return html`<tr${its === undefined ? html` class="quiet"` : ""}><td><span aria-hidden="true" class="${its === undefined ? "mark" : `dot ${targetClass(name)}`}"></span><b>${targetName(name)}</b></td><td>${cloudStatus(on, over !== null, its, running, now)}</td>${cell(its === undefined && running === 0 ? undefined : running)}${cell(its?.room)}${cell(cloudKey(name, its, key))}${acts}</tr>${
         edited && name === cloud
-          ? html`<tr class="ask choose" data-key="${name} edit"><td colspan="6"><fieldset>${editPart(name, { config, its, on: on && over === null, key, change, running, clock, here, keychain: keys?.kept === "keychain" })}
+          ? html`<tr class="ask choose" data-key="${name} edit"><td colspan="6"><fieldset>${editPart(name, { config, its, on: on && over === null, key, change, running, clock, keychain: keys?.kept === "keychain" })}
 <p class="said" id="cloud-said" role="status"></p></fieldset></td></tr>`
           : ""
       }`;
@@ -1780,7 +1776,7 @@ function cloudsPart(
   return html`<section class="routing" aria-labelledby="clouds-title"><h2 id="clouds-title">Your clouds</h2>
 <p class="said" id="clouds-said" role="status"></p>
 ${list}
-<p class="quiet">${router?.here === false ? `For the queue of ${here}: the router has its own. ` : ""}${
+<p class="quiet">${router?.here === false ? `For the queue of this machine: the router has its own. ` : ""}${
     over === null ? "" : html`The agent was started with <code>${over}</code>, which says which ones are on. `
   }The variable that a key is in, when it isn't saved here, is named in <a href="${route("/settings")}">Settings</a>.</p></section>`;
 }
@@ -1795,13 +1791,12 @@ interface Edited {
   change: string | undefined;
   running: number;
   clock: Clock;
-  here: string;
   keychain: boolean;
 }
 
 /** The panel under a cloud's row: all that can be changed of it, with one Save; or what is asked before one of the rest. */
 function editPart(name: string, edited: Edited): Html {
-  const { its, on, key, change, running, here, keychain } = edited;
+  const { its, on, key, change, running, keychain } = edited;
   const cloud = targetName(name);
   const back = route(ROUTER, { cloud: name });
   if (change === "off" && on) {
@@ -1814,10 +1809,10 @@ function editPart(name: string, edited: Edited): Html {
         : html`<button class="b solid" name="off">Turn off, ${end}</button> <button class="b red" name="end">Turn off, ${now}</button>`
     } <a class="b" href="${route(ROUTER)}">Cancel</a></p>`;
   }
-  const where = keychain ? `${here}'s Keychain` : `a file of ${here} that only you can read`;
+  const where = keychain ? `this machine's Keychain` : `a file of this machine that only you can read`;
   if (change === "remove" && key?.saved != null) {
     return html`<legend>Edit ${cloud}</legend>
-${removeKey(key, { running, here, back })}`;
+${removeKey(key, { running, back })}`;
   }
   // What is missing for it to run jobs is asked for first.
   const wantsKey =
@@ -1901,13 +1896,13 @@ const endsIn = (saved: KeyView["saved"]): Part => (saved?.ends == null ? "" : ht
 /** Whether to remove a cloud's saved key, with what comes of it: not while jobs run with it. */
 function removeKey(
   { name, variable, set, saved }: KeyView,
-  { running, here, back }: { running: number; here: string; back: string },
+  { running, back }: { running: number; back: string },
 ): Html {
   const cloud = targetName(name);
   return html`<p data-first tabindex="-1"><b>Remove the ${cloud} key${endsIn(saved)}?</b> ${
     set
       ? html`Jobs there then use the one in <code>${variable}</code>.`
-      : `Then no job runs there, unless its CLI is signed in on ${here}.`
+      : `Then no job runs there, unless its CLI is signed in on this machine.`
   } The key itself goes on working until you end it at ${cloud}.</p>
 ${
   running === 0

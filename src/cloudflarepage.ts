@@ -72,7 +72,7 @@ ${said}${ended?.why == null ? "" : html`<p class="why bad">${quoted(capital(ende
 }
 
 /** The first station: which account it goes to, or what is to be done in a terminal first. */
-function accountStep(account: AccountView | null, here: string, attributes: Html): Html {
+function accountStep(account: AccountView | null, attributes: Html): Html {
   const again = (words = "Check again", how = "b") => ask("look", words, how);
   const terminal = (why: string, commands: readonly string[]) =>
     html`<p>${why} In a terminal:</p><pre>${commands.join("\n")}</pre>${again()}`;
@@ -90,7 +90,7 @@ function accountStep(account: AccountView | null, here: string, attributes: Html
     return terminal(
       account.needs === "update"
         ? "Cloudflare's own command line is too old here."
-        : `Towerline works there through Cloudflare's own command line, which isn't on ${here} yet.`,
+        : `Towerline works there through Cloudflare's own command line, which isn't on this machine yet.`,
       [`npm install --global wrangler${account.needs === "update" ? "@latest" : ""}`, "wrangler login"],
     );
   };
@@ -98,7 +98,7 @@ function accountStep(account: AccountView | null, here: string, attributes: Html
 }
 
 /** The second: a GitHub token of its own, tried as it is saved. */
-function tokenStep(view: CloudflareView, here: string, isTyped: boolean, attributes: Html): Html {
+function tokenStep(view: CloudflareView, isTyped: boolean, attributes: Html): Html {
   const { given, there, heard, token } = view;
   const title = html`<h2>A GitHub token of its own</h2>`;
   if (token === null || heard === null)
@@ -128,7 +128,7 @@ function tokenStep(view: CloudflareView, here: string, isTyped: boolean, attribu
 <p class="quiet" id="token-what">It has ${listed(rights)}, and lives for ${TOKEN_DAYS} days.${
     elsewhere.length === 0
       ? ""
-      : ` A token is for one owner's repositories: the pushes of ${listed(elsewhere)} wait for ${here}.`
+      : ` A token is for one owner's repositories: the pushes of ${listed(elsewhere)} wait for this machine.`
   }</p>
 <label for="token-key">GitHub token</label>
 <p class="do key">${field("token-key", "token-what token-said", isTyped)}<button class="b solid" name="token" data-types aria-disabled="true"${isTyped ? html` data-go="/router?do=${SET_UP}"` : ""}>Save</button>${
@@ -154,7 +154,7 @@ function keyStep(cloud: string, view: CloudflareView, isTyped: boolean, attribut
 }
 
 /** The last: what is made, what it costs and who can get at the keys, before the yes. */
-function madeStep(view: CloudflareView, here: string, attributes: Html): Html {
+function madeStep(view: CloudflareView, attributes: Html): Html {
   const { heard, isReady, account } = view;
   const hears = heard?.hears.map(({ project }) => project) ?? [];
   const lacks: string[] = [
@@ -165,8 +165,8 @@ function madeStep(view: CloudflareView, here: string, attributes: Html): Html {
       : ["the key of one cloud"]),
   ];
   return html`<section data-part="made"${attributes}><h2>What will be made</h2>
-<p>In your Cloudflare account, one small program that is always on (a Worker), and one computer that is there only while ${here} is away (its container). About $4 a month at 12 hours a day, by their price list, over their Workers Paid plan, which it needs ($5 a month).</p>
-${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${heard?.missing.length ? ` Not of ${listed(heard.missing.map(({ project }) => project))}: those wait for ${here}.` : ""}</p>`}
+<p>In your Cloudflare account, one small program that is always on (a Worker), and one computer that is there only while this machine is away (its container). About $4 a month at 12 hours a day, by their price list, over their Workers Paid plan, which it needs ($5 a month).</p>
+${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${heard?.missing.length ? ` Not of ${listed(heard.missing.map(({ project }) => project))}: those wait for this machine.` : ""}</p>`}
 <p class="quiet">${KEPT}.</p>
 <form data-cloudflare${account?.is === "found" ? html` data-account="${account.id}"` : ""}><p class="do"><button class="b solid" name="send"${isReady ? "" : html` aria-disabled="true"`}>Set it up</button> <button class="b" name="close" data-go="/router">Cancel</button></p>${
     lacks.length === 0 ? "" : html`<p class="quiet">It needs ${listed(lacks)} first.</p>`
@@ -174,7 +174,7 @@ ${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${he
 }
 
 /** The page that sets a standby up: four stations, or what is being done once it was asked for. */
-export function setUpPage(view: CloudflareView, router: RouterView, here: string, typed?: string): Html {
+export function setUpPage(view: CloudflareView, router: RouterView, typed?: string): Html {
   const { account, work, given, there, clouds } = view;
   const isDone = (cloud: string) => cloud in given || there.includes(cloud);
   // One that is there already is changed on the Router page.
@@ -184,25 +184,25 @@ export function setUpPage(view: CloudflareView, router: RouterView, here: string
     html` class="step${isOver ? " over" : ""}${more}"${isHidden ? html` hidden` : ""}`;
   const isFound = account?.is === "found";
   return html`<div class="bar top"><h1 tabindex="-1">Set up Cloudflare</h1></div>
-<p class="quiet lead">It takes over while ${here} is away, in your own Cloudflare account. This page is only on ${here}. A key goes straight to where it is needed: the browser keeps nothing of it.</p>
+<p class="quiet lead">It takes over while this machine is away, in your own Cloudflare account. This page is only on this machine. A key goes straight to where it is needed: the browser keeps nothing of it.</p>
 <div data-part="work">${
     work !== null
       ? workPanel(work, true)
       : isThere
-        ? html`<p>${capital(here)} has a standby already. <a href="${route(ROUTER)}">To the Router page</a></p>`
+        ? html`<p>This machine has a standby already. <a href="${route(ROUTER)}">To the Router page</a></p>`
         : ""
   }</div>
 <div class="steps">
-${accountStep(account, here, step(isFound))}
-${tokenStep(view, here, typed === GITHUB, step(isFound && isDone(GITHUB)))}
+${accountStep(account, step(isFound))}
+${tokenStep(view, typed === GITHUB, step(isFound && isDone(GITHUB)))}
 <section data-part="keys"${step(isFound && (clouds.length === 0 ? isDone(GITHUB) : clouds.some(isDone)))}><h2>Keys for your clouds</h2>
 <p class="quiet">${
     clouds.length === 0
       ? "GitHub's machines are your only cloud, and the token is their key."
-      : html`Of its own, so that you can end them alone. Leave one empty, and its jobs wait for ${here}. <a href="${KEYS_GUIDE}" target="_blank" rel="noreferrer">Where do I get these keys?</a>`
+      : html`Of its own, so that you can end them alone. Leave one empty, and its jobs wait for this machine. <a href="${KEYS_GUIDE}" target="_blank" rel="noreferrer">Where do I get these keys?</a>`
   }</p></section>
 ${clouds.map((cloud) => keyStep(cloud, view, typed === cloud, step(false, " more")))}
-${madeStep(view, here, step(false))}
+${madeStep(view, step(false))}
 </div>`;
 }
 
@@ -256,7 +256,7 @@ export function keysThere(
   view: CloudflareView,
   router: RouterView,
   { there, change }: AskedThere,
-  { here, now, clock }: { here: string; now: number; clock: Clock },
+  { now, clock }: { now: number; clock: Clock },
 ): Html {
   const { keys, standby, hears, missing } = router;
   if (standby === null || view.made === null) return html`<div data-part="there" hidden></div>`;
@@ -276,7 +276,8 @@ export function keysThere(
       : html`${on.includes(cloud) ? html`${act("Replace", cloud, "replace")} ` : ""}${cloud === GITHUB ? "" : act("Remove", cloud, "remove")}`;
   const how = (cloud: string): Part => {
     const its = kept(cloud);
-    if (its === undefined) return html`<span class="quiet">None: a job that runs only there waits for ${here}</span>`;
+    if (its === undefined)
+      return html`<span class="quiet">None: a job that runs only there waits for this machine</span>`;
     if (cloud === GITHUB) {
       const { tokenEnds, prepared } = standby;
       if (prepared === null) return "Not tried there yet";
@@ -312,10 +313,10 @@ export function keysThere(
     const which = its?.ends == null ? "" : ` that ends in ${its.ends}`;
     return html`<tr class="ask choose"><td colspan="4">${
       change === "remove"
-        ? html`<p data-first tabindex="-1"><b>Delete the ${name}${which} on Cloudflare?</b> A push with a job that runs only on ${targetName(cloud)} waits for ${here} from then on. The key itself goes on working until you end it at ${targetName(cloud)}.</p><p class="do"><button class="b red" name="remove-key" data-go="/router">Delete it</button> ${keep}</p>`
+        ? html`<p data-first tabindex="-1"><b>Delete the ${name}${which} on Cloudflare?</b> A push with a job that runs only on ${targetName(cloud)} waits for this machine from then on. The key itself goes on working until you end it at ${targetName(cloud)}.</p><p class="do"><button class="b red" name="remove-key" data-go="/router">Delete it</button> ${keep}</p>`
         : html`<label for="there-key">${name}</label>
 <p class="do key">${field("there-key", "there-what there-said", true)}<button class="b solid" name="replace" data-types data-go="/router" aria-disabled="true">Save</button> ${keep}</p>
-<p class="quiet" id="there-what">It is tried first. Then it is sent to Cloudflare, ${its === undefined ? "beside the others" : `in the place of the one${which}`}, which takes a minute. ${capital(here)} keeps nothing of it but its last 4 characters.</p>`
+<p class="quiet" id="there-what">It is tried first. Then it is sent to Cloudflare, ${its === undefined ? "beside the others" : `in the place of the one${which}`}, which takes a minute. This machine keeps nothing of it but its last 4 characters.</p>`
     }<p class="said" id="there-said" role="status"></p></td></tr>`;
   };
   const table = html`<div class="scroll"><table class="rows"><thead><tr><th scope="col">Its keys</th><th scope="col">Ends in</th><th scope="col">How it is</th><th scope="col"><span class="sr">Change it</span></th></tr></thead><tbody>${all.map(row)}</tbody></table></div>`;

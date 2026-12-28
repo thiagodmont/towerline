@@ -11,7 +11,7 @@ when it has its slots and no running job holds any of its locks.
 
 - **A name is the machine's.** Two jobs that name one lock never run at once, whatever their projects. A port is the
   machine's. The locks are the agent's, so they hold between the jobs of one Towerline folder: an agent of another
-  folder (`TOWERLINE_HOME`) has locks of its own. A project's own database is named with its project in it (`monoban:db`), since a project's name is only
+  folder (`TOWERLINE_HOME`) has locks of its own. A project's own database is named with its project in it (`web:db`), since a project's name is only
   a folder's by default. A name is 1 to 64 characters: letters, digits and `.` `_` `-` `:` `/` `@` `+`, starting with
   a letter or a digit. A job has at most 16.
 - **All of them at once.** A job takes every lock it names when it starts, or none: two jobs that name `a` and `b`

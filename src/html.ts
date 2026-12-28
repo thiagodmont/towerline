@@ -94,9 +94,6 @@ export function quoted(text: string): Part {
   return text.split("`").map((piece, i) => (i % 2 === 1 ? html`<code>${piece}</code>` : piece));
 }
 
-/** What this machine is called where it is spoken of. */
-export const itself = (here: MachineView | undefined) => (here?.system === "macos" ? "this Mac" : "this machine");
-
 /** Names, as they are said: "web, api and docs". */
 export const listed = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

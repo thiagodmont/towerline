@@ -197,6 +197,6 @@ that jobs wait meanwhile, and the command that sets one up.
 - **On the Runs page** a strip says that the standby has the pushes still, for the minute that it takes to give them back, or for as
   long as they are handed over.
 - **On the Router page** its part says whose pushes it hears, and why not the others', what it did last, when its starter
-  answered, and where that is. The box above it, "takes over while this Mac is away", does what `pause` and `resume` do: the
+  answered, and where that is. The box above it, "takes over while this machine is away", does what `pause` and `resume` do: the
   starter has heard of it by the time the page says so. "Hand over now…" beside its name asks first, and "Take them back" doesn't.
   The page changes nothing else of it yet (TOW-121 has what will come): setting one up needs a terminal, with keys to type.
