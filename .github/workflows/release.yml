@@ -15,8 +15,8 @@ name: Release
 # scope on npm and naming this workflow (release.yml) the trusted publisher of each package. A version already on npm
 # is left as it is, so a run again publishes only what is missing.
 #
-# macOS binaries are signed ad hoc (Apple silicon runs nothing unsigned), not with a Developer ID: Towerline keeps
-# nothing in the Keychain, and Homebrew doesn't need one.
+# macOS binaries are signed ad hoc (Apple silicon runs nothing unsigned), not with a Developer ID: Homebrew doesn't need
+# one, and neither do the keys that Towerline keeps in the Keychain, by macOS's own `security` (src/keychain.ts).
 #
 # On a pull request that changes the release, and when run by hand, it is a dry run: everything but publishing. A
 # failed release can be run again: the release's files and the formula are replaced in place.
