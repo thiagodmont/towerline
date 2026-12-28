@@ -12,8 +12,9 @@ import { printable } from "./printable.ts";
 import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
+import { askStarter, pinnedOf, type StarterPlace } from "./starterlink.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
-import { ownId, type There } from "./toldstandby.ts";
+import { ownId, pinning, type There } from "./toldstandby.ts";
 import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.ts";
 
 /*
@@ -23,8 +24,7 @@ import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.t
  */
 
 /** Where the starter of this router's standby is, and the key that it knows this router by (`starter.json`). */
-export interface StarterAt {
-  address: string;
+export interface StarterAt extends StarterPlace {
   key: string;
   /** Whether a standby is to stand in for it no more, until it is told to again. */
   paused: boolean;
@@ -100,6 +100,10 @@ function starterIn(file: string): StarterAt {
   return at;
 }
 
+/** Whether two are the same starter: one on a machine is at another of its addresses too, by its certificate. */
+const isSame = (one: StarterAt | undefined, other: StarterAt | undefined): boolean =>
+  one?.key === other?.key && one?.cert === other?.cert && (one?.cert !== undefined || one?.address === other?.address);
+
 const NO_STANDBY = "no standby is set up from this machine";
 const PAUSED = "the standby is paused: `towerline router resume` first";
 
@@ -110,7 +114,16 @@ function parseStarter(text: string): StarterAt | string {
   } catch {
     return "it isn't JSON";
   }
-  const { address, key, paused = false, lent, works, celesto } = Object(value) as Record<string, unknown>;
+  const {
+    address,
+    cert,
+    addresses,
+    key,
+    paused = false,
+    lent,
+    works,
+    celesto,
+  } = Object(value) as Record<string, unknown>;
   const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : undefined;
   // Its key goes with each request: over nothing that others can read.
   const here = url?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
@@ -122,8 +135,10 @@ function parseStarter(text: string): StarterAt | string {
   if (works !== undefined && works !== true) return "`works` is true, or not there";
   if (celesto !== undefined && !(Array.isArray(celesto) && celesto.every((hash) => typeof hash === "string")))
     return "`celesto` says which keys its standby was given";
+  const pinned = pinnedOf({ address: url.origin, cert, addresses });
+  if (typeof pinned === "string") return pinned;
   return {
-    ...{ address: url.origin, key, paused },
+    ...{ address: url.origin, ...pinned, key, paused },
     ...(lent === undefined ? {} : { lent: lent as number, ...(works === true ? { works } : {}) }),
     ...(celesto === undefined ? {} : { celesto }),
   };
@@ -498,7 +513,7 @@ export class Beats {
     const [at, told] = [this.#at, this.#told];
     if (this.#holding === undefined || at?.paused === true || told?.length === 0) return undefined;
     if (at === undefined || told === undefined) return "unknown";
-    return { address: at.address, key: at.key, repositories: told, lent: !this.takes };
+    return { address: at.address, ...pinning(at), key: at.key, repositories: told, lent: !this.takes };
   }
 
   /** How many jobs of its standby's run, wait and have ended, as it said last; nothing when none stands in for this router. */
@@ -573,7 +588,7 @@ export class Beats {
       this.#holding ??= new Holding();
       throw error;
     }
-    if (at?.address !== this.#at?.address || at?.key !== this.#at?.key) {
+    if (!isSame(at, this.#at)) {
       this.#holding = at === undefined ? undefined : new Holding();
       this.#told = undefined;
       this.#took = undefined;
@@ -800,7 +815,7 @@ export class Beats {
    */
   #isHere(at: StarterAt, id: string): void {
     // Another starter's have the same names.
-    if (this.#at?.address !== at.address || this.#at.key !== at.key) return;
+    if (!isSame(this.#at, at)) return;
     this.#said.delete("parcel");
     this.#took = id;
     const now = this.#now();
@@ -811,17 +826,15 @@ export class Beats {
 
   /** What the starter says to a request, or nothing when it had what is asked for, and has it no more. */
   async #ask(
-    { address, key }: StarterAt,
+    at: StarterAt,
     path: string,
     { ms, most }: { ms: number; most: number },
     body?: string,
   ): Promise<string | undefined> {
-    const res = await fetch(`${address}/${path}`, {
-      ...{ method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(ms) },
+    const res = await askStarter(at, `/${path}`, {
+      ...{ method: body === undefined ? "GET" : "POST", signal: AbortSignal.timeout(ms) },
       ...(body === undefined ? {} : { body }),
-      headers: { authorization: `Bearer ${key}` },
-      // NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
-      tls: { rejectUnauthorized: true },
+      headers: { authorization: `Bearer ${at.key}` },
     });
     if (res.status === GONE) return undefined;
     if (!res.ok)

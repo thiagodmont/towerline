@@ -242,6 +242,24 @@ describe("what a router tells its machines of its standby", () => {
     expect(await id({ repositories: there.repositories.toReversed() })).toBe(all[0] as string);
   });
 
+  it("is where a machine that hosts it is too, by the certificate that it has there", async () => {
+    const { cert } = makeCertificate();
+    const address = "https://192.168.1.10:7433";
+    const pinned = { ...there, address, cert, addresses: [address, "https://100.64.0.1:7433"] };
+    const told = await toldTo(pinned, PHONE, () => true);
+    expect(told).toMatchObject({ address, cert, addresses: pinned.addresses });
+    expect(parseTold(JSON.parse(JSON.stringify(told)))).toEqual(told);
+    const moved = await toldTo({ ...pinned, addresses: [address] }, PHONE, () => true);
+    expect(moved.id).not.toBe(told.id);
+    expect(parseTold({ ...told, addresses: undefined })).toBeUndefined();
+    let now: There = { ...pinned, lent: true };
+    const its = new ToldSelf(() => now);
+    await until("it to be worked out", () => its.told?.cert === cert);
+    now = { ...pinned, addresses: [address], lent: true };
+    expect(its.told).toBeUndefined();
+    await until("its other addresses", () => its.told?.addresses?.length === 1);
+  });
+
   it("is the same for the router itself, by an id that its key makes, until anything of it is another", async () => {
     let now: There = "unknown";
     const its = new ToldSelf(() => now);

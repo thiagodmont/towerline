@@ -611,6 +611,65 @@ describe("a standby that stands for long", () => {
   });
 });
 
+describe("a host that sleeps, with its container", () => {
+  /** A world whose standby stands in for its router, and whose host then slept for an hour, in which that one took a push. */
+  const slept = async () => {
+    const its = await world();
+    const { router, host } = its;
+    router.connected = false;
+    router.sleeps();
+    await its.time.pass(3 * MINUTE);
+    const first = its.push();
+    await its.time.pass(3 * MINUTE);
+    host.sleeps();
+    router.wakes();
+    await its.time.pass(30 * MINUTE);
+    const second = its.push();
+    await its.time.pass(30 * MINUTE);
+    host.wakes();
+    return { its, first, second };
+  };
+
+  it("starts none for a router that only it didn't hear, and one once that is silent for two minutes more", async () => {
+    const its = await world();
+    const { router, host } = its;
+    host.sleeps();
+    await its.time.pass(60 * MINUTE);
+    router.sleeps();
+    host.wakes();
+    await its.time.pass(SILENT_MS - 5000);
+    expect(host.started).toBe(0);
+    await its.time.pass(MINUTE);
+    expect([host.started, host.container?.takes]).toEqual([1, true]);
+  });
+
+  it("goes on with the standby that it had, which takes no push until its router is heard or silent for long enough", async () => {
+    const { its, first, second } = await slept();
+    const { host, router } = its;
+    await its.time.pass(MINUTE);
+    const there = host.container;
+    expect([host.started, there?.takes]).toEqual([1, false]);
+    await its.time.pass(SILENT_MS - MINUTE - 5000);
+    expect([host.container === there, there?.takes]).toEqual([true, false]);
+    await its.time.pass(MINUTE);
+    expect([host.container === there, there?.takes]).toEqual([true, true]);
+    expect([its.outside.started.get(first), its.outside.started.get(second)]).toEqual([["standby"], ["router"]]);
+    // It is heard at last, and all is that one's again.
+    router.connected = true;
+    await its.time.pass(30 * MINUTE);
+    expect([host.container, router.jobs[first], router.last?.yours]).toEqual([undefined, "passed", true]);
+  });
+
+  it("gives all back when its router is heard as it wakes", async () => {
+    const { its, first, second } = await slept();
+    const { host, router } = its;
+    router.connected = true;
+    await its.time.pass(30 * MINUTE);
+    expect([host.container, host.started]).toEqual([undefined, 1]);
+    expect([router.jobs[first], router.jobs[second]]).toEqual(["passed", "passed"]);
+  });
+});
+
 describe("a standby whose container is gone", () => {
   it("goes on from the last copy, and starts nothing twice", async () => {
     const its = await world();
@@ -1165,7 +1224,8 @@ describe("whatever happens", () => {
     let aways = 0;
     let lent = 0;
     let brought = 0;
-    for (let seed = 1; seed <= 60; seed++) {
+    let slept = 0;
+    for (let seed = 1; seed <= 80; seed++) {
       const its = await world(seed);
       const { random, time, router, host } = its;
       Object.assign(its.failing, { start: 0.1, stop: 0.1, run: 0.05, answer: 0.05, beat: 0.1 });
@@ -1189,7 +1249,13 @@ describe("whatever happens", () => {
           router.works = random() < 0.7;
           router.lends(!router.lent);
         } else if (what < 0.73) router.restarts();
-        else its.push(["main", "next", "fix"][Math.floor(random() * 3)]);
+        else if (seed % 2 === 0 && what < 0.8) {
+          // Its host is a machine of the user's own.
+          host.sleeps();
+          if (random() < 0.7) its.push();
+          await time.pass(random() * (random() < 0.5 ? 5 : 600) * MINUTE);
+          host.wakes();
+        } else its.push(["main", "next", "fix"][Math.floor(random() * 3)]);
         const long = random();
         await time.pass(random() * (long < 0.5 ? 2 : long < 0.95 ? 15 : 240) * MINUTE);
       }
@@ -1218,14 +1284,15 @@ describe("whatever happens", () => {
       ]);
       expect([at, [...host.texts.keys()].sort()]).toEqual([at, ["router", "state"]]);
       aways += its.aways;
+      slept += host.slept;
       brought += router.brought;
       lost += Object.values(router.jobs).filter((state) => state === "lost").length;
       there += its.taken.filter(([by]) => by === "standby").length;
     }
     // Only those whose container was gone as they were being started.
-    expect([there > 100, lost < there / 5, aways > 1000, lent > 10, brought > 15]).toEqual([
+    expect([there > 100, lost < there / 5, aways > 1000, lent > 10, brought > 15, slept > 100]).toEqual([
       ...[true, true, true, true],
-      true,
+      ...[true, true],
     ]);
   }, 60_000);
 });
