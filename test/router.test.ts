@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Agent, startAgent } from "../src/agent.ts";
@@ -11,12 +11,15 @@ import { cli, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { paths } from "../src/paths.ts";
 import { routerText } from "../src/router.ts";
+import { Keys, SavedKeys } from "../src/savedkeys.ts";
 import type { Answer, Beat } from "../src/starter.ts";
 import { hashOf } from "../src/starterapi.ts";
 import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import { keepTold } from "../src/takeback.ts";
+import { VERSION } from "../src/version.ts";
 import type { LsExtra } from "../src/views.ts";
+import { Account } from "./fixtures/account.ts";
 import { Told } from "./fixtures/told.ts";
 import { until } from "./until.ts";
 
@@ -67,6 +70,46 @@ describe("towerline router", () => {
       expect(await router(what)).toEqual({
         ...{ code: EXIT.error, out: "", err: "towerline router: no standby is set up from this machine\n" },
       });
+  });
+
+  it("is upgraded only once what the dashboard does on Cloudflare has ended", async () => {
+    const [program, bin, account] = [join(dir, "towerline"), join(dir, "bin"), new Account()];
+    mkdirSync(bin);
+    writeFileSync(join(bin, "wrangler"), "#!/bin/sh\n", { mode: 0o755 });
+    writeFileSync(program, "old");
+    const its = { account: account.accounts[0]?.id, worker: "towerline-mac", version: VERSION };
+    writeFileSync(paths(dir).cloudflare, JSON.stringify(its), { mode: 0o600 });
+    const [asked, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    account.before = async () => {
+      asked.resolve();
+      await go.promise;
+    };
+    agent = startAgent({
+      ...{ dir, targets: [], branches: { self: ["false"], env: {} }, checkMs: 5 },
+      keys: new Keys({
+        saved: new SavedKeys(join(dir, "keys.json")),
+        given: () => ({ variable: "NONE" }),
+        tries: async () => undefined,
+      }),
+      cloudflare: { exec: account.exec, options: { path: bin } },
+      watch: { program, everyMs: 5, version: async () => "9.9.9" },
+    });
+    let left = false;
+    void agent.left.then(() => (left = true));
+    const client = new AgentClient(paths(dir).socket);
+    const { url } = (await (await client.request("POST", "/v1/dashboard")).json()) as { url: string };
+    const [base, key] = url.split("/#key=") as [string, string];
+    const headers = { authorization: `Bearer ${key}`, origin: base };
+    const removes = await fetch(`${base}/api/cloudflare/remove`, { method: "POST", headers, body: '{"force": true}' });
+    expect(removes.status).toBe(200);
+    await asked.promise;
+    writeFileSync(program, "upgraded");
+    await until("the upgrade is seen", async () => (await client.info())?.leaving?.why === "upgrade");
+    await Bun.sleep(50);
+    expect(left).toBe(false);
+    go.resolve();
+    expect(await agent.left).toEqual({ restart: true });
+    expect(existsSync(paths(dir).cloudflare)).toBe(false);
   });
 
   it("has this machine's projects on the dashboard's Router page with no standby too", async () => {

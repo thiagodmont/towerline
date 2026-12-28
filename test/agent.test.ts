@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { type Agent, AlreadyRunning, KEEP_MS, type Left, programVersion, startAgent } from "../src/agent.ts";
 import type { Event } from "../src/api.ts";
 import { AgentClient } from "../src/client.ts";
+import { alone } from "../src/cloudflare/setup.ts";
 import type { CodeHost, CommitStatus } from "../src/codehost.ts";
 import { PullRequests } from "../src/codehost.ts";
 import { FILES_CAP, LOGS_CAP, logOf } from "../src/logs.ts";
@@ -567,6 +568,19 @@ describe("the agent", () => {
     const its = leftBySetUp();
     agent = startAgent({ dir });
     expect(existsSync(its)).toBe(false);
+  });
+
+  it("deletes that also when it was killed a moment ago, but not while a terminal sets one up", async () => {
+    const now = () => utimesSync(leftBySetUp(), new Date(), new Date());
+    now();
+    agent = startAgent({ dir });
+    expect(existsSync(join(dir, "cloudflare-aB3xY9"))).toBe(false);
+    await agent.stop();
+    now();
+    await alone(paths(dir), async () => {
+      agent = startAgent({ dir });
+    });
+    expect(existsSync(join(dir, "cloudflare-aB3xY9"))).toBe(true);
   });
 
   it.skipIf(process.getuid?.() === 0)("starts all the same when it can't delete that, and says so", async () => {

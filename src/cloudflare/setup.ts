@@ -17,7 +17,7 @@ import { VERSION } from "../version.ts";
 import { KEYS } from "./host.ts";
 import { type Made, readMade, type Sent } from "./made.ts";
 import { filesOf } from "./sources.ts";
-import { type Account, Wrangler } from "./wrangler.ts";
+import { type Account, foldersIn, removeLeft, Wrangler } from "./wrangler.ts";
 
 /*
  * A standby on Cloudflare, set up, sent anew and deleted (docs/plan/cloudflare.md › Setting it up). What there is in the
@@ -63,6 +63,20 @@ export async function alone<T>(p: Paths, work: () => Promise<T>): Promise<T> {
     throw new Error("the standby is being set up or changed already, in another terminal or on the dashboard");
   try {
     return await work();
+  } finally {
+    lock.close();
+  }
+}
+
+/**
+ * As an agent starts: deletes what one that was killed was sending, its keys too, however lately, unless a terminal is at it.
+ */
+export function removeKilled(p: Paths): void {
+  if (foldersIn(p.dir).length === 0) return;
+  const lock = takeLock(p.cloudflareLock, 0, "the standby's", "nothing sets one up or deletes it");
+  if (lock === undefined) return;
+  try {
+    removeLeft(p.dir, 0);
   } finally {
     lock.close();
   }
@@ -208,12 +222,14 @@ export async function send(
   wrangler: Wrangler,
   { made, starts, packages, ...wanted }: Wanted,
   found: Found,
-  given: Readonly<Record<string, string>>,
+  typed: Readonly<Record<string, string>>,
   heard: Heard,
 ): Promise<boolean> {
   const { p, say } = here;
   const { account, worker, there } = found;
-  const names: readonly string[] = keysWith({ made, starts, packages, ...wanted }, found, given);
+  const names: readonly string[] = keysWith({ made, starts, packages, ...wanted }, found, typed);
+  // A cloud may have been turned off since its key was typed: that one goes nowhere.
+  const given = Object.fromEntries(Object.entries(typed).filter(([name]) => names.includes(name)));
   here.signal.throwIfAborted();
   // Which computers are its own, when it gives them back: known before the key is there, however this ends. One that was
   // replaced stays known, as what was asked for with it may run still.
@@ -320,8 +336,11 @@ async function readyView({ say, router, signal, options }: Here, sent: string): 
   return view;
 }
 
-/** Deletes all that `send` made, once nothing of what the standby did is there only: at once with `force`. */
-export async function removeAll(here: Here, force: boolean): Promise<void> {
+/**
+ * Deletes all that `send` made, once nothing of what the standby did is there only: at once with `force`. `anyway`: how whoever
+ * asked for it has it done at once, as they are told.
+ */
+export async function removeAll(here: Here, force: boolean, anyway: string): Promise<void> {
   const { p, say } = here;
   const made = readMade(p.cloudflare);
   if (made === undefined) throw new Error("this machine has set up no standby on Cloudflare");
@@ -330,7 +349,7 @@ export async function removeAll(here: Here, force: boolean): Promise<void> {
     wrangler.account = made.account;
     if (readStarter(p.starter) !== undefined) {
       pauses(p.starter, true);
-      if (!force) await untilIdle(here);
+      if (!force) await untilIdle(here, anyway);
       // From here on this machine has none, and its agent says nothing more of it.
       for (const file of [p.starter, p.told, p.back]) rmSync(file, { force: true });
       await here.looks();
@@ -386,23 +405,31 @@ export async function removeKey(here: Here, cloud: string): Promise<boolean> {
 }
 
 /** Waits until the standby has ended its jobs and gone, and what it did is here. */
-async function untilIdle({ say, router, signal, options }: Here): Promise<void> {
+async function untilIdle({ say, router, signal, options }: Here, anyway: string): Promise<void> {
   for (let waits = false; ; waits = true) {
     const { standby } = await router(true);
     if (standby === null) return;
     if (standby.wrong !== null)
       throw new Error(
         `its starter doesn't answer (${printable(standby.wrong)}): what its standby did last may not be here yet. ` +
-          "`--force` deletes it all the same",
+          `${anyway} deletes it all the same`,
       );
     if (!standby.owes) return;
-    if (!waits) say("Waiting for the standby to end its jobs, and to give back what it did (`--force` doesn't wait)…");
+    if (!waits) say(`Waiting for the standby to end its jobs, and to give back what it did (${anyway} doesn't wait)…`);
     await unlessStopped(Bun.sleep(options.pollMs ?? POLL_MS), signal);
   }
 }
 
 const ACCOUNT_VAR = "CLOUDFLARE_ACCOUNT_ID";
 const PACKAGES_VAR = "TOWERLINE_NPM";
+
+/** Its user has several accounts, and none was asked for. */
+export class Several extends Error {
+  constructor(readonly accounts: readonly Account[]) {
+    const each = accounts.map(({ id, name }) => `  ${id}  ${printable(name)}`).join("\n");
+    super(`you have several accounts there: say which with \`--account <id>\`\n${each}`);
+  }
+}
 
 /** The account to work in: the one that was asked for, or the only one. */
 function accountOf(all: readonly Account[], asked: string | undefined): Account {
@@ -412,8 +439,7 @@ function accountOf(all: readonly Account[], asked: string | undefined): Account 
   if (only !== undefined && another === undefined) return only;
   if (asked !== undefined) throw new Error(`wrangler isn't signed in to the account ${printable(asked)}`);
   if (only === undefined) throw new Error(`wrangler doesn't say in which account: \`--account <id>\` does`);
-  const each = all.map(({ id, name }) => `  ${id}  ${printable(name)}`).join("\n");
-  throw new Error(`you have several accounts there: say which with \`--account <id>\`\n${each}`);
+  throw new Several(all);
 }
 
 /** A Worker's name: this machine's in it, for a person to know it by, and no other's. */
@@ -428,6 +454,31 @@ function workerName(machine: string): string {
 function nothingToRun({ missing }: Heard): string {
   if (missing.length === 0) return "no project of this machine watches a branch (`watch:` in its `towerline.yml`)";
   return missing.map(({ project, why }) => `${printable(project)}: ${printable(why)}`).join("; ");
+}
+
+/** How long a token made with `tokenPage` lives, in days: the longest that GitHub has, but for ever. */
+export const TOKEN_DAYS = 366;
+
+/** Where a token for a standby is made, with all of it filled in but the repositories: a person chooses these there. */
+export interface TokenPage {
+  page: string;
+  /** The repositories to choose, as GitHub names them: of the owner of the most of them, as a token is for one owner's. */
+  only: readonly string[];
+  /** Those of the others. */
+  elsewhere: readonly string[];
+}
+
+export function tokenPage({ all: { hears }, starts }: Wanted): TokenPage {
+  const all = hears.map(({ repo }) => slugOf(repo));
+  const owners = Map.groupBy(all, (slug) => slug.split("/")[0] as string);
+  const [[owner, only] = ["", all], ...others] = [...owners].sort(([, a], [, b]) => b.length - a.length);
+  const page = new URL("https://github.com/settings/personal-access-tokens/new");
+  const filled = {
+    ...{ name: "Towerline standby", target_name: owner, expires_in: String(TOKEN_DAYS) },
+    ...{ contents: "read", statuses: "write", ...(starts ? { actions: "write" } : {}) },
+  };
+  for (const [name, value] of Object.entries(filled)) page.searchParams.set(name, value);
+  return { page: String(page), only, elsewhere: others.flatMap(([, slugs]) => slugs) };
 }
 
 /** A repository as GitHub names it. */

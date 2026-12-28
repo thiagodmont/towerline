@@ -4,12 +4,11 @@ import { join } from "node:path";
 import type { ConfigView } from "../src/configure.ts";
 import { choicesOf } from "../src/filter.ts";
 import { historyView, statsView } from "../src/history.ts";
+import { escape, html, route } from "../src/html.ts";
 import { type MachineView, viewOf } from "../src/machines.ts";
 import type { Job } from "../src/model.ts";
 import {
   type Clouds,
-  escape,
-  html,
   type JobTimes,
   noPushedPage,
   noRunPage,
@@ -19,7 +18,6 @@ import {
   queuePage,
   type RunsFilter,
   type RunsView,
-  route,
   routerPage,
   runPage,
   runsPage,

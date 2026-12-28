@@ -28,6 +28,10 @@ Each release's notes are its section here; the release workflow publishes them.
   dashboard's Router page, until `take-back`. Good for trying a standby without closing the lid. What runs here goes on to its end.
   Run `towerline router add cloudflare` again after the upgrade.
   [Hand your pushes over](https://towerline.dev/docs/guides/standby#hand-your-pushes-over)
+- **A standby is set up on the dashboard, without a terminal.** **Set up Cloudflare…** on the Router page has a field for the GitHub token and
+  for each cloud's key, tries each as you save it, says what will be made and what it costs, and makes it. Later the same page lists
+  its keys by their last 4 characters, puts another in the place of one, brings the standby up to date and removes it. The browser keeps no key.
+  [On the dashboard](https://towerline.dev/docs/guides/standby#on-the-dashboard)
 - **You see which keys your standby has on Cloudflare**, by the last 4 characters of each: `towerline router keys`, and `router keys remove boat`
   deletes one there. For one that is set up already, run `towerline router add cloudflare` again first. The end of a key is known once you
   give it again.

@@ -23,7 +23,9 @@ import {
   send,
   slugOf,
   TOKEN,
+  TOKEN_DAYS,
   TokenError,
+  tokenPage,
   unlessStopped,
   type Wanted,
   wantedOf,
@@ -100,7 +102,7 @@ export interface RemoveOptions extends SetUpOptions {
 
 /** Deletes all that `addCloudflare` made, once nothing of what the standby did is there only. */
 export function removeCloudflare(io: Io, sys: System, { force, ...options }: RemoveOptions): Promise<void> {
-  return here(io, sys, options, (its) => removeAll(its, force === true));
+  return here(io, sys, options, (its) => removeAll(its, force === true, "`--force`"));
 }
 
 /** Deletes the key of a cloud that the standby has there. */
@@ -116,25 +118,13 @@ export function removeCloudflareKey(io: Io, sys: System, cloud: string, options:
   });
 }
 
-/** How long a token made with the link below lives, in days: the longest that GitHub has, but for ever. */
-const TOKEN_DAYS = 366;
-
-/** What token to make, and the page where that is filled in: for the owner of the most of them, as each is for one owner's. */
-function tokenText({ all: { hears }, starts }: Wanted): string {
-  const all = hears.map(({ repo }) => slugOf(repo));
-  const owners = Map.groupBy(all, (slug) => slug.split("/")[0] as string);
-  const [[owner, its] = ["", all], ...others] = [...owners].sort(([, a], [, b]) => b.length - a.length);
-  const page = new URL("https://github.com/settings/personal-access-tokens/new");
-  const filled = {
-    ...{ name: "Towerline standby", target_name: owner, expires_in: String(TOKEN_DAYS) },
-    ...{ contents: "read", statuses: "write", ...(starts ? { actions: "write" } : {}) },
-  };
-  for (const [name, value] of Object.entries(filled)) page.searchParams.set(name, value);
-  const elsewhere = others.flatMap(([, slugs]) => slugs);
+/** What token to make, and the page where that is filled in. */
+function tokenText(wanted: Wanted): string {
+  const { page, only, elsewhere } = tokenPage(wanted);
   return [
     "A GitHub token for the standby, of its own: it runs only what is pushed to a repository that its user may push to.",
     `Make one at ${page}`,
-    `for "Only select repositories": ${its.join(", ")}. It has Contents (read), Commit statuses (read and write)${starts ? ", Actions (read and write)" : ""}, and lives for ${TOKEN_DAYS} days`,
+    `for "Only select repositories": ${only.join(", ")}. It has Contents (read), Commit statuses (read and write)${wanted.starts ? ", Actions (read and write)" : ""}, and lives for ${TOKEN_DAYS} days`,
     ...(elsewhere.length === 0
       ? []
       : [

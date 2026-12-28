@@ -112,9 +112,11 @@ here, in the code or on a card, is the section of that name: this list says whic
   what that one is given.
   › What it has, and what it takes · › What comes back · › What is believed
 - [cloudflare](plan/cloudflare.md): before you change `src/cloudflare/`, or how `towerline router` sets it up.
-  › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up
+  › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up ·
+  › On the dashboard
 - [router-page](plan/router-page.md): before you change the dashboard's Router page.
-  › What it has · › Handing the pushes over · › A machine's row · › A cloud's row · › A cloud's key
+  › What it has · › Handing the pushes over · › The standby on Cloudflare, on its page · › A machine's row ·
+  › A cloud's row · › A cloud's key
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
   `menubar/`.
   › The command line · › The dashboard · › The menu bar · › The standby

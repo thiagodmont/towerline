@@ -1,5 +1,7 @@
 import { type RouterView, WATCHES_NONE, whyNotLent } from "./beats.ts";
 import { RIGHT } from "./byname.ts";
+import type { CloudflareView } from "./cloudflare/onpage.ts";
+import { buttonsThere, doingPart, keysThere, olderThere, SET_UP } from "./cloudflarepage.ts";
 import { sizeText } from "./clouds.ts";
 import { isRelativePath } from "./codehost.ts";
 import { DEFAULT_PORT } from "./config.ts";
@@ -20,6 +22,23 @@ import {
   trendText,
   waitedMs,
 } from "./history.ts";
+import {
+  type Clock,
+  capital,
+  Html,
+  html,
+  itself,
+  listed,
+  type Part,
+  plural,
+  type Query,
+  quoted,
+  ROUTER,
+  route,
+  span,
+  TARGETS,
+  targetName,
+} from "./html.ts";
 import type { Step, TargetLanes } from "./lanes.ts";
 import {
   type MachinesView,
@@ -61,6 +80,7 @@ import {
 } from "./signals.ts";
 import { bytes } from "./size.ts";
 import { SILENT_MS } from "./starter.ts";
+import { VERSION } from "./version.ts";
 import {
   type BackJobs,
   backInOrder,
@@ -84,88 +104,6 @@ import {
  * Pure: the views the CLI's `--json` gives come in, HTML comes out. Every value is escaped: a project, a branch, a
  * command and a log are anyone's text. The page's policy runs no script from them either (`Content-Security-Policy`).
  */
-
-/** HTML already escaped, or made here: put as it is. */
-export class Html {
-  constructor(readonly text: string) {}
-  toString(): string {
-    return this.text;
-  }
-}
-
-/** Text as HTML: the five characters that mean something there escaped, and control characters shown as `?`. */
-export function escape(text: string): string {
-  return text
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, "?")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-type Part = string | number | Html | null | undefined | false | readonly Part[];
-
-function part(value: Part): string {
-  if (value === null || value === undefined || value === false) return "";
-  if (value instanceof Html) return value.text;
-  if (Array.isArray(value)) return value.map(part).join("");
-  return escape(String(value));
-}
-
-/** A template of HTML: what goes in it is escaped, but `Html` (other templates) and lists of them. */
-export function html(strings: TemplateStringsArray, ...values: Part[]): Html {
-  return new Html(strings.reduce((out, s, i) => out + s + (i < values.length ? part(values[i] as Part) : ""), ""));
-}
-
-/** What a page's query may say, in the order a link says it. */
-const QUERY = ["project", "branch", "pr", "name", "state", "since", "join", "machine", "cloud", "do"] as const;
-type Query = { [K in (typeof QUERY)[number]]?: string | undefined };
-
-/** A link to a page of the dashboard: its route (after `#`), with a query of the values given. */
-export function route(path: string, query: Query = {}): string {
-  const params = new URLSearchParams();
-  for (const key of QUERY) if (query[key] !== undefined && query[key] !== "") params.set(key, query[key]);
-  const q = params.toString();
-  return `#${path}${q === "" ? "" : `?${q}`}`;
-}
-
-/** The page of the router, its standby, the machines and the clouds: `/machines` until 0.33.0, which leads there still. */
-const ROUTER = "/router";
-
-/** A time of day in the agent's time zone, with its day once it isn't today's; with its seconds when asked. */
-export type Clock = (ms: number, seconds?: boolean) => string;
-
-/** A time that went by, in words: as `duration`, in hours from one on ("6 min 42 s", "1 h 49 min"). */
-function span(ms: number): string {
-  return ms < 3600_000 ? duration(ms) : minutes(ms);
-}
-
-function plural(n: number, word: string, words = `${word}s`): string {
-  return `${n} ${n === 1 ? word : words}`;
-}
-
-/** A word with its first letter large: a label, or a sentence's start. */
-function capital(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1);
-}
-
-/**
- * The targets there are, as they are named: any other goes by its own name, in grey. The user's machines are one,
- * `Local`, in one colour: this one (`local`) and the others (`machine`), each said by its name where it matters.
- */
-const TARGETS: Readonly<Record<string, string>> = {
-  local: "Local",
-  machine: "another of your machines",
-  github: "GitHub",
-  instabox: "Instabox",
-  boat: "Boat",
-  celesto: "Celesto",
-};
-
-function targetName(target: string): string {
-  return TARGETS[target] ?? target;
-}
 
 /** Whether a target is the user's own machines: this one, or the others. */
 const isOwn = (target: string) => target === LOCAL || target === MACHINE;
@@ -1247,11 +1185,6 @@ ${
   );
 }
 
-/** Words of the CLI's, with what they quote in backticks as code. */
-function quoted(text: string): Part {
-  return text.split("`").map((piece, i) => (i % 2 === 1 ? html`<code>${piece}</code>` : piece));
-}
-
 /**
  * This machine's settings, each part a form the page's script sends when it is saved (`data-setting`). A refresh
  * replaces each `data-part` alone, but a form being changed; what a save said (`role="status"`) is no part: it stays.
@@ -1304,6 +1237,9 @@ export type NeedsLabels = Pick<Job, "project" | "name"> & { labels: readonly str
  * waiting jobs that need the labels of the one labelled.
  */
 export interface RouterAsked {
+  /** What there is of that one on Cloudflare, where this page may change it; and the cloud whose key there is asked about. */
+  cloudflare?: CloudflareView;
+  there?: string;
   /** Whose what is pushed is, and how this machine's standby is; and whether this page may pause that one. */
   router?: RouterView;
   pauses?: boolean;
@@ -1332,13 +1268,6 @@ export interface Clouds {
   known: readonly KnownTarget[];
 }
 
-/** What this machine is called where it is spoken of. */
-const itself = (here: MachineView | undefined) => (here?.system === "macos" ? "this Mac" : "this machine");
-
-/** Names, as they are said: "web, api and docs". */
-const listed = (names: readonly string[]) =>
-  names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-
 /**
  * Who says where each job goes, and all that it can go to: a picture of them, whose the pushes are, this machine's standby,
  * the machines and the clouds. Its parts (`data-part`) are each put in place alone, so one being typed in stays: each is
@@ -1363,9 +1292,19 @@ ${mapPart(view, ls, now, asked)}
 ${whoPart(view, asked)}
 <p class="said" id="standby-said" role="status"></p></section>
 ${standbyPart(asked, itself(here), now, clock)}
+${
+  asked.cloudflare === undefined || asked.router === undefined
+    ? ""
+    : html`${keysThere(asked.cloudflare, asked.router, asked, { here: itself(here), now, clock })}
+${doingPart(asked.cloudflare, isOfMachine(asked) ? {} : asked, clock)}`
+}
 ${machinesPart(view, ls, now, asked)}
 ${cloudsPart(view, ls, now, clock, asked)}`;
 }
+
+/** Whether what is asked (`change`) is of a machine, a cloud or one of the standby's keys, and not of the standby. */
+const isOfMachine = ({ machine, cloud, there }: RouterAsked) =>
+  [machine, cloud, there].some((its) => its !== undefined);
 
 /** A place that jobs can go to, as the picture has it: a line of its colour, dotted while none goes there. */
 interface Place {
@@ -1501,7 +1440,7 @@ function standbyShort({ is, takes, lent, why }: LsStandby, isDeaf: boolean, here
 }
 
 /** Who has the queue, and what becomes of it while that one is away: its standby takes over, or not, as it is ticked here. */
-function whoPart(view: MachinesView, { router: its, pauses }: RouterAsked): Html {
+function whoPart(view: MachinesView, { router: its, pauses, cloudflare }: RouterAsked): Html {
   const router = view.machines.find((m) => m.role.router);
   const here = view.machines.find((m) => m.here);
   const me = itself(here);
@@ -1517,6 +1456,20 @@ function whoPart(view: MachinesView, { router: its, pauses }: RouterAsked): Html
   }
   const runs = here?.slots === 0 ? "It has no slots, so it runs none itself." : "It runs jobs too.";
   const who = html`<p><b>${capital(me)}</b> ${does}. ${runs}</p>`;
+  // One is being made, or deleted: how that goes is below.
+  if (turn === "" && cloudflare?.work?.ended === null)
+    return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away now.</p></div>`;
+  if (turn === "" && cloudflare !== undefined) {
+    const isCut = cloudflare.made !== null;
+    const to = html`<a class="b solid" href="${route(ROUTER, { do: SET_UP })}">${isCut ? "Go on" : "Set up Cloudflare…"}</a>`;
+    return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away: jobs wait for it. ${
+      isCut
+        ? "Setting one up in your Cloudflare account was cut short, and something of it is there."
+        : "A standby in your Cloudflare account does."
+    } <a href="https://towerline.dev/docs/guides/standby" target="_blank" rel="noreferrer">How a standby works</a></p><p class="do">${to}${
+      isCut ? html` <a class="b" href="${route(ROUTER, { do: "remove" })}">Remove…</a>` : ""
+    }</p></div>`;
+  }
   if (turn === "") {
     return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away: jobs wait for it. In a terminal, <code>towerline router add cloudflare</code> sets up a standby in your Cloudflare account that does. <a href="https://towerline.dev/docs/guides/standby" target="_blank" rel="noreferrer">How a standby works</a></p></div>`;
   }
@@ -1666,18 +1619,19 @@ ${
 <p class="do"><button class="b solid" name="save" aria-disabled="true">Save</button> ${cancel("Cancel")}</p>`;
 }
 
-/** To have the standby take the new pushes now, or to take them back: what is at the right of its name. */
+/** To have the standby take the new pushes now, or to take them back. */
 function lendButton(router: RouterView, asked: RouterAsked, isAsked: boolean): Html | "" {
   if (asked.pauses !== true || isAsked) return "";
   if (router.standby?.lent !== null)
-    return html`<span class="right"><button type="button" class="b solid" data-machines="take-back">Take them back</button></span>`;
+    return html`<button type="button" class="b solid" data-machines="take-back">Take them back</button>`;
   if (whyNotLent(router) !== undefined) return "";
-  return html`<span class="right"><a class="b" href="${route(ROUTER, { do: HAND_OVER })}">Hand over now…</a></span>`;
+  return html`<a class="b" href="${route(ROUTER, { do: HAND_OVER })}">Hand over now…</a>`;
 }
 
 /** Whether that was pressed, and the page asks for sure: also when it can't be any more, which it says then. */
-function asksToLend(router: RouterView, { pauses, change, machine, cloud }: RouterAsked): boolean {
-  if (pauses !== true || change !== HAND_OVER || machine !== undefined || cloud !== undefined) return false;
+function asksToLend(router: RouterView, asked: RouterAsked): boolean {
+  const { pauses, change } = asked;
+  if (pauses !== true || change !== HAND_OVER || isOfMachine(asked)) return false;
   return router.standby?.lent === null;
 }
 
@@ -1723,18 +1677,27 @@ function standbyPart(asked: RouterAsked, here: string, now: number, clock: Clock
   const isFine = its.is === "ready" && its.lent === null && hears.length > 0;
   const isAsked = asksToLend(router, asked);
   const whyNot = isAsked ? whyNotLent(router) : undefined;
+  const theirs = asked.cloudflare;
+  const buttons = [
+    lendButton(router, asked, isAsked),
+    ...(theirs === undefined ? [] : buttonsThere(theirs, isOfMachine(asked) ? {} : asked)),
+  ].filter((one) => one !== "");
   return html`<section class="routing standby" data-part="standby" aria-labelledby="standby-title"><div class="bar"><h2 id="standby-title">${its.on ?? "Standby"} <span>${[
     its.on === null ? "" : "your standby",
     isFine ? `ready with Towerline ${prepared?.version}` : "",
   ]
     .filter((text) => text !== "")
-    .join(", ")}</span></h2>${lendButton(router, asked, isAsked)}</div>${
+    .join(
+      ", ",
+    )}</span></h2>${buttons.length === 0 ? "" : html`<span class="right">${buttons.map((one, i) => html`${i === 0 ? "" : " "}${one}`)}</span>`}</div>${
     isFine ? "" : html`<p class="is">${standbyWords(its, now, hears.length === 0, here)}</p>`
   }${isAsked ? lendPanel(router, its.on ?? "The standby", here) : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
     whyNot === undefined ? "" : quoted(`${capital(whyNot)}.`)
   }</p><dl>${rows
     .filter(([, values]) => values.length > 0)
-    .map(([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`)}</dl></section>`;
+    .map(
+      ([name, values]) => html`<dt>${name}</dt>${values.map((value) => html`<dd>${value}</dd>`)}`,
+    )}</dl>${theirs === undefined ? "" : olderThere(theirs, VERSION)}</section>`;
 }
 
 /** How a standby is, as its part of the page says it. */

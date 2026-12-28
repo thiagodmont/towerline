@@ -244,7 +244,8 @@ export interface KeysHere {
 export class Keys {
   readonly #saved: SavedKeys;
   readonly #given: (name: string) => ProviderKey;
-  readonly #tries: (name: string, key: string) => Promise<string | undefined>;
+  /** Why no job could run with this key now, as its provider says, or nothing when one could: it isn't saved. */
+  readonly tries: (name: string, key: string) => Promise<string | undefined>;
   #turn: Promise<unknown> = Promise.resolve();
 
   constructor({
@@ -260,7 +261,7 @@ export class Keys {
   }) {
     this.#saved = saved;
     this.#given = given;
-    this.#tries = tries;
+    this.tries = tries;
   }
 
   get kept(): KeysView["kept"] {
@@ -305,7 +306,7 @@ export class Keys {
   /** Why no job could run with a key now, in words that never have it: neither what its provider says, nor what fails. */
   async #asks(name: string, key: string): Promise<string | undefined> {
     try {
-      const why = await this.#tries(name, key);
+      const why = await this.tries(name, key);
       return why === undefined ? undefined : unsaid(why, key);
     } catch (error) {
       throw new Error(unsaid((error as Error).message, key));

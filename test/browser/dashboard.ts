@@ -19,7 +19,9 @@ import { Keys, SavedKeys, type Vault } from "../../src/savedkeys.ts";
 import type { Beat } from "../../src/starter.ts";
 import { hashOf } from "../../src/starterapi.ts";
 import { realSystem, type System } from "../../src/system.ts";
+import { VERSION } from "../../src/version.ts";
 import { lsView } from "../../src/views.ts";
+import { Account } from "../fixtures/account.ts";
 import { info, lsAt, pushed } from "../fixtures/jobs.ts";
 import { Told } from "../fixtures/told.ts";
 import { freePort } from "../port.ts";
@@ -34,6 +36,8 @@ import { type Hand, Page, startBrowser } from "./page.ts";
 let root: string;
 let agents: Agent[];
 let pages: Page[];
+/** What a test put in the place of a global: put back after it. */
+let spies: { mockRestore(): void }[] = [];
 const home = (name: string) => join(root, name);
 /** How Towerline is started, by a command and by the agent. */
 const self = [process.execPath, join(import.meta.dir, "..", "..", "src", "main.ts")];
@@ -49,6 +53,7 @@ afterEach(async () => {
   const errors = pages.flatMap((page) => page.errors);
   for (const page of pages) page.close();
   await Promise.all(agents.map((agent) => agent.stop()));
+  for (const spy of spies.splice(0)) spy.mockRestore();
   rmSync(root, { recursive: true, force: true });
   // Whatever the test saw: one of the page's scripts failed.
   expect(errors).toEqual([]);
@@ -646,6 +651,216 @@ for (const hand of ["pointer", "keyboard"] as const) {
       }
     });
 
+    it("its standby is set up on Cloudflare from nothing, changed and deleted, and no key stays on the page", async () => {
+      const token = `github_pat_${"x".repeat(20)}9Qf2`;
+      const [first, second, wrong] = [
+        "ibk_first-key-0000007f3a",
+        "ibk_second-key-000009e1c",
+        "ibk_wrong-key-00000000bad",
+      ];
+      const { page, account, starter, sent, takes, deploys } = await withCloudflare(hand);
+      const nowhere = async () => {
+        const all = await page.js<string>(`JSON.stringify([document.documentElement.outerHTML,
+          [...document.querySelectorAll("input")].map((el) => el.value), { ...localStorage, ...sessionStorage }, location.href,
+          performance.getEntries().map((e) => e.name)])`);
+        for (const key of [token, first, second, wrong]) expect(all).not.toContain(key);
+        expect(Object.keys(await page.kept())).toEqual(["towerline-key"]);
+      };
+      const at = () => page.js<string>("document.activeElement.outerHTML");
+      const off = (selector: string) =>
+        page.js(`document.querySelector(${JSON.stringify(selector)}).getAttribute("aria-disabled")`);
+      const [ACCOUNT, TOKEN, INSTABOX, BOAT] = ["account", "token", "key-instabox", "key-boat"].map(
+        (part) => `[data-part='${part}']`,
+      );
+      try {
+        await page.sees("Nothing takes over while it is away", "[data-part='who']");
+        await page.use("a[href='#/router?do=cloudflare']");
+        // A page of its own, which its title has the focus of.
+        await page.sees("Set up Cloudflare", "h1");
+        expect(await page.focus()).toBe("H1");
+        await page.sees("Sign in with Cloudflare's own command line.", ACCOUNT);
+        expect(await off("[name='send']")).toBe("true");
+        // Signed in meanwhile, in a terminal.
+        account.signedIn = true;
+        await page.use(`${ACCOUNT} [name='look']`);
+        await page.sees("✓ Signed in. It goes to the account Acme.", ACCOUNT);
+        // The token is tried once it is saved, and says for which repositories it isn't enough.
+        await page.sees("Only select repositories: acme/web and acme/api.", TOKEN);
+        const SAVE = `${TOKEN} [name='token']`;
+        expect(await off(SAVE)).toBe("true");
+        await page.fill(`${TOKEN} input`, "no token");
+        await page.use(SAVE);
+        await page.sees("That isn't a key: one has no space", `${TOKEN} .said.refused`);
+        account.answers = (method, url) =>
+          method === "GET" && url.endsWith("/repos/acme/api") ? new Response("", { status: 404 }) : undefined;
+        await page.fill(`${TOKEN} input`, token);
+        expect(await page.text(`${TOKEN} .said`)).toBe("");
+        await page.press("Enter");
+        await page.sees("9Qf2 ✓ Works for web.", TOKEN);
+        await page.sees("Not for api:", TOKEN);
+        // What is next has the focus: the field of the first cloud's key.
+        await until("the next field", async () => (await at()).includes('id="key-instabox"'));
+        await nowhere();
+        // Why it couldn't be tried again stays there, also as the page is asked for with a key half typed.
+        await page.fill(`${INSTABOX} input`, wrong);
+        account.answers = (_, url) =>
+          url.includes("/rate_limit") ? Response.json({ message: "Bad credentials" }, { status: 401 }) : undefined;
+        await page.use(SAVE);
+        await page.sees("That GitHub token can't be used", `${TOKEN} .said.refused`);
+        await page.look();
+        await Bun.sleep(100);
+        await page.sees("That GitHub token can't be used", `${TOKEN} .said.refused`);
+        account.answers = () => undefined;
+        await page.use(SAVE);
+        await page.sees("✓ Works for web and api.", TOKEN);
+        // The account is looked at again: what is typed stays.
+        const [looks, answer] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        const { before } = account;
+        account.before = async () => {
+          looks.resolve();
+          await answer.promise;
+        };
+        await page.use(`${ACCOUNT} [name='look']`);
+        await looks.promise;
+        await page.sees("Asking wrangler", ACCOUNT);
+        await page.look();
+        await Bun.sleep(100);
+        expect(await page.value(`${INSTABOX} input`)).toBe(wrong);
+        answer.resolve();
+        account.before = before;
+        await page.sees("✓ Signed in.", ACCOUNT);
+        expect(await page.value(`${INSTABOX} input`)).toBe(wrong);
+        // A cloud's key too: one that doesn't work is said, and stays in its field.
+        await page.fill(`${INSTABOX} input`, wrong);
+        await page.use(`${INSTABOX} [name='cloud-key']`);
+        await page.sees("Instabox refused this key.", `${INSTABOX} .said.refused`);
+        expect(await page.js(`document.querySelector("${INSTABOX} input").getAttribute("aria-invalid")`)).toBe("true");
+        expect(await off("[name='send']")).toBe("true");
+        // Typed in, it stays through a refresh.
+        await page.look();
+        expect(await page.value(`${INSTABOX} input`)).toBe(wrong);
+        takes.add(first).add(second);
+        await page.fill(`${INSTABOX} input`, first);
+        await page.use(`${INSTABOX} [name='cloud-key']`);
+        await page.sees("7f3a ✓ Works.", INSTABOX);
+        await nowhere();
+        // Left and come back to: it is all there still.
+        await page.follow("/router");
+        await page.sees("Who routes");
+        await page.use("a[href='#/router?do=cloudflare']");
+        await page.sees("7f3a ✓ Works.", INSTABOX);
+        await until("it can be sent", async () => (await off("[name='send']")) === null);
+        // Not while a key is typed that isn't saved: it would be left out, unsaid.
+        await page.fill(`${BOAT} input`, second);
+        await page.use("[name='send']");
+        await page.sees(
+          "The Boat key is typed, and not saved yet: save it first, or empty its field.",
+          "#made-said.refused",
+        );
+        expect([await at(), account.workers.size]).toEqual([expect.stringContaining('id="key-boat"'), 0]);
+        // Given up while it is tried, by a button that asks for something else: it isn't kept.
+        const tries = Promise.withResolvers<void>();
+        takes.wait = tries.promise;
+        await page.use(`${BOAT} [name='cloud-key']`);
+        await page.sees("Testing…", `${BOAT} [name='cloud-key']`);
+        await page.use("[name='close']");
+        await page.sees("Who routes");
+        tries.resolve();
+        delete takes.wait;
+        await page.use("a[href='#/router?do=cloudflare']");
+        await page.sees("Only select repositories", TOKEN);
+        expect([await page.value(`${BOAT} input`), await page.value(`${INSTABOX} input`)]).toEqual(["", ""]);
+        await page.fill(`${TOKEN} input`, token);
+        await page.press("Enter");
+        await page.sees("✓ Works for web and api.", TOKEN);
+        await page.fill(`${INSTABOX} input`, first);
+        await page.press("Enter");
+        await page.sees("7f3a ✓ Works.", INSTABOX);
+        const [sends, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        deploys.before = async () => {
+          sends.resolve();
+          await go.promise;
+        };
+        await page.use("[name='send']");
+        await page.sees("Setting it up…", ".work");
+        expect(await at()).toContain("Setting it up…");
+        expect(await page.shown(".steps .step")).toBe(false);
+        await sends.promise;
+        await page.sees("Sending it to Cloudflare…", ".work .lines");
+        go.resolve();
+        await page.sees("It is ready", ".work");
+        await page.sees("✓ It is ready: it takes over once this machine is away", ".work .lines");
+        expect(sent()).toMatchObject({ GH_TOKEN: token, CI_INSTABOX_KEY: first });
+        await page.use(".work [name='seen']");
+        await page.sees("ready with Towerline", ".standby");
+        expect(await page.address()).toBe("/#/router");
+        await page.sees("GitHub token ends in •••• 9Qf2 Works for web and api.", ".keys");
+        await page.sees("Instabox ends in •••• 7f3a Sent ", ".keys");
+        await nowhere();
+
+        // A key in the place of another, from the table: tried first.
+        await page.use("a[href='#/router?there=instabox&do=replace']");
+        await until("its field", async () => (await page.focus()) === "key");
+        await page.fill("#there-key", wrong);
+        await page.use(".keys [name='replace']");
+        await page.sees("Instabox refused this key.", "#there-said.refused");
+        await page.fill("#there-key", second);
+        await page.press("Enter");
+        await page.sees("The Instabox key is there", ".work");
+        expect([await page.address(), sent().CI_INSTABOX_KEY]).toEqual(["/#/router", second]);
+        await page.sees("Instabox ends in •••• 9e1c", ".keys");
+        await nowhere();
+        // Another, given up while it is tried, with what was done before closed in between: it isn't sent.
+        await page.use("a[href='#/router?there=instabox&do=replace']");
+        await until("its field", async () => (await page.focus()) === "key");
+        const tried = Promise.withResolvers<void>();
+        takes.wait = tried.promise;
+        await page.fill("#there-key", first);
+        await page.use(".keys [name='replace']");
+        await page.sees("Testing…", ".keys [name='replace']");
+        await page.use(".work [name='seen']");
+        await until("it to be closed", async () => !(await page.shown(".work")));
+        await page.use(".keys .ask a.b");
+        await until("the question to be gone", async () => !(await page.shown("#there-key")));
+        tried.resolve();
+        delete takes.wait;
+        await Bun.sleep(200);
+        expect([await page.shown(".work"), sent().CI_INSTABOX_KEY]).toEqual([false, second]);
+        // The only key of a cloud isn't deleted: why is said where that was asked.
+        await page.use("a[href='#/router?there=instabox&do=remove']");
+        await page.sees("Delete the Instabox key that ends in 9e1c on Cloudflare?", ".keys");
+        await page.use(".keys [name='remove-key']");
+        await page.sees("It is the only key for a cloud that the standby has", ".work .why");
+        expect(sent().CI_INSTABOX_KEY).toBe(second);
+        await page.use(".work [name='seen']");
+        await until("it to be closed", async () => !(await page.shown(".work")));
+        // What was said of it here, and not deleted by leaving the question.
+        await page.use("a[href='#/router?do=log']");
+        await page.sees("What was said of it", ".doing");
+        await page.use(".doing a.b");
+        await until("it to be closed", async () => !(await page.text("#view")).includes("What was said of it"));
+        expect(await at()).toContain("Show its log");
+        await page.use("a[href='#/router?do=remove']");
+        await page.sees("Remove Cloudflare?", ".doing");
+        await page.use(".doing a.b");
+        await until("the question to be gone", async () => !(await page.shown(".doing .panel")));
+        // Its jobs are waited for, or not.
+        starter().owes = true;
+        await page.use("a[href='#/router?do=remove']");
+        await page.use(".doing [name='remove']");
+        await page.sees("Waiting for the standby to end its jobs", ".work .lines");
+        expect(account.workers.size).toBe(1);
+        await page.use(".work [name='remove']");
+        await page.sees("It is removed", ".work");
+        expect(account.workers.size).toBe(0);
+        await page.sees("Set up Cloudflare…", "[data-part='who']");
+        await page.use(".work [name='seen']");
+        await until("it to be closed", async () => !(await page.shown(".work")));
+      } finally {
+        await starter().stop();
+      }
+    });
+
     it("a cloud's key is saved, tried, replaced and removed, and nothing of it stays on the page", async () => {
       const [first, second, wrong] = ["bk_first-key-0000007f3a", "bk_second-key-000009e1c", "bk_wrong-key-00000000bad"];
       const { page, takes, saved, asked, left } = await withBoat(hand);
@@ -1185,6 +1400,73 @@ async function onOthers(...names: string[]): Promise<[string, string]> {
     return id;
   });
   return ids as [string, string];
+}
+
+/**
+ * The Router page of a machine that watches two projects, with Instabox on and no standby. The account at Cloudflare is a pretend
+ * one, not signed in to yet, whose Worker answers as a starter that is ready.
+ */
+async function withCloudflare(hand: Hand) {
+  const { config } = paths(home("mac"));
+  mkdirSync(join(home("mac"), "bin"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home("mac"), "bin", "wrangler"), "#!/bin/sh\n", { mode: 0o755 });
+  writeFileSync(config, '{"targets": ["instabox", "boat"]}');
+  const account = new Account();
+  account.signedIn = false;
+  const deploys: { before: () => Promise<void> } = { before: async () => {} };
+  account.before = async (args) => {
+    if (args[0] === "deploy") await deploys.before();
+  };
+  const its = () => [...account.workers.values()][0];
+  const sent = () => its()?.secrets ?? {};
+  let told: Told | undefined;
+  const state = { owes: false, stop: async () => void (await told?.server.stop(true)) };
+  const real = globalThis.fetch;
+  // The Worker's address is this machine's: nothing here asks Cloudflare or GitHub.
+  spies.push(
+    spyOn(globalThis, "fetch").mockImplementation((async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.includes(".workers.dev/")) return real(input, init);
+      if (told === undefined) {
+        told = new Told(sent().KEY_HASH as string);
+        told.answers = [
+          () => {
+            const { vars } = JSON.parse(its()?.files["wrangler.json"] ?? "{}");
+            const standby = state.owes ? { since: Date.now(), jobs: { running: 1, waiting: 0 } } : undefined;
+            return {
+              prepared: { version: VERSION, sent: vars?.SENT },
+              ...(standby === undefined ? {} : { yours: false, standby }),
+            };
+          },
+        ];
+      }
+      return real(url.replace(/^https:\/\/[^/]+/, told.address), init);
+    }) as typeof fetch),
+  );
+  const takes: Set<string> & { wait?: Promise<void> } = new Set<string>();
+  const saved = new SavedKeys(join(root, "keys.json"), {});
+  await saved.load();
+  const tries = async (_: string, key: string) => {
+    await takes.wait;
+    return takes.has(key) ? undefined : "Instabox refused this key";
+  };
+  const keys = new Keys({ saved, given: () => ({ variable: "CI_INSTABOX_KEY" }), tries });
+  const both: Target[] = ["instabox", "boat"].map((name) => ({ name, ...running, room: 5 }));
+  const watched = ["web", "api"].map((project) => ({
+    ...{ project, root, repo: `https://github.com/acme/${project}.git`, watch: { main: "all" as const } },
+  }));
+  const git = async () => ({ code: 1, out: "", err: "no network" });
+  machine("mac", 0, {
+    ...{ targets: both, clouds: new CloudSettings({}, { targets: ["instabox", "boat"] }, config), keys },
+    branches: { self: ["false"], env: {}, git, watched: async () => watched },
+    // A minute of its starter's is over in one of these milliseconds' hundreds.
+    cloudflare: {
+      exec: account.exec,
+      options: { fetcher: account.fetch, path: join(home("mac"), "bin"), pollMs: 20, waitMs: 20_000 },
+    },
+  });
+  const page = await open((await dashboard("router")).open, hand);
+  return { page, account, starter: () => state, sent, takes, deploys };
 }
 
 /** The Router page of a machine with Boat on: a pretend one, that takes the keys in `takes`, once `wait` is over. */

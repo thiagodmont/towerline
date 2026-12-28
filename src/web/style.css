@@ -1941,7 +1941,7 @@ details ul {
 }
 
 .rows .fields .name:user-invalid,
-.rows .name.secret[aria-invalid] {
+.name.secret[aria-invalid] {
   border-color: var(--fail);
 }
 
@@ -1957,6 +1957,8 @@ details ul {
    keep that. */
 .choose label[for^="cloud-"],
 .choose label[for^="machine-"],
+.choose label[for="there-key"],
+.step label,
 .choose .what {
   display: block;
   margin-bottom: 6px;
@@ -1964,11 +1966,13 @@ details ul {
   font-weight: 700;
 }
 
-.choose .do.key {
+.choose .do.key,
+.step .do.key {
   max-width: none;
   margin-top: 0;
 }
 
+.step .name,
 .rows .name.secret {
   width: min(400px, 100%);
   height: 44px;
@@ -1979,11 +1983,19 @@ details ul {
   -webkit-text-security: disc;
 }
 
-.rows .name.secret:placeholder-shown {
+.step .name {
+  padding: 0 10px;
+  border: 2px solid var(--ink);
+  border-radius: 0;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+.name.secret:placeholder-shown {
   -webkit-text-security: none;
 }
 
-.rows .name.secret::placeholder {
+.name.secret::placeholder {
   color: var(--quiet);
   opacity: 1;
 }
@@ -1995,8 +2007,187 @@ details ul {
   align-items: baseline;
 }
 
-.its-key .ends {
+.ends {
+  margin-right: 6px;
   font-family: "Overpass Mono", ui-monospace, monospace;
+}
+
+/* A standby being set up on Cloudflare, as the line it is: a station for each step, filled once it is done. */
+.lead {
+  max-width: 72ch;
+  margin-top: 8px;
+}
+
+.steps {
+  max-width: 860px;
+  margin-top: 28px;
+}
+
+.step {
+  position: relative;
+  padding: 0 0 30px 56px;
+}
+
+.step.more {
+  margin-top: -14px;
+}
+
+.step::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: 8px;
+  background: var(--ink);
+  content: "";
+}
+
+.step:first-child::before {
+  top: 16px;
+}
+
+.step:last-child {
+  padding-bottom: 0;
+}
+
+.step:last-child::before {
+  bottom: auto;
+  height: 16px;
+}
+
+.step h2 {
+  position: relative;
+  font-size: 18px;
+  line-height: 32px;
+}
+
+.step h2::before {
+  position: absolute;
+  left: -56px;
+  width: 32px;
+  height: 32px;
+  border: 5px solid var(--ink);
+  border-radius: 50%;
+  background: var(--paper);
+  content: "";
+}
+
+.step.over h2::before {
+  background: var(--signal);
+}
+
+.step p {
+  max-width: 72ch;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.step h2 ~ label {
+  margin-top: 14px;
+}
+
+.step pre {
+  margin: 10px 0 14px;
+  padding: 10px 14px;
+  overflow-x: auto;
+  font:
+    500 14px / 1.6 "Overpass Mono",
+    ui-monospace,
+    monospace;
+  background: var(--wash);
+}
+
+.step .do,
+.accounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.step .said:not(:empty) {
+  display: block;
+  margin-top: 12px;
+}
+
+/* What is being done there, a line for each thing done; and what was said of it. */
+.lines {
+  margin-top: 12px;
+}
+
+.lines li {
+  position: relative;
+  max-width: 90ch;
+  padding: 3px 0 3px 20px;
+  overflow-wrap: anywhere;
+}
+
+.lines li::before {
+  position: absolute;
+  top: 11px;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ink);
+  content: "";
+}
+
+.lines time {
+  margin-right: 8px;
+  color: var(--quiet);
+}
+
+.work > .do {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.work .why {
+  margin-top: 12px;
+}
+
+/* On the Router page: the standby's keys, and that what is there is another Towerline's. */
+.doing:not(:empty),
+.keys {
+  margin: -16px 0 40px;
+}
+
+.keys td,
+.keys tbody th {
+  height: 54px;
+  vertical-align: middle;
+}
+
+.keys tbody th {
+  font-weight: 700;
+  border-bottom: 1px solid var(--rule);
+}
+
+.standby .right {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.older p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+  margin-top: 16px;
+  padding: 12px 16px;
+  color: #111111;
+  background: var(--signal);
+}
+
+.older .b.solid {
+  border-color: #111111;
+  color: #ffffff;
+  background: #111111;
 }
 
 .choose .its-acts {
@@ -2442,6 +2633,35 @@ fieldset {
   .machines td.may.none,
   .machines td.labels.none {
     display: none;
+  }
+  /* One of the standby's keys: whose it is and its end, how it is, and what changes it. */
+  .keys .rows,
+  .keys tbody {
+    display: block;
+  }
+  .keys .rows {
+    border-top: 3px solid var(--ink);
+  }
+  .keys thead {
+    display: none;
+  }
+  .keys tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 2px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+  .keys tbody th,
+  .keys td {
+    height: auto;
+    padding: 0;
+    border: 0;
+  }
+  .keys td:nth-child(n + 3),
+  .keys tr.ask td {
+    grid-column: 1 / -1;
+    text-align: left;
   }
   .rows tr.ask {
     display: block;
