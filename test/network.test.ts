@@ -1955,7 +1955,7 @@ describe("towerline machines", () => {
     const { code, out, err } = await towerline("mac", "machines", "add", "phone");
     expect(code).toBe(0);
     expect(out).toMatch(/^towerline join tl_[A-Za-z0-9]+\n$/);
-    expect(err).toMatch(new RegExp(`^This (Mac|machine) now listens on ${listen} \\(found by itself; `));
+    expect(err).toMatch(new RegExp(`^This machine now listens on ${listen} \\(found by itself; `));
     expect(err).toContain(
       `On phone, with git and Towerline ${VERSION} (https://towerline.dev/docs/quickstart), run this.\n`,
     );

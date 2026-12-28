@@ -111,9 +111,12 @@ function targetClass(target: string): string {
   return `t-${isOwn(target) ? LOCAL : target in TARGETS ? target : "other"}`;
 }
 
+/** The one that serves the page, where its own name isn't what is asked or known. */
+const THIS = "this machine";
+
 /** Where a job runs, by name: which of the user's machines, or the target. */
 function placeName(target: string, machine: string | null): string {
-  return machine ?? (target === LOCAL ? "this machine" : targetName(target));
+  return machine ?? (target === LOCAL ? THIS : targetName(target));
 }
 
 /** Where a job ran: its target's colour beside its name, or beside its machine's when it is one of the user's. */
@@ -350,7 +353,7 @@ ${asked ? clear : ""}`;
     html`<h1 class="sr" tabindex="-1">Runs</h1>
 ${nowPart(view, asked, filter.since, now)}
 ${view.ls.standby === undefined ? "" : holdsPart(view.ls.standby, now)}
-${view.back === undefined ? "" : backPart(view.back, filter.since, now)}
+${view.back === undefined ? "" : backPart(view.back, filter.since, now, view.ls.standby?.of)}
 ${view.pushed === undefined ? "" : pushedPart(view.pushed, filter.since, now)}
 <section>
 <div class="bar"><h2>Ended</h2>${tabs("State", states)}${sinceTabs("/", filter, SINCE_CHOICES)}</div>
@@ -507,13 +510,13 @@ function pushedPart({ router, why, waiting, jobs, toCome }: PushedView, since: s
 }
 
 /** That the standby has the pushes now: lent to it, or for the minute that this machine is back, and what it did isn't here yet. */
-function holdsPart({ on, takes, is, since, lent, jobs }: LsStandby, now: number): Html | string {
+function holdsPart({ of = THIS, on, takes, is, since, lent, jobs }: LsStandby, now: number): Html | string {
   if (takes || is !== "there" || since === null) return "";
   const there = `${on === null ? "For" : `On ${on} for`} ${lent === null ? span(now - since) : lentFor(now - lent)}`;
   const does = jobsThere(jobs);
   return html`<section class="standby strip"><h2>The standby has your pushes</h2><p>${
     lent === null
-      ? `${there}. This machine takes them back in a minute, with all that it did.`
+      ? `${there}. ${of} takes them back in a minute, with all that it did.`
       : html`${there}, as you asked${does === undefined ? "" : `: ${does}`}. <a href="${route(ROUTER)}">Take them back on the Router page</a>`
   }</p></section>`;
 }
@@ -527,7 +530,7 @@ function lentFor(ms: number): string {
 const BACK_MOST = 100;
 
 /** What the standby did while this machine was away: what didn't pass first, and past the first few behind a button. */
-function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number): Html | string {
+function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number, name = THIS): Html | string {
   const ended = backInOrder(jobs);
   if (ended.length === 0) return "";
   const item = (job: (typeof ended)[number]) => {
@@ -542,7 +545,7 @@ function backPart({ since, at, jobs }: BackJobs, stretch: string, now: number): 
   const rest = more.length - listed.length;
   const bad = more.filter((job) => job.state !== "passed").length;
   const words = bad === 0 ? "all passed" : `${bad} of them didn't pass`;
-  return html`<section class="standby away"><h2>While this machine was away <span>${span(at - since)}, ${plural(ended.length, "job")}</span></h2><ul>${ended
+  return html`<section class="standby away"><h2>While ${name} was away <span>${span(at - since)}, ${plural(ended.length, "job")}</span></h2><ul>${ended
     .slice(0, NAMED)
     .map(item)}</ul>${
     more.length === 0
@@ -1290,7 +1293,7 @@ ${mapPart(view, ls, now, asked)}
 <section class="routing" aria-labelledby="who-title"><h2 id="who-title">Who routes</h2>
 ${whoPart(view, asked)}
 <p class="said" id="standby-said" role="status"></p></section>
-${standbyPart(asked, now, clock)}
+${standbyPart(asked, now, clock, view.machines.find((m) => m.here)?.name)}
 ${
   asked.cloudflare === undefined || asked.router === undefined
     ? ""
@@ -1330,8 +1333,8 @@ function placesOf(
   const own = machines
     .filter((m) => m.here || m !== router)
     .map((m): Place => {
-      const place = { name: m.here ? "This machine" : m.name, target: LOCAL };
-      const what = m.here ? m.name : m.system === null ? "" : systemName(m.system);
+      const place = { name: m.name, target: LOCAL };
+      const what = m.here ? THIS : m.system === null ? "" : systemName(m.system);
       const nowhere = { ...place, said: "no jobs go there", goes: false };
       // Its permission to push isn't about the jobs that go there.
       const [status] = machineStatus({ ...m, mayPush: null }, router, now);
@@ -1393,7 +1396,7 @@ function mapPart(
       : [];
   const named = projects.length > PROJECTS_NAMED ? projects.slice(0, PROJECTS_NAMED - 1) : projects;
   const more = projects.length - named.length;
-  const standby = its?.standby == null ? undefined : lsStandby(its.standby, its.takes, 0);
+  const standby = its?.standby == null ? undefined : lsStandby(its.standby, its.takes, 0, here?.name);
   const away = standby?.is === "there" && !standby.takes;
   const isLent = standby?.takes === false && standby.lent !== null && standby.is !== "silent";
   // One that had the pushes, and doesn't answer now, has them until it is sure to have stopped.
@@ -1406,7 +1409,7 @@ function mapPart(
         : rests
           ? ["Routes again in a minute", false]
           : ["Routes now", true];
-  const name = router === undefined ? "No router" : router.here ? "This machine" : router.name;
+  const name = router?.name ?? "No router";
   return html`<section class="map${projects.length === 0 ? " bare" : ""}" data-part="map" aria-labelledby="map-title"><h2 class="sr" id="map-title">Where jobs go</h2>
 ${
   projects.length === 0
@@ -1427,7 +1430,7 @@ ${
 }
 
 /** How a standby is, in the few words beside its station. */
-function standbyShort({ is, takes, lent, why }: LsStandby, isDeaf: boolean): Part {
+function standbyShort({ of = THIS, is, takes, lent, why }: LsStandby, isDeaf: boolean): Part {
   if (is === "silent") return html`<span class="bad">Doesn't answer</span>`;
   if (is === "there" && why !== null) return html`<span class="bad">Is there, and doesn't work</span>`;
   if (is === "there") return takes ? "Ends what it began" : "Has your pushes now";
@@ -1435,7 +1438,7 @@ function standbyShort({ is, takes, lent, why }: LsStandby, isDeaf: boolean): Par
   if (is === "preparing") return "Not ready yet";
   if (is === "broken") return html`<span class="bad">Can't start</span>`;
   if (lent !== null && !takes) return "Is starting";
-  return isDeaf ? html`<span class="bad">Hears no push</span>` : `Takes over when this machine is away`;
+  return isDeaf ? html`<span class="bad">Hears no push</span>` : `Takes over when ${of} is away`;
 }
 
 /** Who has the queue, and what becomes of it while that one is away: its standby takes over, or not, as it is ticked here. */
@@ -1443,7 +1446,7 @@ function whoPart(view: MachinesView, { router: its, pauses, cloudflare }: Router
   const router = view.machines.find((m) => m.role.router);
   const here = view.machines.find((m) => m.here);
   const does = "has the queue, and says where each job goes";
-  const turn = takesOver(its?.standby ?? null, pauses === true);
+  const turn = takesOver(its?.standby ?? null, pauses === true, here?.name);
   if (router !== undefined && !router.here) {
     // One that had a standby before it joined another machine's queue has it still, for its own.
     return html`<div data-part="who"><p><b>${router.name}</b> ${does}. This machine runs jobs for it, and what you start here.</p>${
@@ -1453,7 +1456,7 @@ function whoPart(view: MachinesView, { router: its, pauses, cloudflare }: Router
     }${turn}</div>`;
   }
   const runs = here?.slots === 0 ? "It has no slots, so it runs none itself." : "It runs jobs too.";
-  const who = html`<p><b>This machine</b> ${does}. ${runs}</p>`;
+  const who = html`<p><b>${here?.name ?? THIS}</b> ${does}. ${runs}</p>`;
   // One is being made, or deleted: how that goes is below.
   if (turn === "" && cloudflare?.work?.ended === null)
     return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away now.</p></div>`;
@@ -1475,14 +1478,14 @@ function whoPart(view: MachinesView, { router: its, pauses, cloudflare }: Router
 }
 
 /** Whether its standby takes over while this machine is away, to be ticked where it can be changed; nothing without one. */
-function takesOver(standby: RouterView["standby"], pauses: boolean): Html | "" {
+function takesOver(standby: RouterView["standby"], pauses: boolean, name = THIS): Html | "" {
   if (standby === null) return "";
   const { paused, address } = standby;
   const on = placeOf(address) ?? "The standby";
   const minutes = plural(SILENT_MS / 60_000, "minute");
   return pauses
-    ? html`<label class="turn"><input type="checkbox" data-machines="standby"${paused ? "" : html` checked`}><span>${on} takes over while this machine is away <span class="quiet">after ${minutes}, and gives everything back</span></span></label>`
-    : html`<p>${on} ${paused ? "is paused: it takes over no more" : `takes over while this machine is away, after ${minutes}, and gives everything back`}.</p>`;
+    ? html`<label class="turn"><input type="checkbox" data-machines="standby"${paused ? "" : html` checked`}><span>${on} takes over while ${name} is away <span class="quiet">after ${minutes}, and gives everything back</span></span></label>`
+    : html`<p>${on} ${paused ? "is paused: it takes over no more" : `takes over while ${name} is away, after ${minutes}, and gives everything back`}.</p>`;
 }
 
 /**
@@ -1634,10 +1637,10 @@ function asksToLend(router: RouterView, asked: RouterAsked): boolean {
 }
 
 /** What comes of handing the new pushes over, before it is done. */
-function lendPanel({ missing }: RouterView, on: string): Html {
+function lendPanel({ missing }: RouterView, on: string, name: string): Html {
   const left = missing.filter(({ why }) => why !== WATCHES_NONE).map(({ project }) => project);
   return html`<form class="panel" data-machines="lend" aria-labelledby="lend-title"><h2 id="lend-title" data-first tabindex="-1">Hand over now?</h2>
-<p>${on} takes your new pushes from now on, though this machine is awake, until you take them back. What runs here goes on to its end. Good for trying it without closing the lid.</p>
+<p>${on} takes your new pushes from now on, though ${name} is awake, until you take them back. What runs here goes on to its end. Good for trying it without closing the lid.</p>
 <p class="quiet">A job that only your own machines can run waits until then${
     left.length === 0 ? "" : `, and so do the pushes of ${listed(left)}`
   }. What a pre-push hook or a terminal here starts still runs here.</p>
@@ -1646,12 +1649,12 @@ function lendPanel({ missing }: RouterView, on: string): Html {
 const HAND_OVER = "hand-over";
 
 /** This router's standby: how it is, whose pushes it hears and whose it doesn't, and what it did last. Nothing, with none. */
-function standbyPart(asked: RouterAsked, now: number, clock: Clock): Html {
+function standbyPart(asked: RouterAsked, now: number, clock: Clock, name = THIS): Html {
   const { router, back } = asked;
   if (router?.standby == null) return html`<section data-part="standby" hidden></section>`;
   const { standby, hears, missing } = router;
   const { address, heard, tokenEnds, prepared } = standby;
-  const its = lsStandby(standby, router.takes, 0);
+  const its = lsStandby(standby, router.takes, 0, name);
   const at = address === null ? "" : `, at ${new URL(address).host}`;
   const did = back === undefined ? [] : backInOrder(back.jobs);
   const bad = did.filter((job) => job.state !== "passed").length;
@@ -1689,7 +1692,7 @@ function standbyPart(asked: RouterAsked, now: number, clock: Clock): Html {
       ", ",
     )}</span></h2>${buttons.length === 0 ? "" : html`<span class="right">${buttons.map((one, i) => html`${i === 0 ? "" : " "}${one}`)}</span>`}</div>${
     isFine ? "" : html`<p class="is">${standbyWords(its, now, hears.length === 0)}</p>`
-  }${isAsked ? lendPanel(router, its.on ?? "The standby") : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
+  }${isAsked ? lendPanel(router, its.on ?? "The standby", name) : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
     whyNot === undefined ? "" : quoted(`${capital(whyNot)}.`)
   }</p><dl>${rows
     .filter(([, values]) => values.length > 0)
@@ -1700,16 +1703,16 @@ function standbyPart(asked: RouterAsked, now: number, clock: Clock): Html {
 
 /** How a standby is, as its part of the page says it. */
 function standbyWords(its: LsStandby, now: number, isDeaf: boolean): Part {
-  const { takes, paused, lent, is, since, why } = its;
+  const { of = THIS, takes, paused, lent, is, since, why } = its;
   const because = quoted(why === null ? "" : `${why}.`);
   const rests = paused ? " It is paused, and takes over no more." : "";
   // Whether it heard of the pause isn't known then.
   const kept = paused ? " It is paused here, and its starter is told once it answers." : "";
-  const meanwhile = lent !== null && takes ? ` New pushes run on this machine until it does.` : "";
+  const meanwhile = lent !== null && takes ? ` New pushes run on ${of} until it does.` : "";
   if (is === "silent") return html`<b class="bad">Its starter doesn't answer:</b> ${because}${kept}${meanwhile}`;
   if (is === "there") {
     const there = span(now - (since ?? now));
-    const back = lent === null ? "" : ` This machine takes your pushes back by itself when that lasts for 10 minutes.`;
+    const back = lent === null ? "" : ` ${of} takes your pushes back by itself when that lasts for 10 minutes.`;
     if (why !== null)
       return html`<b class="bad">It is there for ${there}, and doesn't work:</b> ${because}${rests}${back}`;
     if (lent !== null) {
@@ -1717,10 +1720,10 @@ function standbyWords(its: LsStandby, now: number, isDeaf: boolean): Part {
       return html`<b>It has your new pushes</b> for ${lentFor(now - lent)}, as you asked${does === undefined ? "" : `: ${does}`}.`;
     }
     return takes
-      ? html`<b>It ends what it began.</b> It is there for ${there}. New pushes are this machine's.${rests}`
-      : html`<b>It has your pushes</b>, for ${there}. This machine takes them back in a minute, with all that it did.${rests}`;
+      ? html`<b>It ends what it began.</b> It is there for ${there}. New pushes are ${of}'s.${rests}`
+      : html`<b>It has your pushes</b>, for ${there}. ${of} takes them back in a minute, with all that it did.${rests}`;
   }
-  if (is === "paused") return html`<b>Paused.</b> Pushes wait for this machine while it is away.`;
+  if (is === "paused") return html`<b>Paused.</b> Pushes wait for ${of} while it is away.`;
   if (is === "preparing") return html`<b>Not ready yet.</b> Its starter prepares it.`;
   if (is === "broken") return html`<b class="bad">It can't start.</b> ${because}`;
   if (lent !== null) return html`<b>It gets your new pushes</b> in a moment, as you asked.`;

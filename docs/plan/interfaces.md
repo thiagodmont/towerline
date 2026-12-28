@@ -182,8 +182,9 @@ This machine's standby ([standby](standby.md)) in the menu bar and on the dashbo
 is there only on a machine that has one set up. Who has none is shown nothing about it, but on the Router page: that one says
 that jobs wait meanwhile, and the command that sets one up.
 
-- **Whose the pushes are is one line** of the menu, above the targets: "Your pushes: this Mac" or "the standby", and under it how
-  the standby is (`agent.standby`, which `ls --json` has as `standby`). Its items pause it or have it take over again (`towerline
+- **Whose the pushes are is one line** of the menu, above the targets: "Your pushes: my-laptop" (this machine, by
+  its own name: `standby.of`) or "the standby", and under it how the standby is (`agent.standby`, which `ls --json` has as
+  `standby`). Its items pause it or have it take over again (`towerline
   router pause`, `resume`), and open the dashboard at the Router page. The icon stays as it is: the numbers are of
   jobs, and a standby that is in trouble keeps nothing here from running. Such words are red on the dashboard. That the pushes were
   handed over (docs/plan/hand-over.md) is said there too; to do it, or take them back, is for the Router page and the command.

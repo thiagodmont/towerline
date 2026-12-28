@@ -219,6 +219,8 @@ export interface LsView {
 
 /** How this router's standby is (`towerline router`), in as much as a line of a menu says. */
 export interface LsStandby {
+  /** Whose it is: this machine, by its name (since 0.33.0). */
+  of?: string;
   /** Where it is, by its name; nothing when that isn't known. */
   on: string | null;
   /** Whether new pushes are this machine's now. */
@@ -260,8 +262,8 @@ export interface LsBack {
 export const placeOf = (address: string | null): string | null =>
   address !== null && new URL(address).hostname.endsWith(".workers.dev") ? "Cloudflare" : null;
 
-/** What there is to say of a standby in a line. */
-export function lsStandby(standby: StandbyView, takes: boolean, short: number): LsStandby {
+/** What there is to say in a line of the standby `of` this machine, as that is named. */
+export function lsStandby(standby: StandbyView, takes: boolean, short: number, of?: string): LsStandby {
   const { address, paused, lent, wrong, stands, prepared, tokenEnds } = standby;
   const [is, why]: [LsStandby["is"], string | null] =
     wrong !== null
@@ -278,7 +280,7 @@ export function lsStandby(standby: StandbyView, takes: boolean, short: number): 
   const on = placeOf(address);
   // What it said last of its jobs says nothing once it doesn't work.
   const there = { since: stands?.since ?? null, why, jobs: why === null ? (stands?.jobs ?? null) : null };
-  return { on, takes, paused, lent, is, ...there, short, tokenEnds };
+  return { ...(of === undefined ? {} : { of }), on, takes, paused, lent, is, ...there, short, tokenEnds };
 }
 
 /** What a standby does, in as many words as a line of it has room for; nothing when that isn't known. */

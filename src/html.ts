@@ -1,5 +1,4 @@
 import { minutes } from "./history.ts";
-import type { MachineView } from "./machines.ts";
 import { duration } from "./run.ts";
 
 /*

@@ -78,7 +78,7 @@ icon: - · Towerline: nothing runs or waits
 ## ls-standby.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
-  Your pushes: this Mac
+  Your pushes: mac
       Standby on Cloudflare: ready
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start
@@ -86,7 +86,7 @@ icon: - · Towerline: nothing runs or waits
   local: 0 of 2 slots in use
   Nothing runs or waits
   ---
-  While this Mac was away, for 5 h
+  While mac was away, for 5 h
   web › ci/e2e
       failed (exit 1) 3 h ago, ran 2 min 59 s
       Open its log → open -t /Users/me/Library/Application Support/towerline/logs/jmxm8b500000000000.log
@@ -302,7 +302,7 @@ icon: "2·1" · Towerline: 2 running, 1 waiting
 ## standby-cant-start.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
-  Your pushes: this Mac
+  Your pushes: mac
       Standby on Cloudflare: can't start. npm has no Towerline 0.32.0 yet
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start
@@ -319,7 +319,7 @@ icon: - · Towerline: nothing runs or waits
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
   Your pushes: the standby
-      On Cloudflare for 5 h. This Mac takes them back in a minute. Its GitHub token ends in 6 d
+      On Cloudflare for 5 h. mac takes them back in a minute. Its GitHub token ends in 6 d
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start
   ---
@@ -335,7 +335,7 @@ icon: - · Towerline: nothing runs or waits
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
   Your pushes: the standby
-      On Cloudflare for 5 h. This Mac takes them back in a minute
+      On Cloudflare for 5 h. This machine takes them back in a minute
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start
   ---
@@ -366,7 +366,7 @@ icon: - · Towerline: nothing runs or waits
 ## standby-lent-silent.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
-  Your pushes: this Mac
+  Your pushes: mac
       Standby on Cloudflare: doesn't answer: it didn't answer in 10 s
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start
@@ -414,7 +414,7 @@ icon: - · Towerline: nothing runs or waits
 ## standby-paused.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
-  Your pushes: this Mac
+  Your pushes: this machine
       Standby on Cloudflare: paused
       Resume the standby → towerline router resume
       Show it on the dashboard → towerline dashboard machines --no-start
@@ -430,7 +430,7 @@ icon: - · Towerline: nothing runs or waits
 ## standby-silent.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
-  Your pushes: this Mac, in a moment
+  Your pushes: mac, in a moment
       Standby on Cloudflare: doesn't answer: it didn't answer in 10 s
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start
@@ -446,7 +446,7 @@ icon: - · Towerline: nothing runs or waits
 ## standby-token-ends.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
-  Your pushes: this Mac
+  Your pushes: mac
       Standby on Cloudflare: ready. Its GitHub token ends in 6 d
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start
@@ -462,7 +462,7 @@ icon: - · Towerline: nothing runs or waits
 ## standby-token-short.json
 icon: - · Towerline: nothing runs or waits
   Towerline 0.1.0
-  Your pushes: this Mac
+  Your pushes: mac
       Standby: ready. Its GitHub token isn't enough for 2 repositories
       Pause the standby → towerline router pause
       Show it on the dashboard → towerline dashboard machines --no-start

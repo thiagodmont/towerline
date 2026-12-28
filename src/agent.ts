@@ -1265,7 +1265,7 @@ export function startAgent({
         beats = said;
         standbyNow = () => {
           const view = said.view();
-          return view === null ? undefined : lsStandby(view, said.takes, Object.keys(said.lacks).length);
+          return view === null ? undefined : lsStandby(view, said.takes, Object.keys(said.lacks).length, network.name);
         };
         const viewOf = (listed: Listed): RouterView => ({
           ...{ schema: 1, takes: said.takes, standby: said.view(), keys: sentKeys(p.cloudflare) },

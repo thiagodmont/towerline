@@ -470,7 +470,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.use("a[href='#/router?machine=mac']");
         await page.fill("input[name='labels']", "chrome");
         await page.choose(button);
-        await page.sees("Paused. Pushes wait for this ", ".standby");
+        await page.sees("Paused. Pushes wait for mac while it is away", ".standby");
         expect([await ticked(), starter.beats.at(-1)?.stand]).toEqual([false, false]);
         await page.sees("Paused", ".map .by");
         // Where the keyboard was, on the box that is there now.
@@ -523,7 +523,7 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await seen("visible");
         await page.fill("input[name='labels']", "gpu");
         await page.choose(button);
-        await page.sees("Paused. Pushes wait for this ", ".standby");
+        await page.sees("Paused. Pushes wait for mac while it is away", ".standby");
         expect(await page.value("input[name='labels']")).toBe("gpu");
         await page.choose(button);
         await until(

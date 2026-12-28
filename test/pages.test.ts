@@ -88,14 +88,14 @@ describe("the runs page", () => {
     const { standby } = routed;
     const of = (more: Partial<NonNullable<typeof standby>>, takes: boolean) =>
       shown({
-        ls: { ...ls, standby: lsStandby({ ...(standby as NonNullable<typeof standby>), ...more }, takes, 0) },
+        ls: { ...ls, standby: lsStandby({ ...(standby as NonNullable<typeof standby>), ...more }, takes, 0, "desk") },
       });
     const stands = { since: historyAt - 5 * H - 12 * 60_000, why: null, jobs: null };
     const has = "<h2>The standby has your pushes</h2>";
     expect(of({ stands }, false)).toContain(
-      `${has}<p>On Cloudflare for 5 h 12 min. This machine takes them back in a minute, with all that it did.</p>`,
+      `${has}<p>On Cloudflare for 5 h 12 min. desk takes them back in a minute, with all that it did.</p>`,
     );
-    expect(of({ stands, address: null }, false)).toContain("<p>For 5 h 12 min. This");
+    expect(of({ stands, address: null }, false)).toContain("<p>For 5 h 12 min. desk takes");
     // Lent, it has them until they are taken back, however long it is there.
     const lent = { stands: { ...stands, jobs: { running: 4, waiting: 2 } }, lent: historyAt - 12 * 60_000 };
     const back1 = '<a href="#/router">Take them back on the Router page</a></p>';
@@ -105,6 +105,9 @@ describe("the runs page", () => {
     expect(of({ ...lent, stands }, false)).toContain(`${has}<p>On Cloudflare for 12 min, as you asked. ${back1}`);
     for (const page of [of({ stands }, true), of({}, false), of({ wrong: "no network", stands }, false), shown({})])
       expect(page).not.toContain(has);
+    expect(
+      shown({ back, ls: { ...ls, standby: lsStandby(standby as NonNullable<typeof standby>, true, 0, "desk") } }),
+    ).toContain("<h2>While desk was away <span>");
     const page = shown({ back });
     const list = page.slice(page.indexOf('<section class="standby away">'));
     expect(list).toStartWith(
@@ -947,8 +950,8 @@ describe("the Router page", () => {
     ];
     expect(map(machines, standby({}, {}, { clouds }), targets)).toEqual([
       ...["Where jobs go", "Projects", "api", "docs", "web"],
-      ...["This machine", "Routes now", "Cloudflare", "Takes over when this machine is away"],
-      ...["This machine", "mac", "1 of 2 slots in use", "phone", "Linux", "0 of 1 slot in use"],
+      ...["mac", "Routes now", "Cloudflare", "Takes over when mac is away"],
+      ...["mac", "this machine", "1 of 2 slots in use", "phone", "Linux", "0 of 1 slot in use"],
       ...["new", "may run nothing yet", "no jobs go there", "none", "Linux", "no slots: it runs none"],
       ...["phone", "needs upgrade", "no jobs go there", "gone", "offline for 3 h", "no jobs go there"],
       ...["GitHub", "5 of 20 in use", "Boat", "can't run jobs now", "no jobs go there"],
@@ -981,7 +984,7 @@ describe("the Router page", () => {
 
   it("draws a router with no slots, with many projects, or with none and no standby", () => {
     expect(map([{ ...mac, slots: 0, used: 0, system: "linux", name: "desk" }])).toEqual([
-      ...["Where jobs go", "This machine", "Routes now", "This machine", "desk", "no slots: it runs none"],
+      ...["Where jobs go", "desk", "Routes now", "desk", "this machine", "no slots: it runs none"],
     ]);
     // What ran as its slots were taken away runs still.
     expect(map([{ ...mac, slots: 0, used: 1 }]).at(-1)).toBe("no slots: what runs goes on to its end");
@@ -996,7 +999,7 @@ describe("the Router page", () => {
   it("draws a runner's router, and itself alone", () => {
     const router = { ...mac, here: false, slots: null, system: null };
     const its = { ...ready, here: true };
-    const alone = ["This machine", "phone", "0 of 1 slot in use"];
+    const alone = ["phone", "this machine", "0 of 1 slot in use"];
     expect(map([router, its], { router: { ...routed, standby: null } }, [own, target("github", 0, 20)])).toEqual([
       ...["Where jobs go", "mac", "Routes now", ...alone],
     ]);
@@ -1018,12 +1021,12 @@ describe("the Router page", () => {
     const who = (machines: MachineView[], asked: Asked) =>
       read(page(machines, asked), '<div data-part="who">', "</div>");
     const queue = "has the queue, and says where each job goes.";
-    const said = ["Cloudflare takes over while this machine is away", "after 2 minutes, and gives everything back"];
-    expect(who([mac], standby())).toEqual(["This machine", `${queue} It runs jobs too.`, ...said]);
+    const said = ["Cloudflare takes over while mac is away", "after 2 minutes, and gives everything back"];
+    expect(who([mac], standby())).toEqual(["mac", `${queue} It runs jobs too.`, ...said]);
     expect(page([mac], standby())).toContain('<input type="checkbox" data-machines="standby" checked>');
     expect(page([mac], standby({ paused: true }))).toContain('<input type="checkbox" data-machines="standby">');
     expect(who([{ ...mac, slots: 0 }], standby({ address: null })).slice(1, 3)).toEqual([
-      ...[`${queue} It has no slots, so it runs none itself.`, "The standby takes over while this machine is away"],
+      ...[`${queue} It has no slots, so it runs none itself.`, "The standby takes over while mac is away"],
     ]);
     // One set up before this machine joined another's queue is there still, and takes over for this one's.
     const joined = [
@@ -1084,12 +1087,12 @@ describe("the Router page", () => {
       ];
       return [/<p class="is">(.*?)<\/p>/.exec(text)?.[1], short, routes];
     };
-    expect(says({})).toEqual([undefined, "Takes over when this machine is away", "Routes now"]);
+    expect(says({})).toEqual([undefined, "Takes over when mac is away", "Routes now"]);
     expect(says({ paused: true })).toEqual([
-      ...["<b>Paused.</b> Pushes wait for this machine while it is away.", "Paused", "Routes now"],
+      ...["<b>Paused.</b> Pushes wait for mac while it is away.", "Paused", "Routes now"],
     ]);
     const desk = [{ ...mac, system: "linux" }];
-    expect(says({ paused: true }, {}, desk)[0]).toBe("<b>Paused.</b> Pushes wait for this machine while it is away.");
+    expect(says({ paused: true }, {}, desk)[0]).toBe("<b>Paused.</b> Pushes wait for mac while it is away.");
     expect(says({ prepared: null }).slice(0, 2)).toEqual([
       ...["<b>Not ready yet.</b> Its starter prepares it.", "Not ready yet"],
     ]);
@@ -1106,18 +1109,18 @@ describe("the Router page", () => {
     ]);
     // The one that has the pushes is the one that routes.
     expect(says({ stands }, { takes: false })).toEqual([
-      "<b>It has your pushes</b>, for 5 h 0 min. This machine takes them back in a minute, with all that it did.",
+      "<b>It has your pushes</b>, for 5 h 0 min. mac takes them back in a minute, with all that it did.",
       ...["Has your pushes now", "Routes again in a minute"],
     ]);
-    expect(page([mac], standby({ stands }, { takes: false }))).toContain('<p class="hub"><b>This machine</b>');
+    expect(page([mac], standby({ stands }, { takes: false }))).toContain('<p class="hub"><b>mac</b>');
     // While it doesn't answer, the pushes aren't this machine's until that one is sure to have stopped.
     const silent = page([mac], standby({ wrong: "no network", stands }, { takes: false }));
-    expect(silent).toContain('<p class="hub"><b>This machine</b> <span>Routes again in a minute</span>');
+    expect(silent).toContain('<p class="hub"><b>mac</b> <span>Routes again in a minute</span>');
     expect(silent).toContain('<p class="hub by"><b>Cloudflare</b>');
-    expect(page([mac], standby({ wrong: "no network" }))).toContain('<p class="hub routes"><b>This machine</b>');
+    expect(page([mac], standby({ wrong: "no network" }))).toContain('<p class="hub routes"><b>mac</b>');
     expect(page([mac], standby({ stands }, { takes: false }))).toContain('<p class="hub by routes">');
     expect(says({ stands, paused: true })).toEqual([
-      "<b>It ends what it began.</b> It is there for 5 h 0 min. New pushes are this machine's. It is paused, and takes over no more.",
+      "<b>It ends what it began.</b> It is there for 5 h 0 min. New pushes are mac's. It is paused, and takes over no more.",
       ...["Ends what it began", "Routes now"],
     ]);
     expect(says({ stands: { ...stands, why: "no room" } }).slice(0, 2)).toEqual([
@@ -1158,7 +1161,7 @@ describe("the Router page", () => {
       '<form class="panel" data-machines="lend" aria-labelledby="lend-title"><h2 id="lend-title" data-first tabindex="-1">Hand over now?</h2>',
     );
     expect(asks).toContain(
-      "<p>Cloudflare takes your new pushes from now on, though this machine is awake, until you take them back.",
+      "<p>Cloudflare takes your new pushes from now on, though mac is awake, until you take them back.",
     );
     // A project that watches nothing has no push to wait for.
     expect(asks).toContain("can run waits until then. What a pre-push hook");
@@ -1183,10 +1186,10 @@ describe("the Router page", () => {
     expect(its({ stands: { ...stands, jobs: null } })).toBe("<b>It has your new pushes</b> for 12 min, as you asked.");
     expect(its({})).toBe("<b>It gets your new pushes</b> in a moment, as you asked.");
     expect(its({ stands: { ...stands, why: "no room" } })).toBe(
-      `<b class="bad">It is there for 11 min 0 s, and doesn't work:</b> no room. This machine takes your pushes back by itself when that lasts for 10 minutes.`,
+      `<b class="bad">It is there for 11 min 0 s, and doesn't work:</b> no room. mac takes your pushes back by itself when that lasts for 10 minutes.`,
     );
     expect(its({ wrong: "no network" }, true)).toBe(
-      `<b class="bad">Its starter doesn't answer:</b> no network. New pushes run on this machine until it does.`,
+      `<b class="bad">Its starter doesn't answer:</b> no network. New pushes run on mac until it does.`,
     );
     expect(section({ lent }, { takes: false }, { pauses: false })).not.toContain("take-back");
     const map = (more: Partial<Its>, takes = false) => {
