@@ -9,7 +9,7 @@ import { printable } from "./printable.ts";
 import { onGitHub } from "./repositories.ts";
 import { smallBytes } from "./strangers.ts";
 import type { ToldStandby } from "./toldstandby.ts";
-import type { RouterSide } from "./worker.ts";
+import { Refusal, type RouterSide } from "./worker.ts";
 
 /*
  * A machine's side of its router's standby (docs/plan/standby-machines.md › Two routers for a machine): while its router leaves it to
@@ -122,6 +122,8 @@ export class Reads {
 export interface StandbyLinkOptions {
   /** What its router told of its standby; nothing when it told of none, or this machine's user has it ask none. */
   told: () => ToldStandby | undefined;
+  /** Whether its user has it run jobs of that one at all: one that waits for its turn here is begun no more once they don't. */
+  isOn?: () => boolean;
   /** Whether its router leaves this machine to it now: it doesn't answer, or lends the pushes. */
   isLeft: () => boolean;
   about: () => About;
@@ -159,10 +161,11 @@ export class StandbyLink {
   readonly #ended: Promise<void>;
 
   constructor(options: StandbyLinkOptions) {
-    this.#o = { pace: 1, ...options };
-    const { own, reads, told } = this.#o;
+    this.#o = { pace: 1, isOn: () => true, ...options };
+    const { own, reads, told, isOn } = this.#o;
     const asked = (id: string) => {
       const its = this.#jobs.get(id);
+      if (!isOn()) throw new Refusal("its user has it run nothing more for the standby", "canceled");
       // What may run here is as its router says it now, where it still says so.
       return its && { job: its.job, told: (told() ?? its.from).repositories };
     };
@@ -279,7 +282,8 @@ export class StandbyLink {
 
   #take(job: AskedJob, from: ToldStandby): void {
     for (const id of this.#jobs.keys()) if (!this.work.jobs.includes(id)) this.#jobs.delete(id);
-    if (this.#jobs.has(job.id)) return;
+    // No more than it has room for: it said how much that is, and one that is given all the same goes elsewhere, or waits there.
+    if (this.#jobs.has(job.id) || this.#o.free() < Math.max(1, job.weight)) return;
     this.#jobs.set(job.id, { job, from });
     // Its project is what this machine's own router calls it. One that this is no job of isn't run, and its log there says so.
     const project = from.repositories.find(({ repo }) => repo === job.repo)?.project ?? "unknown";

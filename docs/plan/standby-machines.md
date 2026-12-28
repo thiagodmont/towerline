@@ -17,7 +17,7 @@ Such a job waits for the router, unless the machine that it is for asks the stan
   another, and keeps it with what else it knows of its router (`router.json`) until its user turns the setting off. A standby that
   is paused is said to be none. A router whose starter hasn't answered since its agent started doesn't know, and says nothing.
 - **It asks its router first.** It asks the standby (`src/standbylink.ts`) only while its router doesn't answer, or says that its
-  pushes are lent (docs/plan/hand-over.md), and never while its router has it paused. Both sides' jobs are in the machine's one
+  pushes are lent (docs/plan/hand-over.md), and never while its router has it paused, as that one said last. Both sides' jobs are in the machine's one
   queue, so its slots are counted once. `towerline agent status` there says how it is with each.
 - **Its key is made from the hash that the starter has** (`machineKey`), for an id that is another for each machine that joins:
   the starter checks it with that hash alone, so nothing of somebody else's wakes it, and it keeps no list. A key says neither
@@ -50,20 +50,32 @@ out for itself what it runs (`src/ownjob.ts`).
   command that doesn't say what it runs on stays on the router's own machine, and what needs a secret or services goes to none.
 - **What the jobs before it gave is believed, as far as it is one word** (`isPlain`). A script has such a text in it as if it had been
   typed there, so what is taken is what is known to be harmless, and not all but what is known to do harm. It is an output that
-  the job in question has, and one word: a name, a number, a version, words with commas, or a path within the job's folder. It
-  begins with no `-`, `+`, `/` or `..`, and has no space, as two of them beside each other could be an option else. Or it is a list
+  the job in question has, and one word: a name, a number, a version, a path within the job's folder, or some of these with a comma
+  between them, each of which a script may take by itself. It begins with no `-`, `+`, `/` or `..`, and has no space, as two of them beside each other could be an option else. Or it is a list
   of such words as JSON has it, with no space (`[1,2]`), as a matrix is made from it: a script that has it with no quotes gets it,
   or the files in the job's folder that have a name of one character, and nothing else. All the rest is refused: one quote that
   isn't closed changes the script after it, and of an object's braces a shell makes several words. Nothing else that is said of
   those jobs is kept. A job that needs another text waits for the router, and the standby gives it to no machine.
 - **What isn't right isn't run, nor tried again** (`Refusal`), and the job's log says why. A code host that doesn't answer is no
   such thing: that is tried again, as a commit that doesn't come from a router is.
+- **It takes no more than it has room for**, whatever it is given, and begins none once its user has turned the setting off: one that
+  waits for its turn then is canceled. A standby that never takes a job's log, or its end, is as one that doesn't answer, and is
+  given up on after 10 minutes.
 
-What is left to whoever has the standby: to have the head of a watched branch run again on that machine, out of its order, when the
-user's settings have it run there anyway; to say of a job before it that it passed when it didn't, or give a word that isn't true;
-and to see what those jobs print. So a workflow whose script runs an output of another job as its command, or installs the
-package that one names, does that with any word, and one that has a path after it (`$OUT/x`) with none. The guide says so where
-it says how to turn it on.
+## What is left to whoever has the standby
+
+To have the head of a watched branch run again on that machine, out of its order, when the user's settings have it run there
+anyway; to say of a job before it that it passed when it didn't; to see what those jobs print; and **to choose each word that one job
+gives another**. That word is harmless to the shell, and not always to what the script does with it:
+
+- One that says what is run, fetched or checked out: a command, a package, a host, an image, a repository, a branch or a commit.
+  `git checkout ${{ … }}` with a branch's name has the machine run what somebody pushed there, though nobody watches it: the machine has
+  all of the repository's branches in the job's folder.
+- One that stands in another language's code (`sed`, `node -e`, `python -c`), on a line of its own in a here-document, or as the name of
+  a variable (`export ${{ … }}=x`).
+- One that is empty, with a path after it (`$OUT/x`).
+
+A job like that is for the router alone, or for a machine whose user leaves the setting off. The guide says so where it says how to turn it on.
 
 ## What a machine needs for it
 
@@ -93,7 +105,8 @@ The standby's side is `src/standbymachines.ts`.
 - **A container that is replaced in the middle of a job takes it up again** (`MachineTarget.follow`): the machine goes on
   with it, reports to whichever answers, and says the log from its start.
 - **An ask starts a program in the container**, so a machine that has nothing new to say asks no more than once in 2 seconds, and
-  reports on a job every 20. When no standby works, it looks again after 30 seconds: that ends at the starter, and starts none.
+  reports on a job every 20. The starter runs 4 of one machine's at once, and has 16 more wait (`MOST_ASKS`): one key alone fills no
+  container. When no standby works, it looks again after 30 seconds: that ends at the starter, and starts none.
 
 ## As its router is back
 

@@ -12,7 +12,7 @@ import { Reads, STANDBY_REPORT_MS, StandbyLink, type StandbyLinkOptions } from "
 import { StandbyMachines } from "../src/standbymachines.ts";
 import type { ToldStandby } from "../src/toldstandby.ts";
 import { VERSION } from "../src/version.ts";
-import type { RouterSide } from "../src/worker.ts";
+import { Refusal, type RouterSide } from "../src/worker.ts";
 import { until } from "./until.ts";
 
 const PHONE = "0123456789abcdef".repeat(2);
@@ -251,6 +251,28 @@ describe("a machine that its router leaves to the standby", () => {
     const signal = new AbortController().signal;
     await expect(side.bundle("j1", "/nowhere/job.bundle", signal)).rejects.toThrow("told it of");
     await expect(side.bundle("j2", "/nowhere/job.bundle", signal)).rejects.toThrow("nothing is known of it here");
+  });
+
+  it("takes no more than it has room for, whatever it is given, and begins none once its user has it run none", async () => {
+    let [free, on] = [2, true];
+    let count = 0;
+    says = () => gives({ ...asked, id: `j${++count}`, weight: count === 1 ? 3 : count === 4 ? 0 : 1 });
+    const took = work.take;
+    work.take = (job) => {
+      took(job);
+      free -= Math.max(1, job.weight);
+    };
+    starts({ free: () => free, isOn: () => on });
+    await until("it to be given many", () => count > 6);
+    // The first is more than there is, and those from the fourth on come to no room: one that says it takes none too.
+    expect(work.took.map(({ id }) => id)).toEqual(["j2", "j3"]);
+    expect(free).toBe(0);
+    on = false;
+    const signal = new AbortController().signal;
+    const why = await side.bundle("j2", "/nowhere/job.bundle", signal).catch((error: Refusal) => error);
+    expect([why instanceof Refusal, (why as Refusal).message, (why as Refusal).state]).toEqual([
+      ...[true, "its user has it run nothing more for the standby", "canceled"],
+    ]);
   });
 
   it("asks anew soon after it has more room or less, and not again for each change", async () => {

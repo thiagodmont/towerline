@@ -56,6 +56,12 @@ export class Refusal extends Error {
   }
 }
 
+/**
+ * An id is a folder's name here: with no capital, as Towerline's own are, since a Mac's disk takes two that differ by that alone for
+ * one folder.
+ */
+export const isJobId = (id: string): boolean => /^[a-z0-9-]{1,64}$/.test(id);
+
 /** What a worker asks its router for a job it has. */
 export interface RouterSide {
   /** Reports on a job. Throws when the router doesn't answer, or not as one would. */
@@ -162,8 +168,7 @@ export class Worker {
 
   /** Takes a job, once. */
   take(job: GivenJob): void {
-    // An id is a folder's name here.
-    if (this.#left || this.#runs.has(job.id) || !/^[A-Za-z0-9-]{1,64}$/.test(job.id)) return;
+    if (this.#left || this.#runs.has(job.id) || !isJobId(job.id)) return;
     const run = new Run(job, join(this.#o.runs, job.id));
     this.#runs.set(job.id, run);
     const reported = this.#report(run);
@@ -411,13 +416,17 @@ export class Worker {
       };
       try {
         const answer = await router.report(run.job.id, body);
-        [alone, asked] = [0, Date.now()];
+        const { sent } = run;
         if (answer.ended) {
           if (run.ended === undefined) this.#stop(run);
           return;
         }
         run.sent = answer.received;
         if (answer.stop) this.#stop(run);
+        // One that takes nothing of what there is, or not how it ended, is as one that doesn't answer: else it would be told of it
+        // for good. It may be another that begins its log, which has the next report.
+        if (more ? answer.received <= sent : ended !== undefined) throw new Error("it takes nothing of the job");
+        [alone, asked] = [0, Date.now()];
         if (more) continue;
       } catch {
         // Counted by the tick, never by the clock alone: a machine that slept asks again before it gives up.

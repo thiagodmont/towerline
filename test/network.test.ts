@@ -1198,8 +1198,10 @@ describe("a runner that asks its router's standby too", () => {
       asks = false;
       says.push({}, {});
       link.changed();
-      await until("it to forget it", () => router.standby === undefined);
-      expect([kept.at(-1), heard.at(-1)]).toEqual([undefined, [undefined, undefined]]);
+      // At once, also while its router doesn't answer: a key that is for nothing isn't kept.
+      expect([router.standby, kept.at(-1)]).toEqual([undefined, undefined]);
+      await until("its router to hear so", () => says.length === 0 && heard.at(-1)?.toString() === ",");
+      expect(router.standby).toBeUndefined();
     } finally {
       held.resolve();
       await link.stop();
@@ -1243,8 +1245,9 @@ describe("a machine that has jobs of its router and of that one's standby", () =
     });
     const work = has([], 2, 1);
     let its: AsksStandby | undefined;
+    const said: string[] = [];
     const network = new Network({
-      ...{ paths: p, name: "phone", about: () => about, say: () => {}, retryMs: 10 },
+      ...{ paths: p, name: "phone", about: () => about, say: (line: string) => said.push(line), retryMs: 10 },
       free: ({ weight, weightOver }: { weight: number; weightOver: number }) => 100 - 10 * weight - weightOver,
       worker: () => has([], 3, 4),
       asking: (options: AsksStandby) => {
@@ -1263,7 +1266,10 @@ describe("a machine that has jobs of its router and of that one's standby", () =
       await left(true, { lent: true });
       expect([its?.free(), free.at(-1), its?.labels()]).toEqual([45, 45, ["gpu"]]);
       await left(false, { lent: true, paused: true });
+      // Kept, for an agent that starts again while its router is away.
+      await until("it to be kept", () => readRouter(p.router)?.paused === true);
       await left(true, { lent: true });
+      await until("it to be over there too", () => readRouter(p.router)?.paused === undefined);
       await left(false, {});
       expect(network.busy).toBe(false);
       work.jobs.push("j1");
@@ -1271,10 +1277,17 @@ describe("a machine that has jobs of its router and of that one's standby", () =
       work.jobs.length = 0;
       await mac.stop(true);
       await left(true, {});
-      expect(its?.told()?.id).toBe(standby.id);
+      expect([its?.told()?.id, its?.isOn?.()]).toEqual([standby.id, true]);
       // Its user has it ask none any more.
       await network.follow({ router: address });
-      expect(its?.told()).toBeUndefined();
+      expect([its?.told(), its?.isOn?.(), readRouter(p.router)?.standby]).toEqual([undefined, false, undefined]);
+      // One whose router has it rest, and is away as its agent starts: it is left to nobody.
+      await network.follow({});
+      writeFileSync(p.router, JSON.stringify({ ...kept, paused: true }));
+      said.length = 0;
+      await network.follow({ router: address, standby: true });
+      await until("it to know that its router is away", () => /not connected/.test(said.join()));
+      expect([its?.told()?.id, its?.isLeft()]).toEqual([standby.id, false]);
     } finally {
       await network.stop();
       await mac.stop(true);

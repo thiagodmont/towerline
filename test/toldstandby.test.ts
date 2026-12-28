@@ -15,7 +15,7 @@ import { paths } from "../src/paths.ts";
 import type { PushedJobs } from "../src/pushed.ts";
 import { serveRunners } from "../src/runners.ts";
 import type { OtherMachine } from "../src/standby.ts";
-import { type Host, Starter } from "../src/starter.ts";
+import { type Host, MOST_ASKS, MOST_ASKS_WAIT, Starter } from "../src/starter.ts";
 import { hashOf, machineKey, machineOf, starterApi } from "../src/starterapi.ts";
 import { Strangers } from "../src/strangers.ts";
 import { realSystem } from "../src/system.ts";
@@ -118,6 +118,49 @@ describe("a starter that is asked by a machine", () => {
     // One from a router before this says none.
     texts.router = "{}";
     expect(await starter.machine(PHONE, "{}")).toBeUndefined();
+  });
+
+  it("runs a few asks of one machine at once and has some wait, however many come, and none of another's", async () => {
+    const NAS = PHONE.replace("0", "1");
+    texts.router = JSON.stringify({ machines: [PHONE, NAS].map((asks) => ({ name: "one", asks })) });
+    texts.state = JSON.stringify({ standing: { up: true } });
+    const runs: { machine: string; ends: (how: "said" | Error) => void }[] = [];
+    const its = new Starter({
+      read: host.read,
+      run: (_: string[], input: string) =>
+        new Promise<string>((resolve, reject) => {
+          const { machine } = JSON.parse(input) as { machine: string };
+          runs.push({ machine, ends: (how) => (how instanceof Error ? reject(how) : resolve(how)) });
+        }),
+    } as unknown as Host);
+    const all = Array.from({ length: MOST_ASKS + MOST_ASKS_WAIT + 3 }, () =>
+      its.machine(PHONE, "{}").catch((error: Error) => error.message),
+    );
+    await until("as many as may to run", () => runs.length === MOST_ASKS);
+    const other = its.machine(NAS, "{}");
+    await until("the other's", () => runs.length === MOST_ASKS + 1);
+    expect(runs.at(-1)?.machine).toBe(NAS);
+    runs.at(-1)?.ends("said");
+    expect(await other).toBe("said");
+    // Each that ends, also one that fails, has the next begin.
+    for (let i = 0; i < MOST_ASKS + MOST_ASKS_WAIT; i++) {
+      const at = i < MOST_ASKS ? i : i + 1;
+      await until("it to begin", () => runs.length > at);
+      expect(runs.length - 1 - i).toBeLessThanOrEqual(MOST_ASKS);
+      runs[at]?.ends(i === 1 ? new Error("it broke") : "said");
+    }
+    const how = await Promise.all(all);
+    expect([how.filter((one) => one === "said").length, how.filter((one) => one === "it broke").length]).toEqual([
+      MOST_ASKS + MOST_ASKS_WAIT - 1,
+      1,
+    ]);
+    expect(how.filter((one) => one === "this machine asks too much at once")).toHaveLength(3);
+    // All of that is over: it asks as before.
+    const count = runs.length;
+    const again = Array.from({ length: MOST_ASKS }, () => its.machine(PHONE, "{}"));
+    await until("them to begin", () => runs.length === count + MOST_ASKS);
+    for (const { ends } of runs.slice(count)) ends("said");
+    expect(await Promise.all(again)).toEqual(Array(MOST_ASKS).fill("said"));
   });
 
   it("waits for no step that goes on", async () => {

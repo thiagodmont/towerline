@@ -305,6 +305,9 @@ export function blockersOn(job: WorkflowJob, settings: Settings, target: string)
 /** A matrix that isn't one GitHub would make: the job can't run, as one whose expression fails can't. */
 export class MatrixFailure extends Error {}
 
+/** The most combinations of a matrix, before `exclude`: GitHub runs 256 jobs of one at most. */
+const MOST_COMBINATIONS = 1000;
+
 /** A matrix entry: its values by key. */
 export type Entry = Record<string, Value>;
 
@@ -326,6 +329,8 @@ export function matrixOf(job: WorkflowJob, scope: Scope): Entry[] {
   let entries: Entry[] = [{}];
   for (const [key, values] of Object.entries(axes)) {
     if (!Array.isArray(values)) throw new MatrixFailure(`${job.key}: its matrix's \`${key}\` isn't a list`);
+    if (entries.length * values.length > MOST_COMBINATIONS)
+      throw new MatrixFailure(`${job.key}: its matrix has more than ${MOST_COMBINATIONS} combinations`);
     entries = entries.flatMap((entry) => values.map((value) => ({ ...entry, [key]: value })));
   }
   if (Object.keys(axes).length === 0) entries = [];

@@ -2227,6 +2227,30 @@ describe("a runner's job", () => {
     expect(other.made.jobs).toEqual([]);
   });
 
+  it("goes on as with no router, and gives up after a while, when one takes nothing of its log, or not its end", async () => {
+    for (const takes of ["nothing", "all but its end"]) {
+      const at: number[] = [];
+      const says: string[] = [];
+      const { made, idle } = worker({
+        router: {
+          report: async (_, its) => {
+            at.push(its.at);
+            const length = Buffer.from(its.log, "base64").length;
+            return { received: takes === "nothing" ? 0 : its.at + length, stop: false, ended: false };
+          },
+          bundle: () => Promise.reject(new Error("x".repeat(takes === "nothing" ? 1024 * 1024 : 10))),
+        },
+        ...{ reportMs: 20, aloneMs: 200, say: (line) => says.push(line) },
+      });
+      made.take({ ...given, id: takes === "nothing" ? "j3" : "j4" });
+      await idle;
+      expect(says).toEqual([expect.stringMatching(/^the router never heard how job `j[34]` ended: it didn't answer$/)]);
+      expect(made.jobs).toEqual([]);
+      // It waits between two, as there is no news.
+      expect(at.length).toBeWithin(3, 40);
+    }
+  });
+
   it("stops while its commit comes, even when its queue can't be told", async () => {
     const { made, said, idle } = worker({
       router: {

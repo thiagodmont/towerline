@@ -72,7 +72,7 @@ export interface NetworkConfig {
 }
 
 /** What this machine asks its router's standby with, of what its router said of both (`StandbyLink`). */
-export interface AsksStandby extends Pick<StandbyLinkOptions, "told" | "isLeft" | "free"> {
+export interface AsksStandby extends Pick<StandbyLinkOptions, "told" | "isOn" | "isLeft" | "free"> {
   name: () => string;
   labels: () => readonly string[];
 }
@@ -359,6 +359,7 @@ export class Network {
     const standby = this.#asking({
       ...{ name, free, labels: () => router.labels ?? [] },
       told: () => (this.asksStandby ? router.standby : undefined),
+      isOn: () => this.asksStandby,
       isLeft: () => {
         const { connected, why, lent, paused } = link.state;
         return paused !== true && (connected ? lent === true : why !== "connecting");
@@ -370,7 +371,7 @@ export class Network {
       say: this.#say,
       work: { ask: () => ({ free: free(), jobs: worker.jobs }), take: (job) => worker.take(job) },
       asksStandby: () => this.asksStandby,
-      kept: ({ name, addresses, mayPush, labels, standby }) => {
+      kept: ({ name, addresses, mayPush, labels, standby, paused }) => {
         // Not one that was left meanwhile.
         if (this.#link?.link === link) {
           this.#said = labels ?? [];
@@ -378,7 +379,7 @@ export class Network {
         }
         try {
           const kept = readRouter(this.#p.router);
-          const { standby: _, ...rest } = kept ?? {};
+          const { standby: _, paused: before, ...rest } = kept ?? {};
           if (kept?.key === router.key)
             writeSecret(
               this.#p.router,
@@ -389,6 +390,7 @@ export class Network {
                 ...(mayPush === undefined ? {} : { mayPush }),
                 ...(labels === undefined ? {} : { labels }),
                 ...(standby === undefined ? {} : { standby }),
+                ...(paused === undefined ? {} : { paused }),
               }),
             );
         } catch (error) {

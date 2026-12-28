@@ -12,7 +12,7 @@ import { commitFiles, readSettings, type Settings, watchedBy } from "./settings.
 import type { Heard } from "./standby.ts";
 import type { StepsSpec } from "./steps.ts";
 import { headOf } from "./watch.ts";
-import { Refusal, type RouterSide } from "./worker.ts";
+import { isJobId, Refusal, type RouterSide } from "./worker.ts";
 import {
   blockersOn,
   type Entry,
@@ -69,12 +69,13 @@ const COMMIT_MS = 10 * 60_000;
 const MOST_OUTPUT = 64 * 1024;
 
 /**
- * One word, or none: a name, a number, a version, words with commas, or a path in the job's own folder. It is no option of a
- * command (`-x`, `+x`), names nothing outside that folder (`/x`, `..`, `https:`), and has no space, so that no other word comes of
- * it, whatever stands beside it in a script.
+ * One word, or none: a name, a number, a version, a path in the job's own folder, or some of these with a comma between them, each of
+ * which a script may take by itself. It is no option of a command (`-x`, `+x`), names nothing outside that folder (`/x`, `..`,
+ * `https:`), and has no space, so that no other word comes of it, whatever stands beside it in a script.
  */
-const PART = String.raw`(?!\.{1,2}(?:[/"]|$))[\p{L}\p{N}._+,-]+`;
-const WORD = `(?:(?![-+])${PART}(?:/${PART})*)?`;
+const PART = String.raw`(?!\.{1,2}(?:[/",]|$))[\p{L}\p{N}._+-]+`;
+const ONE = `(?:(?![-+])${PART}(?:/${PART})*)?`;
+const WORD = `${ONE}(?:,${ONE})*`;
 const PLAIN = new RegExp(`^${WORD}$`, "u");
 /**
  * A list of these as JSON has it, with no space, as a matrix is made from it. With no quotes around it a shell takes it for a
@@ -84,8 +85,9 @@ const PLAIN = new RegExp(`^${WORD}$`, "u");
 const LISTED = new RegExp(String.raw`^\[(?:"${WORD}"|\d+(?:\.\d+)?(?![\d.])|true|false|null|[\[\],])*\]$`, "u");
 
 /**
- * Whether what a job gave adds nothing but one word to a script that has it (or what `LISTED` says). A script has an output's text in it as if somebody had
- * typed it there, so what isn't known to be harmless isn't: a quote that is never closed changes what comes after it.
+ * Whether what a job gave is one word to a shell's script that has it, or what `LISTED` says. A script has an output's text in it as
+ * if somebody had typed it there, so what isn't known to be harmless isn't: a quote that is never closed changes what comes after it.
+ * What a script does with that word is its own (docs/plan/standby-machines.md › What is left to whoever has the standby).
  */
 export function isPlain(text: string): boolean {
   if (text.length > MOST_OUTPUT) return false;
@@ -129,7 +131,7 @@ const isName = (value: unknown): value is string =>
 export function parseAsked(value: unknown): AskedJob | string {
   if (!isObject(value)) return "a job is said as an object";
   const { id, name, weight, commit, branch, repo, needs } = value;
-  if (typeof id !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(id)) return "a job's `id` is letters, digits and `-`";
+  if (typeof id !== "string" || !isJobId(id)) return "a job's `id` is small letters, digits and `-`";
   if (!isName(name)) return "a job's `name` is one of its commit's";
   if (!Number.isSafeInteger(weight) || (weight as number) < 0) return "`weight` is a number of slots";
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) return "`commit` is a commit's full id";
@@ -274,7 +276,8 @@ const otherSystem = (runsOn: readonly string[]) =>
 /** Throws unless what is said of the jobs that one needs is of those alone, and what they gave is outputs of theirs. */
 function checkNeeds(job: WorkflowJob, needs: Needs): void {
   const said = Object.keys(needs);
-  if (said.length !== job.needs.length || !job.needs.every((id) => Object.hasOwn(needs, id)))
+  // One may be named twice there.
+  if (said.length !== new Set(job.needs).size || !job.needs.every((id) => Object.hasOwn(needs, id)))
     throw new Refusal("what is said of the jobs that it needs isn't of those");
   for (const id of job.needs) {
     const its = job.workflow.jobs.find((one) => one.id === id);

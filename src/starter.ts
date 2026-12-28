@@ -259,8 +259,17 @@ function lookedOf(text: string): Looked {
   return value as unknown as Looked;
 }
 
+/**
+ * How many programs one of the router's machines may have in the container at once, and how many more of its asks wait for their
+ * turn: it holds one ask, and says how each of its jobs goes. One key alone could fill the container otherwise.
+ */
+export const MOST_ASKS = 4;
+export const MOST_ASKS_WAIT = 16;
+
 export class Starter {
   readonly #host: Host;
+  /** The machines that ask now: how many programs each has there, and which of its asks wait. */
+  readonly #asks = new Map<string, { running: number; waiting: (() => void)[] }>();
   /** What is done with the state, one at a time: a router is heard while a look goes on. */
   #doing: Promise<unknown> = Promise.resolve();
 
@@ -363,7 +372,18 @@ export class Starter {
     if ((await this.#kept())?.standing?.up !== true) return undefined;
     const { machines } = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
     if (!Array.isArray(machines) || !machines.some((its) => its?.asks === machine)) return undefined;
-    return host.run(["standby", "machine"], JSON.stringify({ machine, asked }), MACHINE_MS);
+    const its = this.#asks.get(machine) ?? { running: 0, waiting: [] };
+    this.#asks.set(machine, its);
+    if (its.running < MOST_ASKS) its.running++;
+    else if (its.waiting.length < MOST_ASKS_WAIT) await new Promise<void>((goes) => its.waiting.push(goes));
+    else throw new Error("this machine asks too much at once");
+    try {
+      return await host.run(["standby", "machine"], JSON.stringify({ machine, asked }), MACHINE_MS);
+    } finally {
+      const next = its.waiting.shift();
+      if (next !== undefined) next();
+      else if (--its.running === 0) this.#asks.delete(machine);
+    }
   }
 
   /** What there is to do now, one step of it, and when the next is. The host calls it (`Host.wake`). */
