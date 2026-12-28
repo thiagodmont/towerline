@@ -58,7 +58,8 @@ your machines, your clouds and their keys. Upgrade each of your machines, as the
   give it again.
 - **The menu bar and the dashboard call your machine by its own name**, as `towerline machines` does, and nothing says "this Mac" of it any
   more: it may as well run Linux. `towerline ls --json` has the name as `standby.of`.
-- **No machine can be called `cloudflare` from now on**, as `towerline router` calls Cloudflare so. One that has that name keeps it.
+- **No machine can be called `cloudflare` from now on**, as `towerline router` calls Cloudflare so. One that joined, or was given that name,
+  keeps it. A router that has it only from its hostname is `cloudflare-2` now.
 - **A computer whose standby can't be reached waits a little longer before it runs a push itself**, 75 seconds instead of 45, so that the two
   don't both run it.
 
