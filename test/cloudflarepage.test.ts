@@ -11,6 +11,7 @@ import { VERSION } from "../src/version.ts";
 import { info, lsAt as now, routed } from "./fixtures/jobs.ts";
 
 const DAY = 24 * 3600_000;
+const ACCOUNT = "a".repeat(32);
 const clock = (ms: number, seconds = false) => new Date(ms).toISOString().slice(11, seconds ? 19 : 16);
 const HOSTILE = `<script>alert("x")</script>&'`;
 const samples = join(import.meta.dir, "..", "docs", "samples");
@@ -25,7 +26,7 @@ const [web, api] = [
   { project: "api", repo: "https://github.com/acme/api.git" },
 ];
 const found: Partial<CloudflareView> = {
-  account: { is: "found", name: "Acme" },
+  account: { is: "found", id: ACCOUNT, name: "Acme" },
   heard: { hears: [web, api], missing: [] },
   token: { page: "https://github.com/settings/personal-access-tokens/new?name=x", only: ["acme/web"], elsewhere: [] },
 };
@@ -95,7 +96,7 @@ describe("the page that sets a standby up on Cloudflare", () => {
     });
     expect(several).toContain('<button class="b" name="look" value="b2">Labs</button>');
     expect(several).not.toContain("<script>");
-    const its = says({ is: "found", name: HOSTILE });
+    const its = says({ is: "found", id: ACCOUNT, name: HOSTILE });
     expect(its).toContain('class="step over"');
     expect(words(its)).toContain("✓ Signed in. It goes to the account &lt;script&gt;");
   });
@@ -401,12 +402,14 @@ describe("the standby on Cloudflare, as the dashboard is asked to change it", ()
   it("does each thing that its page asks", async () => {
     for (const [what, body, call] of [
       ["look", {}, ["look", undefined]],
-      ["look", { account: "a1" }, ["look", "a1"]],
+      ["look", { account: ACCOUNT }, ["look", ACCOUNT]],
       ["token", { key: SECRET }, ["token", SECRET]],
       ["token", {}, ["token", undefined]],
       ["cloud-key", { cloud: "boat", key: SECRET }, ["key", "boat", SECRET]],
       ["forget", { cloud: "boat", key: SECRET }, ["key", "boat"]],
-      ["send", {}, ["send"]],
+      ["send", { account: ACCOUNT }, ["send", ACCOUNT]],
+      // It says which account it shows: one that says none is refused, as no account is called so.
+      ["send", {}, ["send", "undefined"]],
       ["update", "", ["update"]],
       ["replace", { cloud: "github", key: SECRET }, ["replace", "github", SECRET]],
       ["remove-key", { cloud: "boat" }, ["removeKey", "boat"]],
@@ -439,6 +442,8 @@ describe("the standby on Cloudflare, as the dashboard is asked to change it", ()
       ["replace", { cloud: "boat" }],
       ["remove-key", {}],
       ["look", { account: 1 }],
+      ["look", { account: "../a" }],
+      ["send", { account: "acme" }],
       ["remove", { force: "yes" }],
       ["token", { key: { [SECRET]: 1 } }],
     ] as [string, unknown][]) {

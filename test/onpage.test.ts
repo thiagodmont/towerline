@@ -119,7 +119,7 @@ describe("a standby set up on the dashboard", () => {
     expect(its.view().account).toEqual({ is: "asking" });
     await until("the account is found", () => its.view().account?.is === "found");
     expect(its.view()).toMatchObject({
-      account: { is: "found", name: "Acme" },
+      account: { is: "found", id: "a".repeat(32), name: "Acme" },
       heard: { hears: [{ project: "web" }, { project: "api" }], missing: [] },
       token: { only: ["acme/web", "acme/api"], elsewhere: [] },
       isReady: false,
@@ -150,6 +150,41 @@ describe("a standby set up on the dashboard", () => {
       { cloud: "github", ends: "9Qf2", at: expect.any(Number) },
       { cloud: "instabox", ends: "7f3a", at: expect.any(Number) },
     ]);
+  });
+
+  it("sends no key of a cloud that was turned off since it was typed", async () => {
+    await its.look();
+    await its.token(TOKEN);
+    await its.key("instabox", KEY);
+    await its.key("boat", OTHER);
+    targets = ["instabox"];
+    const sent: string[] = [];
+    account.before = (args, { cwd }) => {
+      if (args[0] === "deploy") sent.push(readFileSync(join(cwd as string, "secrets.json"), "utf8"));
+    };
+    its.send();
+    expect((await ended()).ended.ok).toBe(true);
+    expect(sent.map((text) => Object.keys(JSON.parse(text)).sort())).toEqual([
+      ["CI_INSTABOX_KEY", "GH_TOKEN", "KEY_HASH"],
+    ]);
+    expect(sentKeys(p().cloudflare)?.map(({ cloud }) => cloud)).toEqual(["github", "instabox"]);
+  });
+
+  it("says nothing of a key that a cloud, or wrangler, repeats", async () => {
+    await its.look();
+    refuses = (_, key) => `no such key: ${key}`;
+    await expect(its.key("instabox", KEY)).rejects.toThrow("no such key: …");
+    refuses = (_, key) => Promise.reject(new Error(`it failed with ${key}`));
+    await expect(its.key("instabox", KEY)).rejects.toThrow("it failed with …");
+    // The token isn't tried as a cloud's key is.
+    await expect(its.key("github", TOKEN)).rejects.toThrow("a GitHub token is tried by what GitHub says of it");
+    refuses = () => undefined;
+    await its.token(TOKEN);
+    await its.key("instabox", KEY);
+    account.failures.set("deploy", { message: `these can't be used: ${TOKEN}, ${KEY}` });
+    its.send();
+    expect((await ended()).ended.why).toContain("these can't be used: …, …");
+    nowhere(its.view());
   });
 
   it("is not made before all that it needs is there", async () => {
@@ -184,13 +219,16 @@ describe("a standby set up on the dashboard", () => {
     await its.look();
     expect(its.view().account).toEqual({ is: "several", accounts: account.accounts });
     expect(its.view().token).toBeNull();
-    await its.look("b".repeat(32));
-    expect(its.view().account).toEqual({ is: "found", name: "Labs" });
+    const [acme, labs] = account.accounts.map(({ id }) => id) as [string, string];
+    await its.look(labs);
+    expect(its.view().account).toEqual({ is: "found", id: "b".repeat(32), name: "Labs" });
     await its.token(TOKEN);
     await its.key("instabox", KEY);
-    its.send();
+    // A page that shows the other one still: the keys don't go where nobody there said.
+    expect(() => its.send(acme)).toThrow("another account was chosen meanwhile, on another page");
+    its.send(labs);
     expect((await ended()).ended.ok).toBe(true);
-    expect(read(p().cloudflare).account).toBe("b".repeat(32));
+    expect(read(p().cloudflare).account).toBe(labs);
     // With nothing for it to do.
     view = { ...view, hears: [], missing: [{ project: "web", why: "it watches no branch" }] };
     await its.look();
@@ -286,7 +324,7 @@ describe("a standby set up on the dashboard", () => {
     // Its steps stay as they are: a key may be being typed in one. It isn't sent before the answer.
     expect(its.view()).toMatchObject({ account: { is: "asking" }, token, heard, isReady: false });
     await until("the answer", () => its.view().account?.is !== "asking");
-    expect(its.view().account).toEqual({ is: "found", name: "Labs" });
+    expect(its.view().account).toEqual({ is: "found", ...labs });
     // Asked by a person, it is to be chosen again.
     await its.look();
     expect(its.view()).toMatchObject({ account: { is: "several" }, token: null });

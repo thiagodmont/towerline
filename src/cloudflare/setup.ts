@@ -17,7 +17,7 @@ import { VERSION } from "../version.ts";
 import { KEYS } from "./host.ts";
 import { type Made, readMade, type Sent } from "./made.ts";
 import { filesOf } from "./sources.ts";
-import { type Account, Wrangler } from "./wrangler.ts";
+import { type Account, foldersIn, removeLeft, Wrangler } from "./wrangler.ts";
 
 /*
  * A standby on Cloudflare, set up, sent anew and deleted (docs/plan/cloudflare.md › Setting it up). What there is in the
@@ -63,6 +63,20 @@ export async function alone<T>(p: Paths, work: () => Promise<T>): Promise<T> {
     throw new Error("the standby is being set up or changed already, in another terminal or on the dashboard");
   try {
     return await work();
+  } finally {
+    lock.close();
+  }
+}
+
+/**
+ * As an agent starts: deletes what one that was killed was sending, its keys too, however lately, unless a terminal is at it.
+ */
+export function removeKilled(p: Paths): void {
+  if (foldersIn(p.dir).length === 0) return;
+  const lock = takeLock(p.cloudflareLock, 0, "the standby's", "nothing sets one up or deletes it");
+  if (lock === undefined) return;
+  try {
+    removeLeft(p.dir, 0);
   } finally {
     lock.close();
   }
@@ -208,12 +222,14 @@ export async function send(
   wrangler: Wrangler,
   { made, starts, packages, ...wanted }: Wanted,
   found: Found,
-  given: Readonly<Record<string, string>>,
+  typed: Readonly<Record<string, string>>,
   heard: Heard,
 ): Promise<boolean> {
   const { p, say } = here;
   const { account, worker, there } = found;
-  const names: readonly string[] = keysWith({ made, starts, packages, ...wanted }, found, given);
+  const names: readonly string[] = keysWith({ made, starts, packages, ...wanted }, found, typed);
+  // A cloud may have been turned off since its key was typed: that one goes nowhere.
+  const given = Object.fromEntries(Object.entries(typed).filter(([name]) => names.includes(name)));
   here.signal.throwIfAborted();
   // Which computers are its own, when it gives them back: known before the key is there, however this ends. One that was
   // replaced stays known, as what was asked for with it may run still.

@@ -1,5 +1,5 @@
 import type { RouterView } from "../beats.ts";
-import { endOf } from "../keys.ts";
+import { endOf, unsaid } from "../keys.ts";
 import type { Paths } from "../paths.ts";
 import { CLOUD_NAMES, GITHUB, KEY_VARS } from "../routing.ts";
 import { keyProblem } from "../savedkeys.ts";
@@ -44,7 +44,7 @@ export type AccountView =
   | { is: "unready"; needs: Unready["needs"]; why: string }
   | { is: "several"; accounts: readonly { id: string; name: string }[] }
   | { is: "wrong"; why: string }
-  | { is: "found"; name: string };
+  | { is: "found"; id: string; name: string };
 
 export type Doing = "set-up" | "update" | "replace" | "remove-key" | "remove";
 
@@ -237,7 +237,7 @@ export class OnPage {
       const here = this.#here();
       const wanted = await wantedOf(here, account);
       const its = await withWrangler(here, (wrangler) => lookAt(here, wrangler, wanted, account));
-      comes({ is: "found", name: its.account.name }, { wanted, its });
+      comes({ is: "found", ...its.account }, { wanted, its });
     } catch (error) {
       const why = (error as Error).message;
       if (error instanceof Unready) comes({ is: "unready", needs: error.needs, why });
@@ -268,6 +268,7 @@ export class OnPage {
       delete this.#given[name];
       return;
     }
+    if (cloud === GITHUB) throw new Error("a GitHub token is tried by what GitHub says of it");
     const forgot = this.#forgot;
     await this.#tried(cloud, key);
     this.#isWanted(forgot, signal);
@@ -282,32 +283,43 @@ export class OnPage {
 
   async #tried(cloud: string, key: string): Promise<void> {
     checked(key);
-    const why = await this.#o.tries(cloud, key);
-    if (why !== undefined) throw new Error(why);
+    // A cloud's words, or its program's, may have what they were asked with.
+    const why = await this.#o.tries(cloud, key).catch((error: Error) => error.message);
+    if (why !== undefined) throw new Error(unsaid(why, key));
   }
 
-  /** Sends it to Cloudflare with what was typed: a new one, or the one that is there anew. */
-  send(): void {
+  /**
+   * Sends it to Cloudflare with what was typed: a new one, or the one that is there anew. `account`: the one that whoever asks
+   * sees, as another may have been chosen since, on another page.
+   */
+  send(account: string | undefined = this.#found?.its.account.id): void {
     const found = this.#found;
+    if (found !== undefined && account !== found.its.account.id)
+      throw new Error("another account was chosen meanwhile, on another page: look at which it is now");
     if (found === undefined || !this.#isReady())
       throw new Error("it isn't all there yet: a GitHub token and a cloud's key");
     const { made, now } = found.wanted;
     // As they are now: they are forgotten here while it goes on, once nobody is at the page.
     const [given, heard] = [{ ...this.#given }, this.#heard ?? now];
     // One that was cut short is set up still.
-    this.#begin(now.standby === null ? "set-up" : "update", null, async (here) => {
-      // As it is now, with nobody else changing it: something may have been made since the account was looked at.
-      const wanted = await wantedOf(here, found.its.account.id);
-      const { account, worker } = found.its;
-      // One that was begun here and cut short is the one that was found.
-      if (wanted.made?.worker !== made?.worker && wanted.made?.worker !== worker)
-        throw new Error("it was changed meanwhile, in another place: look at it again");
-      return withWrangler(here, async (wrangler) => {
-        // A new one keeps the name that it was found with: by that it is known here when this is cut short.
-        const its = { ...(await lookAt(here, wrangler, wanted, account.id)), worker };
-        return this.#sent(await send(here, wrangler, wanted, its, given, heard));
-      });
-    });
+    this.#begin(
+      now.standby === null ? "set-up" : "update",
+      null,
+      async (here) => {
+        // As it is now, with nobody else changing it: something may have been made since the account was looked at.
+        const wanted = await wantedOf(here, found.its.account.id);
+        const { account, worker } = found.its;
+        // One that was begun here and cut short is the one that was found.
+        if (wanted.made?.worker !== made?.worker && wanted.made?.worker !== worker)
+          throw new Error("it was changed meanwhile, in another place: look at it again");
+        return withWrangler(here, async (wrangler) => {
+          // A new one keeps the name that it was found with: by that it is known here when this is cut short.
+          const its = { ...(await lookAt(here, wrangler, wanted, account.id)), worker };
+          return this.#sent(await send(here, wrangler, wanted, its, given, heard));
+        });
+      },
+      Object.values(given),
+    );
   }
 
   /** It is there with its keys: they are needed here no more, whether it is ready or not. */
@@ -333,7 +345,7 @@ export class OnPage {
       heard = await heardWith(here, await wantedOf(here), key);
     } else await this.#tried(cloud, key);
     signal?.throwIfAborted();
-    this.#begin("replace", cloud, (its) => this.#anew(its, { [secretOf(cloud)]: key }, heard));
+    this.#begin("replace", cloud, (its) => this.#anew(its, { [secretOf(cloud)]: key }, heard), [key]);
   }
 
   async #anew(here: Here, given: Readonly<Record<string, string>>, heard?: Heard): Promise<boolean> {
@@ -385,8 +397,13 @@ export class OnPage {
     if (this.#goesOn) throw new Error("something is being done there already: wait until it ends, or stop it");
   }
 
-  /** Begins a piece of work, which goes on after whoever asked was answered. */
-  #begin(what: Doing, cloud: string | null, does: (here: Here) => Promise<boolean>): void {
+  /** Begins a piece of work, which goes on after whoever asked was answered. None of `keys` is in why it failed. */
+  #begin(
+    what: Doing,
+    cloud: string | null,
+    does: (here: Here) => Promise<boolean>,
+    keys: readonly string[] = [],
+  ): void {
     this.#isFree();
     this.#stopped.signal.throwIfAborted();
     const stopping = new AbortController();
@@ -400,7 +417,7 @@ export class OnPage {
         [this.#account, this.#found] = [undefined, undefined];
       },
       (error: Error) => {
-        work.ended = { ok: false, why: error.message };
+        work.ended = { ok: false, why: keys.reduce(unsaid, error.message) };
       },
     );
     this.#work = work;

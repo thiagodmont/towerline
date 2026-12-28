@@ -168,7 +168,7 @@ function madeStep(view: CloudflareView, here: string, attributes: Html): Html {
 <p>In your Cloudflare account, one small program that is always on (a Worker), and one computer that is there only while ${here} is away (its container). About $4 a month at 12 hours a day, by their price list, over their Workers Paid plan, which it needs ($5 a month).</p>
 ${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${heard?.missing.length ? ` Not of ${listed(heard.missing.map(({ project }) => project))}: those wait for ${here}.` : ""}</p>`}
 <p class="quiet">${KEPT}.</p>
-<form data-cloudflare><p class="do"><button class="b solid" name="send"${isReady ? "" : html` aria-disabled="true"`}>Set it up</button> <button class="b" name="close" data-go="/router">Cancel</button></p>${
+<form data-cloudflare${account?.is === "found" ? html` data-account="${account.id}"` : ""}><p class="do"><button class="b solid" name="send"${isReady ? "" : html` aria-disabled="true"`}>Set it up</button> <button class="b" name="close" data-go="/router">Cancel</button></p>${
     lacks.length === 0 ? "" : html`<p class="quiet">It needs ${listed(lacks)} first.</p>`
   }<p class="said" id="made-said" role="status"></p></form></section>`;
 }

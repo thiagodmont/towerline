@@ -1012,6 +1012,8 @@ async function changeThere(form, submitter) {
       ...(form.dataset.of === undefined ? {} : { cloud: form.dataset.of }),
       ...(field === undefined ? {} : { key: field.value.trim() }),
       ...(name === "look" && value !== "" ? { account: value } : {}),
+      // The one that is shown here: another may have been chosen since, on another page.
+      ...(name === "send" ? { account: form.dataset.account } : {}),
       ...(name === "remove" && value === "force" ? { force: true } : {}),
     };
     const otherwise =

@@ -6,6 +6,7 @@ import type { MachineChanged, Paused } from "./agent.ts";
 import type { CommitHere } from "./api.ts";
 import type { RouterView } from "./beats.ts";
 import type { OnPage } from "./cloudflare/onpage.ts";
+import { isId } from "./cloudflare/wrangler.ts";
 import { SET_UP, setUpPage } from "./cloudflarepage.ts";
 import { type CloudChange, MOST, SIZE } from "./clouds.ts";
 import { changeStatus } from "./config.ts";
@@ -708,6 +709,7 @@ async function changeCloudflare(
   const isText = (value: unknown) => value === undefined || typeof value === "string";
   if (![account, key].every(isText) || typeof force !== "boolean")
     return text(400, "`account` and `key` are texts, and `force` is true or false");
+  if (account !== undefined && !isId(account)) return text(400, "`account` is what Cloudflare calls one");
   if (["cloud-key", "forget", "replace", "remove-key"].includes(what) && !CLOUD_NAMES.includes(String(cloud)))
     return text(400, `\`cloud\` is one of ${CLOUD_NAMES.join(", ")}`);
   if (["cloud-key", "replace"].includes(what) && key === undefined) return text(400, "the key is a text");
@@ -718,7 +720,8 @@ async function changeCloudflare(
     token: () => its.token(typed, signal),
     "cloud-key": () => its.key(of, typed as string, signal),
     forget: () => its.key(of),
-    send: () => its.send(),
+    // The one that the page shows: with none said, it is no page of this.
+    send: () => its.send(String(account)),
     update: () => its.update(),
     replace: () => its.replace(of, typed as string, signal),
     "remove-key": () => its.removeKey(of),

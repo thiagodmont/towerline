@@ -37,11 +37,14 @@ const API = "https://api.cloudflare.com/client/v4";
 const OWN = /^cloudflare-[A-Za-z0-9]{6}$/;
 const LEFT_MS = 3600_000;
 
-/** Deletes the folders that one which was killed left in `dir`: the keys that it was sending may be in them. */
-export function removeLeft(dir: string): void {
-  for (const name of readdirSync(dir).filter((one) => OWN.test(one))) {
+/** The folders of these in `dir`. */
+export const foldersIn = (dir: string): string[] => readdirSync(dir).filter((one) => OWN.test(one));
+
+/** Deletes those that one which was killed left in `dir`: the keys that it was sending may be in them. */
+export function removeLeft(dir: string, olderMs = LEFT_MS): void {
+  for (const name of foldersIn(dir)) {
     const its = statSync(join(dir, name), { throwIfNoEntry: false });
-    if (its !== undefined && Date.now() - its.mtimeMs > LEFT_MS)
+    if (its !== undefined && Date.now() - its.mtimeMs >= olderMs)
       rmSync(join(dir, name), { recursive: true, force: true });
   }
 }
@@ -249,7 +252,8 @@ interface Said {
   missing: boolean;
 }
 
-const isId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{32}$/.test(id);
+/** What Cloudflare calls an account. */
+export const isId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{32}$/.test(id);
 
 function jsonOf(text: string): unknown {
   try {

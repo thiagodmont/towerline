@@ -32,6 +32,7 @@ import { runsAgain } from "./click.ts";
 import { selfCommand } from "./client.ts";
 import { sentKeys } from "./cloudflare/made.ts";
 import { OnPage, type OnPageOptions } from "./cloudflare/onpage.ts";
+import { removeKilled } from "./cloudflare/setup.ts";
 import { removeLeft } from "./cloudflare/wrangler.ts";
 import { CHECK_MS, type CloudChange, type CloudSettings, sizeText, TARGETS_VAR } from "./clouds.ts";
 import { type CodeHost, hostOf as codeHostOf, PullRequests } from "./codehost.ts";
@@ -553,9 +554,11 @@ export function startAgent({
     keepWhere(store, inode, p.mark, say);
     reporter.sweep();
     // The jobs that ended too long ago, and what setting up a standby left: now and once a day, as a service's agent runs for weeks.
-    const prune = () => {
+    const prune = (starts = false) => {
       try {
-        removeLeft(p.dir);
+        // What the agent before this one was sending as it was killed, a moment ago maybe, has its user's keys.
+        if (starts) removeKilled(p);
+        else removeLeft(p.dir);
       } catch (error) {
         console.error(`towerline agent: what setting up a standby left wasn't deleted: ${(error as Error).message}`);
       }
@@ -565,7 +568,7 @@ export function startAgent({
         console.error(`towerline agent: couldn't delete the jobs that ended 60 days ago: ${(error as Error).message}`);
       }
     };
-    prune();
+    prune(true);
     let pruning: ReturnType<typeof setInterval> | undefined;
     // No job runs here now, but the run of one found running may: its command may write its log still.
     if (logs !== undefined) {

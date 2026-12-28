@@ -810,8 +810,22 @@ for (const hand of ["pointer", "keyboard"] as const) {
         expect([await page.address(), sent().CI_INSTABOX_KEY]).toEqual(["/#/router", second]);
         await page.sees("Instabox ends in •••• 9e1c", ".keys");
         await nowhere();
+        // Another, given up while it is tried, with what was done before closed in between: it isn't sent.
+        await page.use("a[href='#/router?there=instabox&do=replace']");
+        await until("its field", async () => (await page.focus()) === "key");
+        const tried = Promise.withResolvers<void>();
+        takes.wait = tried.promise;
+        await page.fill("#there-key", first);
+        await page.use(".keys [name='replace']");
+        await page.sees("Testing…", ".keys [name='replace']");
         await page.use(".work [name='seen']");
         await until("it to be closed", async () => !(await page.shown(".work")));
+        await page.use(".keys .ask a.b");
+        await until("the question to be gone", async () => !(await page.shown("#there-key")));
+        tried.resolve();
+        delete takes.wait;
+        await Bun.sleep(200);
+        expect([await page.shown(".work"), sent().CI_INSTABOX_KEY]).toEqual([false, second]);
         // The only key of a cloud isn't deleted: why is said where that was asked.
         await page.use("a[href='#/router?there=instabox&do=remove']");
         await page.sees("Delete the Instabox key that ends in 9e1c on Cloudflare?", ".keys");
