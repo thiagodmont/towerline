@@ -161,9 +161,8 @@ describe("the keys saved here", () => {
       keys.remove("boat"),
     ]);
     expect(said).toEqual(["one", "two", "three"].flatMap((key) => [`tries ${key}`, `tried ${key}`]));
-    expect([one, two, three, gone].map((its) => its?.status)).toEqual([
-      ...["fulfilled", "rejected", "fulfilled", "fulfilled"],
-    ]);
+    const how = [one, two, three, gone].map((its) => its?.status);
+    expect(how).toEqual(["fulfilled", "rejected", "fulfilled", "fulfilled"]);
     expect((two as PromiseRejectedResult).reason.message).toBe("it isn't taken: …");
     expect(saved.saved("boat")).toBeUndefined();
   });
