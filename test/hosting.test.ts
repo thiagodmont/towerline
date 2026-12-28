@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { httpApi } from "../src/githubtoken.ts";
-import { Hosting, type HostingOptions } from "../src/hosting.ts";
+import { Hosting, type HostingOptions, toldFirst } from "../src/hosting.ts";
 import { programsOf } from "../src/programs.ts";
 import type { Answer, Beat } from "../src/starter.ts";
 import { hashOf } from "../src/starterapi.ts";
@@ -231,6 +231,13 @@ describe("a machine that hosts its router's standby", () => {
     its.wants(hash);
     expect(its.said?.why).toBe("it is just beginning");
     await listens();
+  });
+
+  it("tells the addresses that it has now first, and no more than are taken", () => {
+    const all = Array.from({ length: 9 }, (_, i) => `https://10.0.0.${i}:7433`);
+    expect(toldFirst(["https://10.0.0.8:7433", "https://10.0.0.9:7433"], all)).toEqual([
+      ...["https://10.0.0.8:7433", ...all.slice(0, 7)],
+    ]);
   });
 
   it("fails alone, and says so, where its folder can't be written or its addresses can't be known", async () => {

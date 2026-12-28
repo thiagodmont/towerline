@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isGone, ownAddresses } from "./address.ts";
 import { type Certificate, keptCertificate, TLS_1_3, writeSecret } from "./certificate.ts";
+import { MOST_ADDRESSES } from "./code.ts";
 import { DEFAULT_PORT } from "./config.ts";
 import { ownKept } from "./logs.ts";
 import { MachineHost, type MachineHostOptions, type SignIns } from "./machinehost.ts";
@@ -86,6 +87,10 @@ function readKept(folder: string): Kept | undefined {
   return { schema, hash: hash as string, sent };
 }
 
+/** Those of `all` that are told, of which there may be only so many: the ones that it has `now` first. */
+export const toldFirst = (now: readonly string[], all: readonly string[]): string[] =>
+  [...new Set([...now.filter((at) => all.includes(at)), ...all])].slice(0, MOST_ADDRESSES);
+
 /** One hosting, for one router: it begins at once. */
 class Its {
   readonly #o: HostingOptions;
@@ -96,6 +101,8 @@ class Its {
   /** Those that it listens at, by their address, and why it can't at others. */
   readonly #servers = new Map<string, ReturnType<typeof Bun.serve>>();
   readonly #cant = new Map<string, string>();
+  /** Those that this machine was last said to have: told first, as there may be more of them in time than are told. */
+  #now: string[] = [];
   #looks: ReturnType<typeof setInterval> | undefined;
   #looking: Promise<void> | undefined;
   #closed = false;
@@ -115,7 +122,8 @@ class Its {
   }
 
   get said(): Hosts {
-    const addresses = [...this.#servers.keys()];
+    const all = [...this.#servers.keys()];
+    const addresses = toldFirst(this.#now, all);
     const why = [...new Set(this.#cant.values())].join("; ");
     const { cert } = this.#certificate;
     return { hash: this.#hash, addresses, cert, ...(why === "" ? {} : { why }) };
@@ -134,6 +142,8 @@ class Its {
     const { port = DEFAULT_PORT, addresses = ownAddresses, gone = isGone, say } = this.#o;
     const now = await addresses();
     if (this.#closed) return;
+    const placeOf = (host: string) => new URL(`https://${host}:${port}`).origin;
+    this.#now = now.map(placeOf);
     for (const [at, server] of this.#servers) {
       if (!gone(new URL(at).hostname)) continue;
       this.#servers.delete(at);
@@ -142,7 +152,7 @@ class Its {
     this.#cant.clear();
     if (now.length === 0) this.#cant.set("", "it is on no network now");
     for (const host of now) {
-      const at = `https://${host}:${port}`;
+      const at = placeOf(host);
       if (this.#servers.has(at)) continue;
       try {
         this.#servers.set(at, this.#serves(host, port));

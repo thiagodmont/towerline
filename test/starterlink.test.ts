@@ -41,6 +41,11 @@ describe("a starter on a machine of the user's", () => {
     await expect(asks([...all, now.address], own.cert)).rejects.toThrow();
     expect(await (await asks([...all, now.address], own.cert)).text()).toBe("here");
     expect([now.asked.length, another.asked]).toEqual([1, []]);
+    // One that is given up already looks at none: not for the time that an address has to answer.
+    const at = { address: now.address, cert: other.cert, addresses: [now.address] };
+    await expect(askStarter(at, "/beat", { signal: AbortSignal.abort(new Error("given up")) })).rejects.toThrow(
+      "given up",
+    );
   });
 
   it("is told nothing when it shows another certificate, though it had that address before", async () => {

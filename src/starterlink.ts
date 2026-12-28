@@ -27,6 +27,7 @@ export async function askStarter(
   path: string,
   init: Omit<RequestInit, "redirect" | "signal"> & { signal: AbortSignal },
 ): Promise<Response> {
+  init.signal.throwIfAborted();
   // NODE_TLS_REJECT_UNAUTHORIZED=0 in the environment would have any certificate do.
   if (cert === undefined)
     return fetch(`${address}${path}`, { ...init, redirect: "error", tls: { rejectUnauthorized: true } });

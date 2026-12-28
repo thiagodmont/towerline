@@ -39,7 +39,8 @@ other is told that it takes over. Cut short at any point, there is one in use at
   - **Gone for sure means every program with that folder in its environment, and all that those started** (`src/programs.ts`): the agent, its runs,
     their git. A Mac's `ps` and Linux's `/proc` say so of their user's programs, but a Mac not of the system's own (its `git`). They are ended until
     none is left, since a run that finds no agent starts one. An agent that isn't found so as it starts is ended, and the standby said not to work.
-    Whoever works in that folder by hand (`TOWERLINE_HOME`) is ended with it.
+    Whoever works in that folder by hand (`TOWERLINE_HOME`) is ended with it. What isn't found is a program whose own environment doesn't say the
+    folder, once the one that started it is gone: nothing that a standby runs clears it, so that is a Mac's own `git` whose run was killed alone.
   - **It ends with that machine's agent**, also for an upgrade of that one: the starter goes on from the copy that it kept, and the jobs on a cloud go on,
     as when a container went. What an agent left that was killed is ended as the next one starts. So no standby is there that nobody
     asks, and none of another version.
