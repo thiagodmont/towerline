@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { Breaks, type Lending } from "./breaks.ts";
 import { writeSecret } from "./certificate.ts";
 import type { SentKey } from "./cloudflare/made.ts";
 import { hostOf } from "./codehost.ts";
@@ -338,6 +339,8 @@ export interface StandbyView {
   lends: boolean;
   /** Whether this machine goes on running jobs while they are lent, which that one gives it. */
   works: boolean;
+  /** Whether they are this machine's for a moment all the same, as what that one did comes here (`Breaks`). */
+  brings: boolean;
   /** When the starter answered last (ms since 1970), or null: not since this agent started. */
   heard: number | null;
   /** Why the last beat wasn't answered, or null when it was. */
@@ -408,6 +411,8 @@ export class Beats {
   readonly #lying = new Lying();
   /** While the pushes are lent: what was being started then. */
   #lending: Settling | undefined;
+  /** When what its standby did comes here though the pushes are lent for good. */
+  readonly #breaks = new Breaks();
   /** The lending that this router ended itself (`StarterAt.lent`). */
   #ended: number | undefined;
   /** How often in a row the starter had it otherwise. */
@@ -506,6 +511,11 @@ export class Beats {
     return this.#lent !== undefined && this.#at?.works === true;
   }
 
+  /** Whether the pushes are this router's for a moment though they are lent for good: what its standby did comes here. */
+  get brings(): boolean {
+    return this.#breaks.on;
+  }
+
   /** What its starter knows this router by as one of its machines: none, with no starter. */
   get own(): string | undefined {
     return this.#at === undefined ? undefined : ownId(this.#at.key);
@@ -521,6 +531,7 @@ export class Beats {
       lent: this.#lent ?? null,
       lends: this.#last?.turn !== undefined,
       works: this.works,
+      brings: this.brings,
       heard: this.#heard ?? null,
       wrong: this.#wrong ?? null,
       stands:
@@ -574,6 +585,7 @@ export class Beats {
     }
     if (at === undefined) this.#holding = undefined;
     this.#at = at;
+    if (!this.works || at?.paused === true) this.#breaks.end();
     this.#lends(this.#lent !== undefined && at?.paused !== true);
   }
 
@@ -584,7 +596,8 @@ export class Beats {
   }
 
   /** The pushes are lent to its standby, or not: from here on no other is started here while they are. */
-  #lends(on: boolean): void {
+  #lends(asked: boolean): void {
+    const on = asked && !this.brings;
     this.#holding?.lends(on);
     if (!on) this.#lending = undefined;
     if (!on || this.#lending !== undefined) return;
@@ -647,6 +660,8 @@ export class Beats {
       if (isNews) void this.#adopt(holding, asked, answer);
       if (answer.parcel !== undefined) void this.#take(at, answer.parcel);
       if (holding.over !== undefined) return this.#endsLending(holding.over);
+      if (this.works && !at.paused && this.#breaks.hears(asked, this.#lentFor(beat), answer))
+        return this.#breaksOrNot();
       this.#misheard = isSettled && holding.isMisheard && this.#misheard < MOST_MISHEARD ? this.#misheard + 1 : 0;
       return this.#misheard > 0 ? MISHEARD_MS : BEAT_MS;
     } catch (error) {
@@ -661,6 +676,18 @@ export class Beats {
         );
       return wait;
     }
+  }
+
+  #lentFor({ version, standsFor }: Beat): Lending {
+    const repositories = standsFor.repositories.map(({ repo }) => repo);
+    return { since: this.#lent as number, version, repositories, took: this.#took };
+  }
+
+  /** The pushes are this router's for a moment, or its standby's again after that: said at once. */
+  #breaksOrNot(): number {
+    this.#lends(true);
+    if (this.brings) this.#o.say("what its standby did comes here: the watched branches are this router's meanwhile");
+    return MISHEARD_MS;
   }
 
   /** What was lent is this router's again, though its user asked for it: nothing would run it. How long until the next beat. */

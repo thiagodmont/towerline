@@ -1421,7 +1421,7 @@ ${
 <div class="who"><p class="hub${on ? " routes" : ""}"><b>${name}</b> <span>${is}</span></p>${
     standby === undefined
       ? ""
-      : html`<p class="hub by${away ? " routes" : ""}"><b>${standby.on ?? "Its standby"}</b> <span>${standbyShort(standby, its?.hears.length === 0)}</span></p>`
+      : html`<p class="hub by${away ? " routes" : ""}"><b>${standby.on ?? "Its standby"}</b> <span>${standbyShort(standby, its?.hears.length === 0, its?.standby?.brings === true)}</span></p>`
   }</div>
 <ul class="to" aria-label="Places that jobs can go to">${placesOf(view, ls, now, clouds).map(
     ({ name, what, said, target, goes }) =>
@@ -1430,9 +1430,10 @@ ${
 }
 
 /** How a standby is, in the few words beside its station. */
-function standbyShort({ of = THIS, is, takes, lent, why }: LsStandby, isDeaf: boolean): Part {
+function standbyShort({ of = THIS, is, takes, lent, why }: LsStandby, isDeaf: boolean, brings: boolean): Part {
   if (is === "silent") return html`<span class="bad">Doesn't answer</span>`;
   if (is === "there" && why !== null) return html`<span class="bad">Is there, and doesn't work</span>`;
+  if (brings && ["there", "ready", "preparing"].includes(is)) return "Brings what it did";
   if (is === "there") return takes ? "Ends what it began" : "Has your pushes now";
   if (is === "paused") return "Paused";
   if (is === "preparing") return "Not ready yet";
@@ -1653,7 +1654,7 @@ function standbyPart(asked: RouterAsked, now: number, clock: Clock, name = THIS)
   const { router, back } = asked;
   if (router?.standby == null) return html`<section data-part="standby" hidden></section>`;
   const { standby, hears, missing } = router;
-  const { address, heard, tokenEnds, prepared } = standby;
+  const { address, heard, tokenEnds, prepared, brings } = standby;
   const its = lsStandby(standby, router.takes, 0, name);
   const at = address === null ? "" : `, at ${new URL(address).host}`;
   const did = back === undefined ? [] : backInOrder(back.jobs);
@@ -1675,7 +1676,8 @@ function standbyPart(asked: RouterAsked, now: number, clock: Clock, name = THIS)
       tokenEnds === null || tokenEnds - now >= TOKEN_SOON_MS ? [] : [quoted(tokenText(tokenEnds - now))],
     ],
   ];
-  const isFine = its.is === "ready" && its.lent === null && hears.length > 0;
+  const isBringing = brings && its.why === null;
+  const isFine = its.is === "ready" && its.lent === null && hears.length > 0 && !isBringing;
   const isAsked = asksToLend(router, asked);
   const whyNot = isAsked ? whyNotLent(router) : undefined;
   const theirs = asked.cloudflare;
@@ -1691,7 +1693,9 @@ function standbyPart(asked: RouterAsked, now: number, clock: Clock, name = THIS)
     .join(
       ", ",
     )}</span></h2>${buttons.length === 0 ? "" : html`<span class="right">${buttons.map((one, i) => html`${i === 0 ? "" : " "}${one}`)}</span>`}</div>${
-    isFine ? "" : html`<p class="is">${standbyWords(its, now, hears.length === 0)}</p>`
+    isFine
+      ? ""
+      : html`<p class="is">${isBringing ? html`<b>What it did comes here,</b> as it does now and then. New pushes run on ${name} for these few minutes.` : standbyWords(its, now, hears.length === 0)}</p>`
   }${isAsked ? lendPanel(router, its.on ?? "The standby", name) : ""}<p class="said${whyNot === undefined ? "" : " refused"}" id="lend-said"${whyNot === undefined ? "" : html` data-own`} role="status">${
     whyNot === undefined ? "" : quoted(`${capital(whyNot)}.`)
   }</p><dl>${rows

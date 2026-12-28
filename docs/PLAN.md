@@ -110,7 +110,7 @@ here, in the code or on a card, is the section of that name: this list says whic
   › Handed over by hand · › Who says what · › While it is lent · › Taken back
 - [cloud-router](plan/cloud-router.md): before you change how a standby routes for good, with this computer as one of its machines.
   › One mechanism · › How the computer asks · › What differs from the computer's own queue · › Seen from the computer ·
-  › What whoever has the Cloudflare account could do · › In order
+  › What it did comes back · › What whoever has the Cloudflare account could do · › In order
 - [protection](plan/protection.md): before you change what a router believes of its standby (`src/takeback.ts`, `src/beats.ts`), or
   what that one is given.
   › What it has, and what it takes · › What comes back · › What is believed

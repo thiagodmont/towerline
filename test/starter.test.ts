@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { LET_LIE_MS } from "../src/beats.ts";
+import { BREAK_ANYWAY_MS, BREAK_EVERY_MS, Breaks, THERE_FOR_MS } from "../src/breaks.ts";
 import { LENT_LIE_MS } from "../src/heard.ts";
 import { ALONE_MS, Holding } from "../src/holding.ts";
 import { WAIT_MS } from "../src/look.ts";
@@ -998,12 +999,172 @@ describe("pushes that a router lends to its standby", () => {
   });
 });
 
+describe("what a standby does that routes for good", () => {
+  /** A world whose router lends its pushes for good, and one push of it. */
+  const lent = async () => {
+    const its = await world();
+    its.router.works = true;
+    its.router.lends(true);
+    const first = its.push();
+    await its.time.pass(20 * MINUTE);
+    return { its, first };
+  };
+
+  it("comes to the router once an hour, when it is quiet, and it goes on", async () => {
+    const { its, first } = await lent();
+    const { router, host } = its;
+    expect([router.jobs, router.brought]).toEqual([{}, 0]);
+    await its.time.pass(BREAK_EVERY_MS - 20 * MINUTE);
+    expect(router.brought).toBe(0);
+    await its.time.pass(BEAT_MS + 1000);
+    expect([router.brought, router.lent]).toEqual([1, true]);
+    // It takes no longer than a container takes to be started, and what is pushed meanwhile is that one's.
+    const there = its.push();
+    await its.time.pass(2 * MINUTE);
+    expect([its.taken, router.jobs]).toEqual([
+      [
+        ["standby", first],
+        ["standby", there],
+      ],
+      { [first]: "passed" },
+    ]);
+    await its.time.pass(20 * MINUTE);
+    expect([router.breaks.on, host.started, host.container?.takes]).toEqual([false, 2, true]);
+    await its.time.pass(BREAK_EVERY_MS);
+    expect([router.jobs[there], router.brought]).toEqual(["passed", 2]);
+    // With nothing done since, there is nothing to bring.
+    await its.time.pass(5 * BREAK_EVERY_MS);
+    expect([router.brought, host.started, router.overs, its.both]).toEqual([2, 3, 0, []]);
+  });
+
+  it("doesn't come to a router that woke for a moment, nor to one whose user takes the pushes back or only lends them", async () => {
+    const { its, first } = await lent();
+    const { router } = its;
+    const isOn = () => router.breaks.on;
+    await its.time.pass(10 * MINUTE);
+    router.sleeps();
+    await its.time.pass(BREAK_EVERY_MS);
+    for (let wakes = 0; wakes < 5; wakes++) {
+      router.wakes();
+      await its.time.pass(THERE_FOR_MS - MINUTE);
+      router.sleeps();
+      await its.time.pass(3 * MINUTE);
+    }
+    expect([router.brought, router.jobs]).toEqual([0, {}]);
+    router.works = false;
+    router.wakes();
+    await its.time.pass(3 * BREAK_EVERY_MS);
+    expect(router.brought).toBe(0);
+    router.works = true;
+    while (!isOn()) await its.time.pass(1000);
+    expect(router.brought).toBe(1);
+    router.lends(false);
+    expect(isOn()).toBe(false);
+    await its.time.pass(10 * MINUTE);
+    expect([router.jobs[first], isOn(), its.host.container]).toEqual(["passed", false, undefined]);
+  });
+
+  it("comes after half a day though it is never quiet, and it goes on after an hour of waiting for a job", async () => {
+    const { its } = await lent();
+    const { router, host } = its;
+    const long = its.push();
+    while (!its.outside.started.has(long)) await its.time.pass(1000);
+    its.outside.ends.set(long, its.time.now + 24 * BREAK_EVERY_MS);
+    await its.time.pass(BREAK_ANYWAY_MS - BREAK_EVERY_MS);
+    expect(router.brought).toBe(0);
+    await its.time.pass(BREAK_EVERY_MS);
+    expect([router.brought, router.breaks.on]).toEqual([1, true]);
+    await its.time.pass(BREAK_EVERY_MS + MINUTE);
+    expect([router.breaks.on, router.jobs[long], host.started, host.container?.takes]).toEqual([
+      false,
+      undefined,
+      1,
+      true,
+    ]);
+    await its.time.pass(20 * BREAK_EVERY_MS);
+    expect([router.jobs[long], router.lent, router.overs]).toEqual(["passed", true, 0]);
+  });
+
+  it("goes on with the router's new version, once one is ready", async () => {
+    const { its } = await lent();
+    const { router, host } = its;
+    router.version = "1.1.0";
+    its.failing.prepare = 1;
+    await its.time.pass(BREAK_EVERY_MS);
+    // None could start: the pushes stay the router's, and are lent still.
+    const here = its.push();
+    await its.time.pass(3 * ANYWAY_MS);
+    expect([its.taken.at(-1), router.jobs[here]]).toEqual([["router", here], "passed"]);
+    expect([router.breaks.on, router.lent, router.overs, router.holding.holds(its.time.now)]).toEqual([
+      ...[true, true, 0],
+      true,
+    ]);
+    its.failing.prepare = 0;
+    await its.time.pass(BREAK_EVERY_MS);
+    expect([router.breaks.on, host.versions]).toEqual([false, ["1.0.0", "1.1.0"]]);
+  });
+
+  it("is waited for by what the starter says, whatever else there is", () => {
+    const its = { since: 0, version: "1.0.0", repositories: [REPO, API], took: "w1" };
+    const prepared = { version: "1.0.0", sent: "s1", keys: { lacks: {} } };
+    const jobs = { running: 0, waiting: 0, ended: 1 };
+    const lent = { yours: false, lent: true as const, standby: { since: 0, jobs }, prepared };
+    const H = BREAK_EVERY_MS;
+    /** Whether one begins with that answer, for a router that is heard since `there`. */
+    const begins = (answer: object, now = H, there = now - THERE_FOR_MS, change: object = {}) => {
+      const breaks = new Breaks();
+      for (let at = there; at < now; at += BEAT_MS) breaks.hears(at, its, { yours: false });
+      return breaks.hears(now, { ...its, ...change }, { ...lent, ...answer }) && breaks.on;
+    };
+    const of = (change: object) => ({ standby: { since: 0, jobs: { ...jobs, ...change } } });
+    expect([begins({}), begins({}, H - 1), begins({}, H, H - THERE_FOR_MS + 1)]).toEqual([true, false, false]);
+    expect([{ lent: undefined }, { standby: undefined }, { standby: { since: 0 } }].map((one) => begins(one))).toEqual([
+      ...[false, false],
+      false,
+    ]);
+    expect([begins({ standby: { since: 0, jobs, why: "no" } }), begins({}, H, undefined, { since: 1 })]).toEqual([
+      ...[false, false],
+    ]);
+    // Nothing done is no reason, but another version is, and a job that only waits: the router may be the one that can run it.
+    expect([begins(of({ ended: 0 })), begins(of({ ended: undefined })), begins(of({ ended: 0, waiting: 1 }))]).toEqual([
+      ...[false, false, true],
+    ]);
+    const old = { prepared: { ...prepared, version: "0.9.0" } };
+    expect(begins({ ...old, ...of({ ended: 0 }) })).toBe(true);
+    expect(begins({ ...of({ ended: 0 }), prepared: undefined })).toBe(true);
+    expect([begins({ ...old, ...of({ running: 1 }) }), begins(of({ running: 1 }), BREAK_ANYWAY_MS)]).toEqual([
+      ...[false, true],
+    ]);
+    // One that is on is over with this answer, so long after it began.
+    const ends = (answer: object, after = MINUTE) => {
+      const breaks = new Breaks();
+      for (let at = 0; at <= H; at += BEAT_MS) breaks.hears(at, its, lent);
+      expect(breaks.on).toBe(true);
+      return breaks.hears(H + after, its, { yours: true, prepared, ...answer }) && !breaks.on;
+    };
+    expect([ends({}), ends({ parcel: { id: "w1", logs: [] } }), ends({ yours: false })]).toEqual([true, true, false]);
+    expect([ends({ parcel: { id: "w2", logs: [] } }), ends({ prepared: undefined }), ends(old)]).toEqual([
+      ...[false, false, false],
+    ]);
+    const lacks = (...repos: string[]) => ({
+      prepared: { ...prepared, keys: { lacks: Object.fromEntries(repos.map((repo) => [repo, "no"])) } },
+    });
+    expect([ends(lacks(REPO)), ends(lacks(REPO, API))]).toEqual([true, false]);
+    expect(ends({ prepared: { ...prepared, why: "no" } })).toBe(false);
+    const { standby } = lent;
+    expect([ends({ standby }, H - 1), ends({ standby }, H), ends({ standby: { since: 0, why: "no" } }, H)]).toEqual([
+      ...[false, true, false],
+    ]);
+  });
+});
+
 describe("whatever happens", () => {
   it("each push runs once, no two hold them, and all ends with the router", async () => {
     let lost = 0;
     let there = 0;
     let aways = 0;
     let lent = 0;
+    let brought = 0;
     for (let seed = 1; seed <= 60; seed++) {
       const its = await world(seed);
       const { random, time, router, host } = its;
@@ -1024,10 +1185,13 @@ describe("whatever happens", () => {
           }
         } else if (what < 0.55) host.crash();
         else if (what < 0.6) its.putAway();
-        else if (what < 0.7) router.lends(!router.lent);
-        else if (what < 0.73) router.restarts();
+        else if (what < 0.7) {
+          router.works = random() < 0.7;
+          router.lends(!router.lent);
+        } else if (what < 0.73) router.restarts();
         else its.push(["main", "next", "fix"][Math.floor(random() * 3)]);
-        await time.pass(random() * (random() < 0.5 ? 2 : 15) * MINUTE);
+        const long = random();
+        await time.pass(random() * (long < 0.5 ? 2 : long < 0.95 ? 15 : 240) * MINUTE);
       }
       for (const what of Object.keys(its.failing)) its.failing[what] = 0;
       if (router.lent) lent++;
@@ -1054,11 +1218,15 @@ describe("whatever happens", () => {
       ]);
       expect([at, [...host.texts.keys()].sort()]).toEqual([at, ["router", "state"]]);
       aways += its.aways;
+      brought += router.brought;
       lost += Object.values(router.jobs).filter((state) => state === "lost").length;
       there += its.taken.filter(([by]) => by === "standby").length;
     }
     // Only those whose container was gone as they were being started.
-    expect([there > 100, lost < there / 5, aways > 1000, lent > 10]).toEqual([true, true, true, true]);
+    expect([there > 100, lost < there / 5, aways > 1000, lent > 10, brought > 15]).toEqual([
+      ...[true, true, true, true],
+      true,
+    ]);
   }, 60_000);
 });
 

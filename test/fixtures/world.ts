@@ -1,4 +1,5 @@
 import { LET_LIE_MS } from "../../src/beats.ts";
+import { Breaks } from "../../src/breaks.ts";
 import type { Tried } from "../../src/githubtoken.ts";
 import { LENT_LIE_MS } from "../../src/heard.ts";
 import { Holding } from "../../src/holding.ts";
@@ -182,8 +183,10 @@ class Container {
     if (hand && isDone()) this.#handed = true;
     const state = JSON.stringify(this.jobs);
     const ended = Object.entries(this.jobs).filter(([, how]) => how === "passed");
+    const lost = Object.values(this.jobs).filter((how) => how === "lost").length;
     return {
       ...{ schema: 1, boot: this.boot, at: this.#at, takes: this.takes && !this.#handed, quiet },
+      jobs: { running: Object.keys(this.jobs).length - ended.length - lost, waiting: 0, ended: ended.length + lost },
       ...(this.#took === undefined ? {} : { took: this.#took }),
       ...(this.#handed ? { handed: true as const } : {}),
       ...(known && this.#at <= this.#kept ? {} : { copy: { state, heads: { [REPO]: { ...this.heads } }, asked: [] } }),
@@ -321,6 +324,11 @@ class Router {
   lent = false;
   /** How often it took them back by itself. */
   overs = 0;
+  /** Whether they are lent for good, since when, and how often what the standby did began to come here for that. */
+  works = false;
+  lentAt = 0;
+  breaks = new Breaks();
+  brought = 0;
   version = "1.0.0";
   /** What it watches, in the order it says it: nothing happens in another repository than the first. */
   readonly watched: Omit<StandsFor["repositories"][number], "heads">[] = [{ project: "web", repo: REPO, watch: {} }];
@@ -356,8 +364,14 @@ class Router {
 
   /** Its user lends its pushes to the standby, or takes them back: said with its next beat. */
   lends(on: boolean): void {
+    if (on && !this.lent) this.lentAt = this.#world.time.now;
     this.lent = on;
-    this.holding.lends(on);
+    this.#says();
+  }
+
+  #says(): void {
+    if (!this.lent || !this.works) this.breaks.end();
+    this.holding.lends(this.lent && !this.breaks.on);
   }
 
   /** Its agent is another from here on, which knows only what was kept. */
@@ -365,7 +379,8 @@ class Router {
     const { awake } = this;
     this.sleeps();
     this.holding = new Holding();
-    this.holding.lends(this.lent);
+    this.breaks = new Breaks();
+    this.#says();
     if (awake) this.wakes();
   }
 
@@ -380,6 +395,7 @@ class Router {
     const { time, asks } = this.#world;
     while (mine === this.#wake) {
       const asked = time.now;
+      this.#says();
       this.holding.asks(asked);
       if (!this.holding.shared(asked)) this.#lying.clear();
       const { round } = this.holding;
@@ -415,7 +431,18 @@ class Router {
           this.lends(false);
           this.overs++;
         }
-        if (holding.isMisheard) wait = 1000;
+        const said = {
+          since: this.lentAt,
+          version: beat.version,
+          repositories: repositories.map(({ repo }) => repo),
+          took,
+        };
+        const isNews = this.lent && this.works && this.breaks.hears(asked, said, answer);
+        if (isNews) {
+          this.#says();
+          if (this.breaks.on) this.brought++;
+        }
+        if (holding.isMisheard || isNews) wait = 1000;
         if (answer.parcel !== undefined) {
           await this.#takes(answer.parcel);
           wait = 0;

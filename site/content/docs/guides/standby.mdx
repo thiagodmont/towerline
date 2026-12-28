@@ -194,18 +194,18 @@ Which one to choose:
 
 For most people the first is better: it is faster and costs less. Choose the second for a computer that sleeps often, or that you'd rather not have in the middle.
 
-While the standby has the pushes, `towerline ls`, the menu bar and the dashboard on your computer show what it runs: up to 15 seconds late while something runs there, and about a minute when nothing did. `towerline status`, `logs` and `cancel` take those jobs' ids, and `towerline wait` waits for a commit there. Their history and times are on your computer once you take the pushes back.
+While the standby has the pushes, `towerline ls`, the menu bar and the dashboard on your computer show what it runs: up to 15 seconds late while something runs there, and about a minute when nothing did. `towerline status`, `logs` and `cancel` take those jobs' ids, and `towerline wait` waits for a commit there. What is over comes to your computer's own history, with its logs and times, about once an hour, when nothing runs there. For that minute `towerline router` says that the pushes are this machine's: they go back to the standby by themselves.
 
 Some jobs of yours differ when the standby gives them:
 
 - They start from a new folder, so `node_modules` is installed each time.
 - They end after 2 hours.
-- A job that uses another job's output gets it [only when that is one plain word](#on-your-other-machines-too). With any other text it waits until you take the pushes back.
+- A job that uses another job's output gets it [only when that is one plain word](#on-your-other-machines-too). With any other text it waits until the standby's work comes to your computer (about once an hour, when nothing runs there), and runs there then.
 - One of weight 0 takes a slot.
 
 What a pre-push hook or a terminal starts runs on your computer as always.
 
-After you upgrade Towerline on your computer, run `towerline router take-back`, and hand over again once `towerline router` says `ready`. A standby that is at work keeps the version it began with, and your computer takes no job from another version.
+After you upgrade Towerline on your computer, there is nothing to do. A standby that is at work keeps the version it began with, and your computer takes no job from another version, so jobs for it may wait for a few minutes: then a standby of the new version takes over.
 
 <Callout type="warn">
 Whoever may change what runs in your Cloudflare account can then have your computer run the jobs of a watched branch's newest commit again, at any time and in any order, also those that deploy with your own sign-ins. They can say that a job passed when it failed, so that those that need it run, and they choose the [words that jobs give each other](#on-your-other-machines-too). They can't have it run what isn't in that branch, unless one of your scripts lets another job's output say what to run or fetch: a command, a package, a host, an image, a branch to check out.

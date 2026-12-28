@@ -13,9 +13,10 @@ import {
   readStarter,
   standsForOf,
 } from "../src/beats.ts";
+import { BREAK_EVERY_MS, THERE_FOR_MS } from "../src/breaks.ts";
 import type { MachineView } from "../src/machines.ts";
 import { parseStandsFor, type StandsFor } from "../src/standby.ts";
-import { ANYWAY_MS, type Answer, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
+import { ANYWAY_MS, type Answer, BEAT_MS, type Beat, SILENT_MS, type Starter } from "../src/starter.ts";
 import { hashOf, starterApi } from "../src/starterapi.ts";
 import { type GivenBack, Refused } from "../src/takeback.ts";
 import { type Listed, WATCH_MS, WATCHED, type Watched } from "../src/watch.ts";
@@ -327,6 +328,7 @@ describe("a router's beats", () => {
       lent: null,
       lends: false,
       works: false,
+      brings: false,
       heard: null,
       wrong: null,
       stands: null,
@@ -467,6 +469,77 @@ describe("a router's beats", () => {
     await its.asks();
     await heard(told.beats.length + 1);
     expect([told.beats.at(-1)?.lend, its.takes]).toEqual([{ on: false, turn: 7 }, true]);
+  });
+
+  it("have what a standby did that routes for good come here now and then, though its pushes stay lent", async () => {
+    const jobs = { running: 0, waiting: 0, ended: 2 };
+    const prepared = { version: "1.2.3", sent: "s1" };
+    const here = { turn: 7, prepared };
+    const lent = { ...here, yours: false, lent: true as const, standby: { since: 5, jobs } };
+    at({ lent: 5, works: true });
+    told.answers = [lent];
+    let bringing: boolean | undefined;
+    const its = starts({
+      pace: 1,
+      takeBack: async (one) => {
+        bringing = beats?.brings;
+        given.push(one);
+      },
+      standsFor: async () =>
+        ({ repositories: [{ project: "web", repo: REPO, watch: {}, heads: {} }] }) as unknown as StandsFor,
+    });
+    /** For that long, with a beat each half minute. */
+    const passes = async (ms: number) => {
+      for (let left = ms; left > 0; left -= BEAT_MS) {
+        now += BEAT_MS;
+        await its.asks();
+      }
+    };
+    await its.asks();
+    now = BREAK_EVERY_MS - THERE_FOR_MS;
+    await its.asks();
+    await passes(THERE_FOR_MS);
+    expect([its.brings, its.takes, its.works, told.beats.at(-1)?.lend]).toEqual([
+      ...[false, false, true],
+      { on: true, turn: 7 },
+    ]);
+    // The answer that says so is the last while they are lent, and the next beat says otherwise.
+    told.answers = [(beat) => (beat.lend?.on ? lent : { ...here, yours: false, standby: { since: 5 } })];
+    await passes(BEAT_MS);
+    expect([its.brings, its.view()?.brings, its.view()?.lent, its.works, readStarter(file())?.lent]).toEqual([
+      ...[true, true, 5, true],
+      5,
+    ]);
+    await its.asks();
+    expect([told.beats.at(-1)?.lend, its.takes, said]).toEqual([
+      ...[{ on: false, turn: 7 }, false],
+      [
+        "its standby has the watched branches, as it was lent them: `towerline router take-back` ends it",
+        "what its standby did comes here: the watched branches are this router's meanwhile",
+        "its standby has the watched branches: they are this router's again in a minute",
+      ],
+    ]);
+    // Not lent again before that is here.
+    told.parcels = { w1: JSON.stringify({ state: "its state", asked: [] }) };
+    told.answers = [({ took }) => ({ ...here, ...(took === "w1" ? {} : { parcel: { id: "w1", logs: [] } }) })];
+    await its.asks();
+    await until("it to be taken in", () => given.length === 1);
+    await its.asks();
+    await until("it to be over", () => !its.brings);
+    expect([bringing, told.beats.at(-1)?.took, its.view()?.lent]).toEqual([true, "w1", 5]);
+    told.answers = [lent];
+    await its.asks();
+    expect([told.beats.at(-1)?.lend, its.takes, its.view()?.brings]).toEqual([{ on: true, turn: 7 }, false, false]);
+    // Whoever takes the pushes back, or lends them no more for good, ends it.
+    for (const change of [{}, { lent: 5 }, { lent: 5, works: true, paused: true }]) {
+      at({ lent: 5, works: true });
+      await its.asks();
+      await passes(BREAK_EVERY_MS);
+      expect(its.brings).toBe(true);
+      at(change);
+      await its.asks();
+      expect(its.brings).toBe(false);
+    }
   });
 
   it("say at once again what its starter has otherwise, and a few times at most", async () => {

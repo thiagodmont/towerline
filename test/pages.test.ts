@@ -1191,6 +1191,13 @@ describe("the Router page", () => {
     expect(its({ wrong: "no network" }, true)).toBe(
       `<b class="bad">Its starter doesn't answer:</b> no network. New pushes run on mac until it does.`,
     );
+    // For the moment in which its work comes here, as it is once this machine was away.
+    const brings =
+      "<b>What it did comes here,</b> as it does now and then. New pushes run on mac for these few minutes.";
+    expect([its({ stands, brings: true }), its({ brings: true }, true)]).toEqual([brings, brings]);
+    expect(its({ brings: true, prepared: { version: "1.2.3", sent: "x", why: "no" } }, true)).toBe(
+      `<b class="bad">It can't start.</b> no.`,
+    );
     expect(section({ lent }, { takes: false }, { pauses: false })).not.toContain("take-back");
     const map = (more: Partial<Its>, takes = false) => {
       const text = page([mac], standby({ lent, ...more }, { takes }));
@@ -1198,6 +1205,9 @@ describe("the Router page", () => {
     };
     expect(map({ stands })).toEqual(["Handed its new pushes over", "Has your pushes now"]);
     expect(map({})).toEqual(["Handed its new pushes over", "Is starting"]);
+    expect(map({ stands, brings: true })).toEqual(["Routes again in a minute", "Brings what it did"]);
+    expect(map({ brings: true }, true)).toEqual(["Routes now", "Brings what it did"]);
+    expect(map({ brings: true, wrong: "no" }, true)).toEqual(["Routes now", "Doesn't answer"]);
     expect(map({ wrong: "no network" })).toEqual(["Routes again in a minute", "Doesn't answer"]);
     expect(map({ wrong: "no network" }, true)).toEqual(["Routes now", "Doesn't answer"]);
   });
