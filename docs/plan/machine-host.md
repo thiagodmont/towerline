@@ -84,7 +84,10 @@ Over the connection of that machine to its router (`POST …/next`, `src/link.ts
   like any: in use when there is no other, and else aside. Another address of it is news in the same way, and the other machines hear of it from their router.
 - **The end**: the router deletes `host.json` first and then its starter, and an agent that starts between the two does the rest. It took the work home before
   (`idle`, as for changing over), so a machine that can't be reached is only let go by `--force`, and hears it when it is back. The machine that
-  hosts can't be removed or limited meanwhile. With its key gone all the same (`machines remove --all`) it is refused, and hosts nothing from then on, as when it leaves its router.
+  hosts can't be removed or limited meanwhile, nor can all of them (`machines remove --all`): the router's certificate is another after that, so that machine would hear
+  nothing, and go on with the standby by itself. One that was let go while it was away, and then removed with all, is said to be one to see to there.
+- **A machine that leaves its router** hosts nothing from then on. `hosting.json` has the hash of the key that it has at the router it hosts for, so one that joined
+  another while its agent didn't run knows it as that starts.
 
 **The router's agent does it, not the command** (`src/standbychanges.ts`): a change takes a while, as nothing of what a standby did may be lost, and
 a terminal and the dashboard both ask for one and read how it goes, a line at a time (`/v1/router/standby`). There is one at a time, also with what
@@ -100,7 +103,10 @@ once the router is back and tells them.
 new is said to the user on the router before they agree: it listens on its networks, it uses its own sign-ins for this, and whoever has that
 machine can do what docs/plan/cloud-router.md › What whoever has the Cloudflare account could do says.
 
-It asks its own standby for jobs too, without `standby on`: that setting is for a machine whose jobs would come from elsewhere.
+It asks its own standby for jobs too, without `standby on`: that setting is for a machine whose jobs would come from elsewhere. So with its own put aside,
+and the one on Cloudflare in use, it asks none: it knows its own by the certificate.
+
+No machine is called `cloudflare`, however it is written: that is what the commands and the pages call the other place.
 
 ## In order
 

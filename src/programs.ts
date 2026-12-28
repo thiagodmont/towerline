@@ -34,11 +34,11 @@ export function saidByProc(given: string, proc = PROC): Program[] {
     });
 }
 
-/** What a Mac's `ps` says, which has each one's environment after its command. Throws when it says nothing: that isn't that none runs. */
-export function saidByPs(
-  given: string,
-  ps: readonly string[] = [PS, "-Eaxww", "-o", "pid=,ppid=,command="],
-): Program[] {
+/**
+ * What a Mac's `ps` says of this user's programs, which has each one's environment after its command. Throws when it says nothing:
+ * that isn't that none runs.
+ */
+export function saidByPs(given: string, ps: readonly string[] = [PS, "-Exww", "-o", "pid=,ppid=,command="]): Program[] {
   const all = Bun.spawnSync([...ps], { env: {}, stderr: "ignore" });
   if (all.exitCode !== 0) throw new Error("`ps` doesn't say which programs run there");
   return all.stdout

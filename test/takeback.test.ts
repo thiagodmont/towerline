@@ -459,6 +459,10 @@ describe("taking in another queue's state", () => {
       ...[{ box: "../b2" }, { job: 1 }, { by: {} }, { by: undefined }, { by: "another key" }, { job: "jnone" }],
       ...[{ job: mine.id }, { request: { ...COMPUTER, size_id: "largest" } }, { request: undefined }],
     ].map((its) => ({ ...computer(), box: "b2", ...its }));
+    // One that this machine asked for itself is no other's, whatever a standby says of it.
+    const own = { ...computer(), job: mine.id, box: "b3" };
+    new Made(here.celesto).put([own]);
+    wrong.push({ ...computer(), box: "b3" });
     const copy = { ...rest, asked: [...asked, ...wrong, null] as typeof asked };
     const log = packed("passed\n");
     const logs = { [first.id]: log, jnone: log };
@@ -466,7 +470,7 @@ describe("taking in another queue's state", () => {
       jobs: [first.id, waits.id],
       runs: ["r1"],
     });
-    expect(said.at(-1)).toStartWith("left out 10 of the computers that the standby says it asked of Celesto");
+    expect(said.at(-1)).toStartWith("left out 11 of the computers that the standby says it asked of Celesto");
     expect(to.list().map(({ id, state }) => [id, state])).toEqual([
       [mine.id, "queued"],
       [first.id, "passed"],
@@ -479,8 +483,8 @@ describe("taking in another queue's state", () => {
     ]).toEqual(["passed\n", false]);
     expect(to.openRuns()).toMatchObject([{ id: "r1", how: { root: "", back: 5 } }]);
     const made = () => new Made(here.celesto).all().sort((a, b) => Number(a.box ?? 0) - Number(b.box ?? 0));
-    expect(made()).toEqual(expect.arrayContaining(asked));
-    expect(made()).toHaveLength(2);
+    expect(made()).toEqual(expect.arrayContaining([...asked, own]));
+    expect(made()).toHaveLength(3);
     to.runEnded("r1");
     // One that went on here has more in its log than what was given.
     writeFileSync(join(here.logs, `${first.id}.log`), "passed\nand more\n");

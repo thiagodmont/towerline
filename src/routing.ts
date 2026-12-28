@@ -220,6 +220,9 @@ function runsOnTarget(targets: readonly string[], name: string): boolean {
 /** How a machine is named: letters, digits and `-`. */
 export const MACHINE_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 
+/** Whether that is what a standby on Cloudflare is called where one on a machine has its name: no machine is called so. */
+export const isCloudflare = (name: string): boolean => name.toLowerCase() === "cloudflare";
+
 /**
  * Which of the user's machines ran a job of `machine`, by its name at the router; or the router itself, for one of `local` that its
  * standby gave it. Null for any other target.

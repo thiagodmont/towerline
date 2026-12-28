@@ -300,9 +300,14 @@ export function takeBack(
     try {
       // Once the jobs they are for are here: one that is for none is deleted.
       const made = new Made(p.celesto);
-      // This machine deletes them, with its own sign-in: only those that its standby asked for, for the jobs that it had.
-      const asked = copy.asked.filter((one) => isAsked(one) && isAskedWith(celesto, one) && its.has(one.job));
-      const kept = asked.slice(0, Math.max(0, here.asked - made.all().length));
+      const own = made.all();
+      // This machine deletes them, with its own sign-in: only those that its standby asked for, for the jobs that it had, and none
+      // that this one asked for itself, whoever says otherwise.
+      const isOwn = ({ box, key }: Asked) => box !== undefined && own.some((one) => one.box === box && one.key !== key);
+      const asked = copy.asked.filter(
+        (one) => isAsked(one) && isAskedWith(celesto, one) && its.has(one.job) && !isOwn(one),
+      );
+      const kept = asked.slice(0, Math.max(0, here.asked - own.length));
       made.put(kept);
       const left = copy.asked.length - kept.length;
       if (left > 0)

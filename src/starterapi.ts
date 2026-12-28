@@ -77,7 +77,9 @@ export function starterApi(
   const text = (said: string | undefined) =>
     said === undefined ? new Response("gone\n", { status: GONE }) : new Response(said);
   return async (request) => {
-    const path = new URL(request.url).pathname;
+    // A stranger's `Host` may be no name at all.
+    const path = URL.parse(request.url)?.pathname;
+    if (path === undefined) return nothing();
     const machine = await machineOf(request, hash);
     // One of its machines may ask its standby, and nothing else.
     if (machine !== undefined && request.method === "POST" && path === "/machine") {

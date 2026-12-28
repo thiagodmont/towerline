@@ -7,7 +7,7 @@ import { ago } from "./history.ts";
 import { folder, paths } from "./paths.ts";
 import { printable } from "./printable.ts";
 import { routerView } from "./routerview.ts";
-import { CLOUD_NAMES, GITHUB, MACHINE_NAME } from "./routing.ts";
+import { CLOUD_NAMES, GITHUB, isCloudflare, MACHINE_NAME } from "./routing.ts";
 import { changeStandby } from "./standbycommand.ts";
 import { lends, pauses } from "./starterfile.ts";
 import type { System } from "./system.ts";
@@ -37,7 +37,7 @@ type Asked =
   | { what: "remove"; on: string | null; force: boolean };
 
 /** Where a standby is: Cloudflare, as null, or a machine, by its name. */
-const placeIn = (word: string): string | null => (word.toLowerCase() === "cloudflare" ? null : word);
+const placeIn = (word: string): string | null => (isCloudflare(word) ? null : word);
 
 function parse(args: readonly string[]): Asked | undefined {
   const [what = "status", ...rest] = args[0] === "--json" ? ["status", ...args] : args;

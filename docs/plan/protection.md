@@ -43,7 +43,9 @@ their code.
   (`BoxTarget`). Celesto can't say whose a computer is, so a copy says which were asked for. One is taken when it was asked for with
   a key that `router add` gave this standby, the way Towerline asks, for a job that the copy has. `add` writes a hash of each down
   before it sends it (`cloudflare.json`, `starter.json`), and one that was replaced stays there: what it asked for may run still.
-  The rest are left out, and said.
+  A standby on another machine says itself which keys it had: it may have one of its own for the same account, whose computers this machine must end,
+  as nobody else would. So whoever has that machine can have a computer in this one's Celesto account deleted, if they know its id: never one that this machine
+  asked for itself. The rest are left out, and said.
 - **A job's page** is one on GitHub, or none: its status on the commit leads there.
 - **What can't be used is left out**, and said: a copy that is refused would be each time, and those after it were never given.
   After one, the next is asked for a minute later, then twice as long each time, an hour at most. After one that was good the

@@ -482,7 +482,7 @@ export class Link {
   #hosts(said: unknown): void {
     const hash = Object(said).hash as unknown;
     if (said === null) this.#hosting?.wants(undefined);
-    else if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) this.#hosting?.wants(hash);
+    else if (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash)) this.#hosting?.wants(hash, this.#router.key);
   }
 
   /** One ask: why it failed, or nothing. `wait`: it may be held until there is a job. */

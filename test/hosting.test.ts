@@ -37,6 +37,9 @@ watch: { main: all }
 `,
 };
 
+/** The key that its router knows this machine by. */
+const MINE = "m".repeat(43);
+
 let place: Place;
 let hosting: Hosting | undefined;
 let hash: string;
@@ -106,7 +109,7 @@ describe("a machine that hosts its router's standby", () => {
   it("does so for that router alone, from when it is wanted until it isn't", async () => {
     const its = hosts();
     expect([its.said, its.hash]).toEqual([undefined, undefined]);
-    its.wants(hash);
+    its.wants(hash, MINE);
     expect(its.said).toMatchObject({ hash, addresses: [], why: "it is just beginning" });
     await listens();
     expect(at().address).toBe(`https://127.0.0.1:${port}`);
@@ -119,18 +122,20 @@ describe("a machine that hosts its router's standby", () => {
     await its.stop();
     const again = hosts();
     expect(again.hash).toBe(hash);
+    // Its router is the one that knows it by the same key: with another there is nobody to say that it is wanted no more.
+    expect([again.isBy(MINE), again.isBy("n".repeat(43))]).toEqual([true, false]);
     await listens();
     expect(at().cert).toBe(cert);
-    again.wants(hash);
+    again.wants(hash, MINE);
     expect((await answers()).prepared).toMatchObject({ version: VERSION });
     // Another router's is another, which nothing of the one before is left for.
     const other = await hashOf("o".repeat(43));
-    again.wants(other);
+    again.wants(other, MINE);
     await until("the other's", () => again.said?.hash === other && again.said.addresses.length === 1);
     expect([at().cert === cert, (await beats()).status]).toEqual([false, 404]);
     again.wants(undefined);
     await until("it to be over", () => !existsSync(folder()));
-    expect(again.said).toBeUndefined();
+    expect([again.said, again.isBy(MINE)]).toEqual([undefined, undefined]);
     // Nor does what an agent that was killed left of one go on, as the next one starts.
     await again.stop();
     const env = { PATH: process.env.PATH, TOWERLINE_HOME: home() };
@@ -146,7 +151,7 @@ describe("a machine that hosts its router's standby", () => {
   it("goes on saying each key of Celesto's that a standby had, also after another was given it with no router there", async () => {
     let celesto: string | undefined = "0123456789ab";
     const signIns = async () => ({ github: "token", clouds: {}, ...(celesto === undefined ? {} : { celesto }) });
-    hosts({ signIns }).wants(hash);
+    hosts({ signIns }).wants(hash, MINE);
     const says = (...keys: string[]) =>
       until("it to say them", () => Bun.deepEquals(hosting?.said?.celesto ?? [], keys));
     await says("0123456789ab");
@@ -159,7 +164,7 @@ describe("a machine that hosts its router's standby", () => {
     hosts({ signIns });
     await says("0123456789ab", "ba9876543210");
     // For another router, none of them is.
-    hosting?.wants(await hashOf("o".repeat(43)));
+    hosting?.wants(await hashOf("o".repeat(43)), MINE);
     await says();
   });
 
@@ -168,7 +173,7 @@ describe("a machine that hosts its router's standby", () => {
     let addresses = ["127.0.0.1"];
     let gone = false;
     const its = hosts({ addressesMs: 20, addresses: async () => addresses, gone: () => gone });
-    its.wants(hash);
+    its.wants(hash, MINE);
     await until("why", () => its.said?.why?.startsWith(`another program has port ${port} there`));
     addresses = [];
     await until("that it is on no network", () => its.said?.why === "it is on no network now");
@@ -195,8 +200,8 @@ describe("a machine that hosts its router's standby", () => {
     writeFileSync(join(folder(), "texts", "one"), "1");
     said.length = 0;
     // Its router says so with each answer: it begins once.
-    again.wants(hash);
-    again.wants(hash);
+    again.wants(hash, MINE);
+    again.wants(hash, MINE);
     await listens();
     await Bun.sleep(100);
     expect(said.filter((line) => line.startsWith("listening on"))).toHaveLength(1);
@@ -207,10 +212,14 @@ describe("a machine that hosts its router's standby", () => {
     mkdirSync(join(folder(), "texts"), { recursive: true });
     const [kept, one] = [join(folder(), "hosting.json"), join(folder(), "texts", "one")];
     writeFileSync(one, "1");
-    for (const text of ["", `{"schema":2,"hash":"${hash}","sent":"s"}`]) {
+    for (const text of [
+      "",
+      `{"schema":2,"hash":"${hash}","by":"${hash}","sent":"s"}`,
+      `{"schema":1,"hash":"${hash}","sent":"s"}`,
+    ]) {
       writeFileSync(kept, text);
       const its = hosts();
-      its.wants(hash);
+      its.wants(hash, MINE);
       await until("why", () => its.said?.why?.includes("doesn't say for whom"));
       await its.stop();
       expect(existsSync(one)).toBe(true);
@@ -220,7 +229,7 @@ describe("a machine that hosts its router's standby", () => {
     await until("it to go", () => !existsSync(folder()));
     expect(its.said).toBeUndefined();
     // And why it couldn't is nothing of the next one's.
-    its.wants(hash);
+    its.wants(hash, MINE);
     expect(its.said?.why).toBe("it is just beginning");
     await listens();
   });
@@ -235,12 +244,12 @@ describe("a machine that hosts its router's standby", () => {
   it("fails alone, and says so, where its folder can't be written or its addresses can't be known", async () => {
     writeFileSync(join(place.root, "a file"), "");
     const none = hosts({ folder: join(place.root, "a file", "hosting") });
-    none.wants(hash);
+    none.wants(hash, MINE);
     await until("why", () => none.said?.why?.includes("ENOTDIR"));
     await none.stop();
     let addresses = async () => ["127.0.0.1"];
     const its = hosts({ addressesMs: 20, addresses: () => addresses() });
-    its.wants(hash);
+    its.wants(hash, MINE);
     await listens();
     expect((await beats()).status).toBe(200);
     rmSync(join(folder(), "texts"), { recursive: true });
@@ -252,7 +261,7 @@ describe("a machine that hosts its router's standby", () => {
   });
 
   it("starts one while its router is away, whose programs are its own, and gives back what it did", async () => {
-    hosts().wants(hash);
+    hosts().wants(hash, MINE);
     await listens();
     const first = place.push(FILES);
     const router = wakes();
@@ -276,7 +285,7 @@ describe("a machine that hosts its router's standby", () => {
 
   it("starts another when that one's agent ends, and none is left as this machine's stops", async () => {
     const its = hosts();
-    its.wants(hash);
+    its.wants(hash, MINE);
     await listens();
     await answers();
     await until("the standby", () => existsSync(join(home(), "agent.pid")));
