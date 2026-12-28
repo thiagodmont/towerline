@@ -126,6 +126,9 @@ describe("a Mac's Keychain", () => {
     // `security -i` ends with 0 whatever it did, and may repeat what it was told.
     const full = mac((command, input) => (command[1] === "-i" ? { code: 0, out: `error: ${input}` } : undefined));
     expect(await says(keychain("/d", full.exec).keep("boat", KEY))).toBe("the Keychain didn't keep it");
+    // Nor is it kept while the one before is there still.
+    const stuck = mac((command) => (command[1] === "find-generic-password" ? { code: 0, out: "before\n" } : undefined));
+    expect(await says(keychain("/d", stuck.exec).keep("boat", KEY))).toBe("the Keychain didn't keep it");
     const held = mac((command) => (command[1] === "delete-generic-password" ? { code: 36 } : undefined));
     expect(await says(keychain("/d", held.exec).forget("boat"))).toBe(
       "the Keychain didn't delete it (`security` ended with 36)",

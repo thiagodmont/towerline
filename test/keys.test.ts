@@ -201,20 +201,22 @@ describe("a provider's CLI", () => {
         asked.push(command[1] === "login" ? `login ${input?.trim()}` : (command[1] as string));
         await Bun.sleep(1);
         const no = { code: 1, out: '{"code":"unauthorized","error":"no"}' };
-        if (command[1] === "login") return input === "bad\n" ? no : { code: 0, out: "{}" };
+        if (command[1] === "login") {
+          asked.push("in");
+          return input === "bad\n" ? no : { code: 0, out: "{}" };
+        }
         return key.value === "bad" ? no : { code: 0, out: '{"sandboxes":[]}' };
       },
       its,
       () => asked.push("forget"),
     );
     await Promise.all([cli.tagged("a"), cli.tagged("b"), cli.tagged("c")]);
-    expect(asked.filter((what) => what.startsWith("login"))).toEqual(["login one"]);
+    expect(asked).toEqual(["login one", "in", "list", "list", "list"]);
     key = { variable: "K", value: "two" };
     asked.length = 0;
     await Promise.all([cli.tagged("a"), cli.tagged("b")]);
     // Before anything else is asked, and with nothing left of the one before.
-    expect(asked.slice(0, 2)).toEqual(["forget", "login two"]);
-    expect(asked.filter((what) => what.startsWith("login"))).toHaveLength(1);
+    expect(asked).toEqual(["forget", "login two", "in", "list", "list"]);
     // Refused: what looks after the jobs doesn't try it at each of its asks, only a check of the target does.
     key = { variable: "K", value: "bad" };
     asked.length = 0;

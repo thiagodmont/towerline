@@ -7,7 +7,7 @@ import { cli, cloudTargets, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import type { ProviderKey } from "../src/keys.ts";
 import { paths } from "../src/paths.ts";
-import { keyProblem, SavedKeys, type Vault } from "../src/savedkeys.ts";
+import { Keys, keyProblem, SavedKeys, type Vault } from "../src/savedkeys.ts";
 import { realSystem } from "../src/system.ts";
 import { savedIn } from "../src/targets.ts";
 
@@ -121,6 +121,51 @@ describe("the keys saved here", () => {
     vault.wrong = "it is locked";
     expect(await boat.look?.()).toBeUndefined();
     expect(await saved.of("celesto", given).look?.()).toBeUndefined();
+  });
+
+  it("aren't what was read before one was saved, or removed, meanwhile", async () => {
+    for (const change of ["save", "remove"] as const) {
+      const vault = new FakeVault();
+      writeFileSync(file(), JSON.stringify({ boat: { at: 1000 } }));
+      vault.wrong = "it is locked";
+      const saved = new SavedKeys(file(), { vault });
+      await saved.load();
+      vault.wrong = undefined;
+      const read = Promise.withResolvers<string>();
+      vault.read = () => read.promise;
+      const boat = saved.of("boat", none);
+      const looks = boat.look?.();
+      await (change === "save" ? saved.save("boat", NEXT) : saved.remove("boat"));
+      read.resolve(KEY);
+      expect(await looks).toBeUndefined();
+      expect(boat.value).toBe(change === "save" ? NEXT : undefined);
+    }
+  });
+
+  it("are changed one at a time, and one that is refused holds up none after it", async () => {
+    const saved = new SavedKeys(file());
+    await saved.load();
+    const said: string[] = [];
+    const keys = new Keys({
+      saved,
+      given: (name) => ({ variable: name }),
+      tries: async (_, key) => {
+        said.push(`tries ${key}`);
+        await Bun.sleep(5);
+        said.push(`tried ${key}`);
+        return key === "two" ? "it isn't taken: two" : undefined;
+      },
+    });
+    const [one, two, three, gone] = await Promise.allSettled([
+      ...[keys.set("boat", "one"), keys.set("boat", "two"), keys.set("boat", "three")],
+      keys.remove("boat"),
+    ]);
+    expect(said).toEqual(["one", "two", "three"].flatMap((key) => [`tries ${key}`, `tried ${key}`]));
+    expect([one, two, three, gone].map((its) => its?.status)).toEqual([
+      ...["fulfilled", "rejected", "fulfilled", "fulfilled"],
+    ]);
+    expect((two as PromiseRejectedResult).reason.message).toBe("it isn't taken: …");
+    expect(saved.saved("boat")).toBeUndefined();
   });
 
   it("says that a file it can't read is wrong, repeats nothing of it, and never writes over it", async () => {
