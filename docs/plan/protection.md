@@ -64,7 +64,8 @@ their code.
   rests on it.
 - **What a machine of the user's runs for a standby isn't**: it works that out itself, from the head of the branch at the code host
   (docs/plan/standby-machines.md › What the machine checks). Only how the jobs before it ended is believed there, and what they gave
-  as far as it is one plain word. A machine asks no standby until its user says so on it.
+  as far as it is one plain word. A machine asks no standby until its user says so on it, and nor does the router's own computer
+  (docs/plan/cloud-router.md › What whoever has the Cloudflare account could do).
 
 Three security reviews came before the first release that has it, each by a reader with nothing but the code, who also tried
 what they found. What each found is fixed, or among what is believed above.

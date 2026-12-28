@@ -332,7 +332,7 @@ describe("towerline router", () => {
       ...{ code: EXIT.ok, out: "" },
       err:
         "✓ New pushes are the standby's from now on, until `towerline router take-back`\n" +
-        "  What runs here goes on to its end. A job that only your own machines can run waits until then\n" +
+        "  What runs here goes on to its end. A job that only this machine can run waits until then\n" +
         "  So do the pushes of api: the standby's GitHub token isn't enough: it is expired\n",
     });
     expect(told.beats.at(-1)?.lend).toEqual({ on: true, turn: 1 });
@@ -346,6 +346,20 @@ describe("towerline router", () => {
       /^pushes: its standby's, for \d+ s, until `towerline router take-back`\nstandby: there for \d+ s: 1 job runs there\n/,
     );
     expect((await router("hand-over")).err).toMatch(/^✓ New pushes are the standby's already, for \d+ s\n$/);
+    // Whether this machine goes on running jobs may change meanwhile: they are lent since when they were.
+    const { lent: since } = its;
+    for (const [args, says, works] of [
+      [["--keep-working"], "This machine goes on running jobs: the standby gives it those that it has room for", true],
+      [["--keep-working"], undefined, true],
+      [[], "What runs here goes on to its end. A job that only this machine can run waits until then", undefined],
+    ] as const) {
+      expect((await router("hand-over", ...args)).err.split("\n").slice(1)).toEqual(
+        says === undefined ? [""] : [`  ${says}`, ""],
+      );
+      expect(JSON.parse(readFileSync(file(), "utf8"))).toEqual({ ...its, lent: since, ...(works && { works }) });
+      const line = "this machine: it runs the jobs that its standby gives it";
+      expect((await router()).out.split("\n")[1] === line).toBe(works === true);
+    }
     expect(await router("take-back")).toEqual({
       ...{ code: EXIT.ok, out: "" },
       err: "✓ New pushes are this machine's again in a minute. What the standby did is here once none of its jobs runs\n",
@@ -432,7 +446,7 @@ describe("what it says of a standby", () => {
   const HEARS = [{ project: "web", repo: "https://github.com/acme/web.git" }];
   const standby = (change: Partial<StandbyView> = {}): StandbyView => ({
     ...{ address: "https://its.example", paused: false, heard: NOW - 20_000, wrong: null, stands: null, owes: false },
-    ...{ lent: null, lends: true },
+    ...{ lent: null, lends: true, works: false },
     ...{ prepared: { version: "1.2.3", sent: "s1", why: null }, tokenEnds: null, ...change },
   });
   const text = (change: Partial<StandbyView>, more: Partial<RouterView> = {}) =>

@@ -53,7 +53,7 @@ import { parseLook, Standing } from "./look.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
 import { type MachineChange, type MachinesView, machineName } from "./machines.ts";
 import { Made } from "./made.ts";
-import { type Job, type JobState, type Placed, STATES, type Target } from "./model.ts";
+import { type Job, type JobState, locksAt, type Placed, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
 import { inodeOf, ownFolder, paths, socketTooLong } from "./paths.ts";
 import { printable } from "./printable.ts";
@@ -77,6 +77,7 @@ import { MoveRefused, type OpenRun, Store } from "./store.ts";
 import { realSystem } from "./system.ts";
 import { type GivenBack, keepTold, readTold, setOf, takeBack as takeIn } from "./takeback.ts";
 import { TIDY_MS, Tidier } from "./tidy.ts";
+import { ToldSelf } from "./toldstandby.ts";
 import { NoMore, Unfinished } from "./unfinished.ts";
 import { MachineLoad } from "./usage.ts";
 import { VERSION } from "./version.ts";
@@ -374,37 +375,58 @@ export function startAgent({
         ? undefined
         : new StandbyMachines({ standsFor, onGone: () => queue.look(), ...standbyTimes });
     const awayFor = standsFor === undefined ? {} : { away: (job: Job) => queue.away([job]).get(job.id) };
-    const others: MachineTarget = new MachineTarget({
+    /** What gives machines the jobs of a target of the queue. */
+    const givesTo = (
+      target: string,
+      its: Pick<MachineTargetOptions, "machines" | "listening" | "away" | "betweenMs">,
+    ) =>
+      new MachineTarget({
+        ...its,
+        ahead: (job) => {
+          const all = queue.list("queued", "running");
+          const before = all.slice(
+            0,
+            Math.max(
+              0,
+              all.findIndex((other) => other.id === job.id),
+            ),
+          );
+          return before.filter((other) => other.state === "queued" && other.targets.includes(target));
+        },
+        commits: mirrorCommits(p.mirrors, gitWith(env), () => network.machines().some((m) => m.projects !== null)),
+        version: VERSION,
+        onRoom: () => queue.look(),
+        onEnd: (id) =>
+          void queue
+            .ended(id)
+            .catch((error: unknown) => say(`couldn't keep the end of job \`${id}\`: ${String(error)}`)),
+        say,
+        ...machineTimes,
+      });
+    const away = theirs &&
+      standsFor && {
+        router: standsFor.router.name,
+        gives: (name: string, job: Placed) => theirs.gives(name, job),
+      };
+    const others: MachineTarget = givesTo(MACHINE, {
       machines: () => theirs?.views() ?? network.machines(),
       listening: () => (standsFor === undefined ? network.listening() : { on: standsFor.machines.length > 0 }),
-      ...(theirs === undefined || standsFor === undefined
-        ? {}
-        : {
-            away: { router: standsFor.router.name, gives: (name: string, job: Placed) => theirs.gives(name, job) },
-            betweenMs: BETWEEN_MS,
-          }),
-      ahead: (job) => {
-        const all = queue.list("queued", "running");
-        const before = all.slice(
-          0,
-          Math.max(
-            0,
-            all.findIndex((other) => other.id === job.id),
-          ),
-        );
-        return before.filter((other) => other.state === "queued" && other.targets.includes(MACHINE));
-      },
-      commits: mirrorCommits(p.mirrors, gitWith(env), () => network.machines().some((m) => m.projects !== null)),
-      version: VERSION,
-      onRoom: () => queue.look(),
-      onEnd: (id) =>
-        void queue.ended(id).catch((error: unknown) => say(`couldn't keep the end of job \`${id}\`: ${String(error)}`)),
-      say,
-      ...machineTimes,
+      ...(away === undefined ? {} : { away, betweenMs: BETWEEN_MS }),
     });
+    // The router itself, while it has this standby route for it: what `local` is here.
+    const routers =
+      theirs === undefined || away === undefined || standsFor?.router.asks === undefined
+        ? undefined
+        : givesTo(LOCAL, {
+            machines: () => theirs.router(),
+            listening: () => ({ on: true }),
+            away: { ...away, locks: (job) => locksAt(job, LOCAL) },
+            betweenMs: BETWEEN_MS,
+          });
     const queue: Queue = new Queue(store, {
       slots: config.slots,
       away: standsFor?.router,
+      hands: routers,
       ...saved,
       load: (from, to) => load.mean(from, to),
       labels: () => network.labels,
@@ -451,11 +473,19 @@ export function startAgent({
             ...{ busy: () => reporter.busy, starting: () => watcher?.passing === true },
             ...(lookMs === undefined ? {} : { waitMs: lookMs }),
           });
+    /** On a router: what asks its own standby for jobs, while that one has its pushes and this machine goes on running some. */
+    let ownStandby: StandbyLink | undefined;
+    /** What this machine runs, or can, changed: whoever gives it jobs hears that at once. */
+    const changed = () => {
+      network.changed();
+      ownStandby?.changed();
+    };
+    const isBusy = () => network.busy || (ownStandby?.work.jobs.length ?? 0) > 0;
     store.onChange = (job) => {
       reporter.changed(job);
       standing?.changed(job);
       // Its router hears what it runs, and how many slots are free, as that changes: once this change is over.
-      queueMicrotask(() => network.changed());
+      queueMicrotask(() => changed());
     };
     let routed = config.router;
     // What its runners push: run as its own, without the providers' keys, as for the watched branches.
@@ -484,7 +514,7 @@ export function startAgent({
       if (routed !== asks) return;
       const could = containers !== undefined && containers.why === undefined;
       containers = why === undefined ? {} : { why };
-      if (could !== (why === undefined)) network.changed();
+      if (could !== (why === undefined)) changed();
     };
     let upgrader: Upgrader | undefined;
     let lookAtRouter = () => {};
@@ -505,10 +535,50 @@ export function startAgent({
         ...{ dir: p.dir, queue, self, env, say },
         from: () => network.routerName() ?? "",
         slots: () => queue.local.slots,
-        onIdle: () => network.changed(),
+        onIdle: () => changed(),
         ...its,
         ...workerTimes,
       });
+    /** The slots that are free for what others give this machine, beside its own jobs. */
+    const freeHere = ({ weight, weightOver }: Pick<Worker, "weight" | "weightOver">) => {
+      // It stops once nothing runs: no room, whatever of its router's ends.
+      if (stopping || leaving !== undefined) return -weight;
+      const here = queue
+        .list("queued", "running")
+        .filter((job) =>
+          job.target === null
+            ? job.targets.includes(LOCAL) && queue.local.refuses(job) === undefined
+            : job.target === LOCAL,
+        );
+      return queue.local.slots - here.reduce((sum, job) => sum + job.weight, 0) - weightOver;
+    };
+    /** What asks a standby for jobs: its router's, or its own while that one has its pushes. */
+    const asksOf = (
+      {
+        labels,
+        isRouter = false,
+        ...its
+      }: Pick<StandbyLinkOptions, "told" | "isLeft" | "free"> & {
+        labels: () => readonly string[];
+        isRouter?: boolean;
+      },
+      worker: Pick<WorkerOptions, "name"> & Partial<Pick<WorkerOptions, "from" | "target">>,
+    ) => {
+      // Neither git nor ssh asks anyone: an agent may run in an open terminal.
+      const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
+      const here = () => {
+        const { system, arch } = about();
+        return { system, arch, labels: labels(), isRouter };
+      };
+      return new StandbyLink({
+        ...its,
+        ...{ about, say, reads: new Reads(git, p.standbyRuns) },
+        own: { git, commits: mirrorCommits(p.mirrors, git), env, here },
+        worker: (router) =>
+          works({ runs: p.standbyRuns, router, giver: "the standby", reportMs: STANDBY_REPORT_MS, ...worker }),
+        ...(pace === undefined ? {} : { pace }),
+      });
+    };
     // The other machines: those that run its jobs, or the router it runs jobs for.
     const network: Network = new Network({
       paths: p,
@@ -516,18 +586,7 @@ export function startAgent({
       about,
       say,
       work: others,
-      free: ({ weight, weightOver }) => {
-        // It stops once nothing runs: no room, whatever of its router's ends.
-        if (stopping || leaving !== undefined) return -weight;
-        const here = queue
-          .list("queued", "running")
-          .filter((job) =>
-            job.target === null
-              ? job.targets.includes(LOCAL) && queue.local.refuses(job) === undefined
-              : job.target === LOCAL,
-          );
-        return queue.local.slots - here.reduce((sum, job) => sum + job.weight, 0) - weightOver;
-      },
+      free: freeHere,
       push: (name, by, push) => {
         if (stopping || leaving?.why === "asked") return false;
         pushes.take(name, by, push);
@@ -542,26 +601,7 @@ export function startAgent({
         commit: (commit) => commitHere(commit, false),
       }),
       worker: (router, name) => works({ runs: p.runs, router, name }),
-      asking: ({ name, labels, ...its }) => {
-        // Neither git nor ssh asks anyone: an agent may run in an open terminal.
-        const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0", SSH_ASKPASS: "false", SSH_ASKPASS_REQUIRE: "force" });
-        const here = () => {
-          const { system, arch } = about();
-          return { system, arch, labels: labels() };
-        };
-        return new StandbyLink({
-          ...{
-            ...its,
-            about,
-            say,
-            reads: new Reads(git, p.standbyRuns),
-            own: { git, commits: mirrorCommits(p.mirrors, git), env, here },
-          },
-          worker: (router) =>
-            works({ runs: p.standbyRuns, router, name, giver: "the standby", reportMs: STANDBY_REPORT_MS }),
-          ...(pace === undefined ? {} : { pace }),
-        });
-      },
+      asking: ({ name, ...its }) => asksOf(its, { name }),
       standby: () => (beats === undefined ? "unknown" : beats.there),
       addresses,
       // Its home address changed on the same network: as `config set listen` with the new one.
@@ -725,7 +765,7 @@ export function startAgent({
     // The program an upgrade restarts into, as it was when the upgrade was seen.
     let upgradeSeen: string | undefined;
     const goIfEmpty = () => {
-      if (leaving === undefined || stopping || network.busy || pushes.busy || !queue.empty()) return;
+      if (leaving === undefined || stopping || isBusy() || pushes.busy || !queue.empty()) return;
       // A standby half set up, or half deleted, would be left so, and whoever is at its page not told why.
       if (onPage?.busy === true) return;
       // Changed again since (the watcher hasn't looked yet): not into what may not run. The next look decides.
@@ -739,7 +779,7 @@ export function startAgent({
       // but a later one replaces an earlier.
       if (leaving === undefined || how.why === "asked" || leaving.why === "upgrade") leaving = how;
       check ??= setInterval(goIfEmpty, checkMs);
-      network.changed();
+      changed();
       goIfEmpty();
     };
     // An upgrade there is restarted into; one that no longer runs, or is this version again, isn't: the agent stays.
@@ -752,7 +792,7 @@ export function startAgent({
         clearInterval(check);
         check = undefined;
         // It has room again.
-        network.changed();
+        changed();
       }
     };
     const tidier = new Tidier(p.checkouts, gitWith(env), say);
@@ -844,7 +884,7 @@ export function startAgent({
       if (slotsAsked) {
         slotsFrom = next.slotsFrom;
         queue.resize(next.slots);
-        network.changed();
+        changed();
       }
       // Both begin before either is waited for: what is changed meanwhile is never undone by this older one.
       await Promise.all([
@@ -1085,7 +1125,7 @@ export function startAgent({
           pushed: (push, router) => opened.pushed(push, router),
           commit: commitHere,
           standing,
-          asked: (value, over) => theirs?.hear(value, others, over),
+          asked: (value, over) => theirs?.hear(value, (isRouter) => (isRouter && routers) || others, over),
           keys: theirKeys,
         }),
       error: (error) => json(500, { error: error.message }),
@@ -1144,8 +1184,8 @@ export function startAgent({
         env,
         exec: realSystem().exec,
         idle: () =>
-          !stopping && leaving === undefined && !network.busy && !pushes.busy && onPage?.busy !== true && queue.empty(),
-        changed: () => network.changed(),
+          !stopping && leaving === undefined && !isBusy() && !pushes.busy && onPage?.busy !== true && queue.empty(),
+        changed: () => changed(),
         say,
         ...how,
       });
@@ -1244,6 +1284,8 @@ export function startAgent({
               targets: cloudsOn(),
               limits: clouds?.limits ?? {},
               asks: (name) => network.standbyId(name),
+              // Also once the pushes are taken back, until what it runs for that one has ended.
+              own: beats?.works === true || (ownStandby?.work.jobs.length ?? 0) > 0 ? beats?.own : undefined,
               left: (what) => {
                 if (!unsaid.has(what)) say(`its standby can't stand in for all: ${what}`);
                 unsaid.add(what);
@@ -1263,6 +1305,19 @@ export function startAgent({
           settled: () => its.settled(),
         });
         beats = said;
+        const self = new ToldSelf(() => said.there);
+        const asks: StandbyLink = asksOf(
+          {
+            ...{ told: () => (said.works ? self.told : undefined), free: () => freeHere(asks.work) },
+            isLeft: () => {
+              const { there } = said;
+              return there !== undefined && there !== "unknown" && there.lent;
+            },
+            ...{ labels: () => network.labels, isRouter: true },
+          },
+          { name: () => network.name, from: () => "its standby", target: LOCAL },
+        );
+        ownStandby = asks;
         standbyNow = () => {
           const view = said.view();
           return view === null ? undefined : lsStandby(view, said.takes, Object.keys(said.lacks).length);
@@ -1329,7 +1384,7 @@ export function startAgent({
         watcher?.stop();
         load.stop();
         watching?.stop();
-        await network.stop();
+        await Promise.all([network.stop(), ownStandby?.stop()]);
         await pushes.stop();
         await queue.close();
         // The runs still connected are about to lose their connection: end their jobs now, as their leaving would

@@ -11,7 +11,7 @@ import type { CodeHost, CommitStatus } from "../src/codehost.ts";
 import { Coming } from "../src/coming.ts";
 import { localAs } from "../src/jobs.ts";
 import type { Looked } from "../src/look.ts";
-import { LocalTarget, systemsOf } from "../src/model.ts";
+import { handedBy, type Job, LocalTarget, type Placed, type Steps, systemsOf, type Target } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { statusOf } from "../src/report.ts";
 import { MIN_FREE_BYTES, RUN_EXIT } from "../src/run.ts";
@@ -81,6 +81,9 @@ describe("whom a standby stands in for", () => {
     const its = { ...phone, asks: "0123456789abcdef".repeat(2), paused: true, most: 1 };
     expect(said({}, [its])).toEqual({ ...standsFor, machines: [{ ...its, projects: null }] } as never);
     expect(said({}, [phone])).toEqual(standsFor);
+    // The router itself, when it asks for jobs too.
+    expect(said({ asks: "x" })).toBe("`router`: `asks` is what its starter knows it by");
+    expect(said({ asks: its.asks })).toEqual({ ...standsFor, router: { ...router, asks: its.asks }, machines: [] });
     const all = (its: object) => parseStandsFor({ ...standsFor, ...its });
     const web = {
       project: "web",
@@ -119,7 +122,7 @@ describe("whom a standby stands in for", () => {
   });
 
   it("has its other machines in the list, none of them there", () => {
-    expect(machinesAway(standsFor, "1.2.3")).toMatchObject([
+    expect(machinesAway(standsFor.machines, "1.2.3")).toMatchObject([
       { name: "phone", ...HERE, slots: 1, labels: ["gpu"], connected: false, here: false, version: "1.2.3" },
     ]);
     const rests = {
@@ -127,7 +130,7 @@ describe("whom a standby stands in for", () => {
       machines: standsFor.machines.map((its) => ({ ...its, paused: true as const, most: 1 })),
     };
     expect(
-      [standsFor, rests].flatMap((its) => machinesAway(its, "1").map(({ paused, most }) => [paused, most])),
+      [standsFor, rests].flatMap((its) => machinesAway(its.machines, "1").map(({ paused, most }) => [paused, most])),
     ).toEqual([
       [false, null],
       [true, 1],
@@ -148,6 +151,57 @@ describe("the router's machine on a standby", () => {
     // Its slots are its own to change.
     local.resize(0);
     expect(local.slots).toBe(4);
+  });
+
+  it("is handed its jobs once it asks for them, none of which is asked about again", async () => {
+    const seen: unknown[] = [];
+    let waits: string[] = [];
+    const sees =
+      <T>(what: string, answer: T) =>
+      (its: { id?: string; steps?: Steps }, ...more: unknown[]) => {
+        seen.push([what, its.id, its.steps, ...more.filter((one) => Array.isArray(one))]);
+        return answer;
+      };
+    const by = {
+      ...{ name: "machine", systems: ["any"], fits: () => false, refuses: () => "never" },
+      awaits: (its: Placed) => sees("awaits", waits)(its),
+      ...{ hasRoom: sees("hasRoom", true), start: sees("start", Promise.resolve({ log: null })) },
+      ...{ status: sees("status", Promise.resolve({ state: "running" })), logs: sees("logs", Promise.resolve("log")) },
+      ...{ cancel: sees("cancel", Promise.resolve()), abandon: sees("abandon", Promise.resolve()) },
+      ...{ kept: sees("kept", undefined), follow: sees("follow", undefined) },
+    } as unknown as Target;
+    const handed = handedBy(local, by);
+    expect([handed.name, handed.systems, handed.unavailable?.(), handed.runsJobs, handed.runsCommands]).toEqual([
+      ...["local", [router.system], undefined, true, true],
+    ]);
+    const steps: Steps = { spec: { job: "check" }, runsOn: ["windows-latest"], command: true };
+    const its = { id: "j1", weight: 4, labels: ["chrome"], steps } as unknown as Job;
+    // Which jobs it may have is the router's own machine's to say, and whether it has room now is the other's.
+    expect([handed.refuses?.(its), handed.refuses?.({ ...its, labels: ["mine"] })]).toEqual([
+      undefined,
+      "this machine doesn't have the label `mine`",
+    ]);
+    expect([handed.fits(its), handed.fits({ ...its, weight: 5 })]).toEqual([true, false]);
+    expect(handed.labelsFor?.(its)).toEqual([["chrome"]]);
+    expect([handed.awaits?.(its), handed.hasRoom(its, [], [its])]).toEqual([[], true]);
+    waits = ["x"];
+    expect([handed.awaits?.(its), handed.hasRoom({ ...its, weight: 5 }, [])]).toEqual([["mac"], false]);
+    await handed.start(its);
+    handed.follow?.(its);
+    expect([await handed.status(its), await handed.logs(its)]).toEqual([{ state: "running" }, "log"]);
+    await handed.cancel(its);
+    await handed.abandon?.(its);
+    handed.kept?.(its);
+    const bare = { spec: { job: "check" }, runsOn: [] };
+    expect(seen).toEqual([
+      ["awaits", "j1", bare],
+      ["hasRoom", "j1", bare, [], [{ ...its, steps: bare }]],
+      ["awaits", "j1", bare],
+      ["start", "j1", bare],
+      ...["follow", "status", "logs", "cancel", "abandon", "kept"].map((what) => [what, "j1", steps]),
+    ]);
+    // One of this kind that takes nothing up again says so, as any.
+    expect(handedBy(local, { ...by, follow: undefined } as never).follow).toBeUndefined();
   });
 
   it("says no time for the jobs that wait for it", () => {

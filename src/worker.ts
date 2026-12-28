@@ -101,6 +101,8 @@ export interface WorkerOptions {
   from?: () => string;
   /** Who gives them, in words: "the router". */
   giver?: string;
+  /** Which target this machine is to them (`TOWERLINE_TARGET`): the router's `machine`, or `local` to its own standby. */
+  target?: string;
 }
 
 /** A job it has, until the router has its end. */
@@ -138,6 +140,7 @@ export class Worker {
       graceMs: GRACE_MS,
       from: () => "its router",
       giver: "the router",
+      target: MACHINE,
       freeBytes: (path) => {
         const { bavail, bsize } = statfsSync(path);
         return Number(bavail) * Number(bsize);
@@ -150,7 +153,7 @@ export class Worker {
   #env(): Record<string, string> {
     const env = agentEnv(this.#o.dir, this.#o.env);
     // An agent launchd started has a short PATH, without the folders a Mac's tools are in.
-    return { ...env, PATH: morePath(env.PATH), [TARGET_VAR]: MACHINE };
+    return { ...env, PATH: morePath(env.PATH), [TARGET_VAR]: this.#o.target };
   }
 
   /** The jobs it has, as its router is told. */
@@ -235,6 +238,7 @@ export class Worker {
       command: ["towerline", "steps", job.name],
       weight: job.weight,
       targets: [LOCAL],
+      ...(job.locks === undefined ? {} : { locks: [...job.locks] }),
       given: this.#o.from(),
     };
     const here = this.#o.queue.submit(request, listen);

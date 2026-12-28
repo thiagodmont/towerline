@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { mirrorCommits } from "../src/boxes.ts";
 import { gitWith } from "../src/checkout.ts";
 import type { SaidEnd } from "../src/machine.ts";
+import { MAX_LOCKS } from "../src/model.ts";
 import {
   type AskedJob,
   arePlain,
@@ -153,6 +154,7 @@ describe("what a standby says of a job", () => {
     // Of each that it needs too: a script may have all that is said of them.
     const more = { check: { ...needs().check, x: "$(evil)", outcome: "$(evil)" } };
     expect(parseAsked({ ...asked(), needs: more })).toEqual(asked());
+    expect(parseAsked({ ...asked(), locks: ["db", "db", "sim"] })).toEqual(asked({ locks: ["db", "sim"] }));
   });
 
   it("is refused when it isn't that", () => {
@@ -175,6 +177,10 @@ describe("what a standby says of a job", () => {
       [{ needs: { check: { result: "fine", outputs: {} } } }, "`needs`"],
       [{ needs: { check: { result: "success", outputs: { a: 1 } } } }, "`needs`"],
       [{ needs: { check: { result: "success" } } }, "`needs`"],
+      [{ locks: "db" }, "`locks`"],
+      [{ locks: ["a\u001b[2J"] }, "`locks`"],
+      [{ locks: [1] }, "`locks`"],
+      [{ locks: Array.from({ length: MAX_LOCKS + 1 }, (_, i) => `l${i}`) }, "`locks`"],
     ] as [object | null, string][])
       expect(parseAsked(wrong === null || Array.isArray(wrong) ? wrong : { ...asked(), ...wrong })).toContain(why);
   });
@@ -334,6 +340,56 @@ describe("what a machine runs for a job that a standby names", () => {
     expect(await no({ name: "ci/served" })).toContain("a machine can't run it: ");
     // In a container it has Linux there too.
     expect((await recipe({ name: "ci/boxed", needs: {} }, mac)).container).toEqual({ image: "node:24" });
+  });
+
+  it("is what goes to `local`, and not to `machine`, when it is the router itself", async () => {
+    head = commit({
+      ".towerline/towerline.yml": `
+jobs:
+  ci/check: { targets: [local], weight: 2, on: { machine: { sudo: true } } }
+  ci/there: { targets: [machine, instabox] }
+  ci/first: { targets: [here, instabox] }
+  ci/deploys: { targets: [local], on: { local: { skip: [deploy] } } }
+  ci/linux: { targets: [local] }
+  ci/boxed: { targets: [local], container: "node:24" }
+  own/deploy: { run: "./deploy.sh" }
+  own/linux: { run: "./deploy.sh", runs-on: linux }
+sets: { all: [ci/check, ci/there, ci/first, ci/deploys, ci/linux, ci/systems, ci/boxed, own/deploy, own/linux] }
+watch: { main: all }
+`,
+      ".towerline/workflows/ci.yml": `
+on: push
+jobs:
+  check: { runs-on: macos-latest, steps: [{ run: "true" }] }
+  there: { runs-on: macos-latest, steps: [{ run: "true" }] }
+  first: { runs-on: macos-latest, steps: [{ run: "true" }] }
+  linux: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  boxed: { runs-on: ubuntu-latest, steps: [{ run: "true" }] }
+  systems:
+    runs-on: "\${{ matrix.os }}-latest"
+    strategy: { matrix: { os: [ubuntu, macos] } }
+    steps: [{ run: "true" }]
+  deploys:
+    runs-on: macos-latest
+    steps: [{ run: "true" }, { name: deploy, run: "deploy \${{ secrets.KEY }}" }]
+`,
+    });
+    const its = (name: string, isRouter = true, more: Partial<AskedJob> = {}) =>
+      recipe({ name, needs: {}, commit: head, ...more }, { system: "macos", isRouter });
+    expect((await its("ci/check", true, { weight: 2 })).spec).toMatchObject({ job: "check", entry: {} });
+    expect((await its("ci/deploys")).spec).toMatchObject({ job: "deploys" });
+    // One for the machine that a push is heard on alone.
+    expect((await its("ci/first")).spec).toMatchObject({ job: "first" });
+    expect(await refusal(its("ci/first", false))).toContain("keep it from this machine");
+    expect(await refusal(its("ci/there"))).toBe("its commit's settings keep it from this machine (`targets:`)");
+    expect((await its("ci/there", false)).spec).toMatchObject({ job: "there" });
+    // Where nothing says what it runs on, or it says so of all alike, this one runs it, as it would for its own push.
+    expect(await its("own/deploy")).toEqual({ spec: { command: "own/deploy" } });
+    expect(await refusal(its("own/linux"))).toContain("it runs on linux (`runs-on`)");
+    expect((await its("ci/linux")).spec).toMatchObject({ job: "linux" });
+    expect((await its("ci/systems (macos)")).spec).toMatchObject({ entry: { os: "macos" } });
+    expect(await refusal(its("ci/systems (ubuntu)"))).toContain("it runs on ubuntu-latest (`runs-on`)");
+    expect(await its("ci/boxed")).toMatchObject({ spec: { job: "boxed" }, container: { image: "node:24" } });
   });
 
   it("takes of the jobs that it needs only what these could have said", async () => {

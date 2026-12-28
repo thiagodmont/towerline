@@ -370,8 +370,8 @@ export class Starter {
   async machine(machine: string, asked: string): Promise<string | undefined> {
     const host = this.#host;
     if ((await this.#kept())?.standing?.up !== true) return undefined;
-    const { machines } = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
-    if (!Array.isArray(machines) || !machines.some((its) => its?.asks === machine)) return undefined;
+    const { router, machines } = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
+    if (!Array.isArray(machines) || ![router, ...machines].some((its) => its?.asks === machine)) return undefined;
     const its = this.#asks.get(machine) ?? { running: 0, waiting: [] };
     this.#asks.set(machine, its);
     if (its.running < MOST_ASKS) its.running++;

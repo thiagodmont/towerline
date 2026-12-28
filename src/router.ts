@@ -18,7 +18,7 @@ import { jobsThere, tokenText } from "./views.ts";
  */
 
 const USAGE = [
-  "usage: towerline router [status] [--json] | router hand-over | router take-back | router pause | router resume",
+  "usage: towerline router [status] [--json] | router hand-over [--keep-working] | router take-back | router pause | router resume",
   "router add cloudflare [--account <id>] [--yes] | router remove cloudflare [--force]",
   `router keys | router keys remove <${CLOUD_NAMES.join("|")}>`,
 ].join(" | ");
@@ -26,7 +26,8 @@ const USAGE = [
 /** What was asked, or nothing when it isn't one of these. */
 type Asked =
   | { what: "status"; json: boolean }
-  | { what: "pause" | "resume" | "hand-over" | "take-back" }
+  | { what: "pause" | "resume" | "take-back" }
+  | { what: "hand-over"; works: boolean }
   | { what: "keys"; remove?: string }
   | { what: "add"; account?: string; yes: boolean }
   | { what: "remove"; force: boolean };
@@ -38,8 +39,8 @@ function parse(args: readonly string[]): Asked | undefined {
   if (flags.length < rest.length ? rest[0] !== "cloudflare" : what === "add" || what === "remove") return undefined;
   const isOnly = (flag: string) => flags.every((one) => one === flag) && flags.length <= 1;
   if (what === "status" && isOnly("--json")) return { what, json: flags.length === 1 };
-  if (what === "pause" || what === "resume" || what === "hand-over" || what === "take-back")
-    return flags.length === 0 ? { what } : undefined;
+  if (what === "pause" || what === "resume" || what === "take-back") return flags.length === 0 ? { what } : undefined;
+  if (what === "hand-over") return isOnly("--keep-working") ? { what, works: flags.length === 1 } : undefined;
   if (what === "keys") {
     const [remove, cloud = "", ...more] = rest;
     if (remove === undefined) return { what };
@@ -85,8 +86,10 @@ export async function router(
         view = await routerView(dir, sys, true);
       const made = readMade(paths(dir).cloudflare);
       io.out(asked.json ? `${JSON.stringify(view)}\n` : routerText(view, now(), made));
-    } else if (asked.what === "hand-over" || asked.what === "take-back") {
-      io.err(await lending(asked.what === "hand-over", dir, sys, now));
+    } else if (asked.what === "hand-over") {
+      io.err(await handOver(asked.works, dir, sys, now));
+    } else if (asked.what === "take-back") {
+      io.err(await takeBack(dir, sys));
     } else {
       const paused = asked.what === "pause";
       pauses(paths(dir).starter, paused);
@@ -116,26 +119,42 @@ async function told(dir: string, sys: System, kept: string): Promise<RouterView>
   return view;
 }
 
-/** Hands the pushes over to the standby though this machine is there, or takes them back: what there is to say of it. */
-async function lending(on: boolean, dir: string, sys: System, now: () => number): Promise<string> {
+/** Takes the pushes back that were handed over: what there is to say of it. */
+async function takeBack(dir: string, sys: System): Promise<string> {
+  const { standby } = await routerView(dir, sys, true);
+  lends(paths(dir).starter, undefined);
+  if ((standby?.lent ?? null) === null) return "✓ New pushes aren't handed over\n";
+  await told(dir, sys, "your new pushes are taken back here");
+  return "✓ New pushes are this machine's again in a minute. What the standby did is here once none of its jobs runs\n";
+}
+
+/**
+ * Hands the pushes over to the standby though this machine is there: what there is to say of it. `works`: this one goes on running
+ * jobs, which that one gives it.
+ */
+async function handOver(works: boolean, dir: string, sys: System, now: () => number): Promise<string> {
   const file = paths(dir).starter;
   const { standby, hears, missing } = await routerView(dir, sys, true);
   const lent = standby?.lent ?? null;
-  if (!on) {
-    lends(file, undefined);
-    if (lent === null) return "✓ New pushes aren't handed over\n";
-    await told(dir, sys, "your new pushes are taken back here");
-    return "✓ New pushes are this machine's again in a minute. What the standby did is here once none of its jobs runs\n";
+  const [runs, waits] = [
+    "This machine goes on running jobs: the standby gives it those that it has room for",
+    "What runs here goes on to its end. A job that only this machine can run waits until then",
+  ];
+  if (lent !== null) {
+    const already = `✓ New pushes are the standby's already, for ${ago(now() - lent)}\n`;
+    if (standby?.works === works) return already;
+    lends(file, lent, works);
+    await told(dir, sys, works ? "this machine is to go on running jobs" : "this machine is to be given no more jobs");
+    return `${already}  ${works ? runs : waits}\n`;
   }
-  if (lent !== null) return `✓ New pushes are the standby's already, for ${ago(now() - lent)}\n`;
   const why = whyNotLent({ standby, hears });
   if (why !== undefined) throw new Error(printable(why));
-  lends(file, now());
+  lends(file, now(), works);
   await told(dir, sys, "your new pushes are handed over (`towerline router take-back` undoes it)");
   const left = missing.filter(({ why }) => why !== WATCHES_NONE);
   return [
     "✓ New pushes are the standby's from now on, until `towerline router take-back`",
-    "  What runs here goes on to its end. A job that only your own machines can run waits until then",
+    `  ${works ? runs : waits}`,
     ...left.map(({ project, why }) => `  So do the pushes of ${printable(project)}: ${printable(why)}`),
     "",
   ].join("\n");
@@ -159,7 +178,7 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
     const left = "one was cut short: `towerline router add cloudflare` goes on, `router remove cloudflare` deletes it";
     return `pushes: this machine's\nstandby: ${made === undefined ? "none is set up" : left}\n`;
   }
-  const { address, heard, lent, wrong, stands, tokenEnds } = standby;
+  const { address, heard, lent, works, wrong, stands, tokenEnds } = standby;
   const lines = [
     `pushes: ${
       takes
@@ -172,6 +191,7 @@ export function routerText({ takes, standby, hears, missing }: RouterView, now: 
               ? "its standby's, and this machine's again in a minute"
               : "this machine's in a moment"
     }`,
+    ...(works && !takes ? ["this machine: it runs the jobs that its standby gives it"] : []),
     `standby: ${standbyText(standby, now, hears.length === 0)}`,
     ...(address === null
       ? []
