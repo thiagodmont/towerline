@@ -76,7 +76,7 @@ on GitHub's machines, runs the jobs of `.towerline/workflows` it may (below: whi
   (`defaults:`). `outside: true` runs one for outside pull requests whatever its targets: a project whose jobs stay on
   its own machines has them checked on GitHub's. Adding `github` to the targets isn't the same: the project's own pushes
   would go there too whenever its machines are full, and spend minutes. `outside: false` leaves one out. It is yes or
-  no, not a list of targets: GitHub's machines are the only place outside code may go (below).
+  no, not a list of targets: GitHub's machines are the only place outside code may go (docs/plan/outside.md says what another would take).
   - It changes nothing of the project's own runs: neither where `towerline run` sends a job, nor what its own pull
     requests run with `pull_requests: all`, which go by the targets alone.
   - A one-command job (`run:`) can't say it, and `defaults:` doesn't give it to one: it names no tools to set up, so
