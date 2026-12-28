@@ -47,18 +47,19 @@ out for itself what it runs (`src/ownjob.ts`).
   command that doesn't say what it runs on stays on the router's own machine, and what needs a secret or services goes to none.
 - **What the jobs before it gave is believed, as far as it is one word** (`isPlain`). A script has such a text in it as if it had been
   typed there, so what is taken is what is known to be harmless, and not all but what is known to do harm. It is an output that
-  the job in question has, and one word: a name, a number, a version, a list with commas, or a path within the job's folder. It
-  begins with no `-`, `/` or `..`, and has no space, as two of them beside each other could be an option else. Or it is whole
-  JSON of such words, as a matrix is made from it. All the rest is refused: one quote that isn't closed changes the script after
-  it. Nothing else that is said of those jobs is kept. A job that needs another text waits for the router, and the standby gives
-  it to no machine.
+  the job in question has, and one word: a name, a number, a version, words with commas, or a path within the job's folder. It
+  begins with no `-`, `+`, `/` or `..`, and has no space, as two of them beside each other could be an option else. Or it is a list
+  of such words as JSON has it, with no space (`[1,2]`), as a matrix is made from it. All the rest is refused: one quote that
+  isn't closed changes the script after it, and of an object's braces a shell makes several words. Nothing else that is said of
+  those jobs is kept. A job that needs another text waits for the router, and the standby gives it to no machine.
 - **What isn't right isn't run, nor tried again** (`Refusal`), and the job's log says why. A code host that doesn't answer is no
   such thing: that is tried again, as a commit that doesn't come from a router is.
 
 What is left to whoever has the standby: to have the head of a watched branch run again on that machine, out of its order, when the
 user's settings have it run there anyway; to say of a job before it that it passed when it didn't, or give a word that isn't true;
 and to see what those jobs print. So a workflow whose script runs an output of another job as its command, or installs the
-package that one names, does that with any word. The guide says so where it says how to turn it on.
+package that one names, does that with any word, and one that has a path after it (`$OUT/x`) with none. The guide says so where
+it says how to turn it on.
 
 ## What a machine needs for it
 

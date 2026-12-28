@@ -179,14 +179,7 @@ describe("what a standby says of a job", () => {
   it("is believed of what another job gave only when that is one word", () => {
     for (const text of [
       ...["", "true", "10", "1.2.3-rc.1+b", "src/a.ts", "a,b", "é_ü", "0a3f-b", ".github/x", "a..b", "a/-x"],
-      ...[
-        "[]",
-        '["a","b"]',
-        '["a", "b/c"]',
-        '{"include":[{"os":"linux","n":1.5e+3,"on":true,"no":null}]}',
-        "[1,10]",
-        '""',
-      ],
+      ...["[]", '["a","b"]', '["a","b/c",""]', "[1,10.5,true,null]", "[[1,2],[3]]"],
     ])
       expect([text, isPlain(text)]).toEqual([text, true]);
     for (const text of [
@@ -206,22 +199,11 @@ describe("what a standby says of a job", () => {
         "f(x)",
       ],
       // Another word, beside it or beside the next one of the script's: `tool ` and `o x` with a `-` between them are an option.
-      ...[
-        "a b",
-        " ",
-        " a",
-        "tool ",
-        '["a b"]',
-        ' ["a"]',
-        '["a"] ',
-        '["a" ]',
-        '{"a":"b" }',
-        '[ "a"]',
-        "[1 ,2]",
-        "\u00a0",
-      ],
-      // An option, also as a shell makes one of braces, or two outputs do together.
-      ...["--upload-pack", "-x", "-", "-1", "-4o.bashrc", "[-1]", '["--x"]', '["-"]', '{"--x":1}', "{a,--b}", "{,}--x"],
+      ...["a b", " ", " a", "tool ", '["a b"]', ' ["a"]', '["a"] ', '["a" ]', '["a", "b"]', "[1, 2]", "\u00a0"],
+      // An option, also as two outputs do together.
+      ...["--upload-pack", "-x", "-", "-1", "-4o.bashrc", "+x", "[-1]", '["--x"]', '["-"]', '["+x"]'],
+      // What a shell makes several words of.
+      ...['{"a":1}', '{"a":1,"evil.example":"x"}', '[{"a":1,"b":2}]', "{a,--b}", "{,}--x", "{}"],
       // What is outside the job's folder.
       ...[
         "/etc",
@@ -237,13 +219,25 @@ describe("what a standby says of a job", () => {
         "me@host",
         "host:x",
       ],
-      ...['["/etc"]', '[".."]', '["a/.."]', '["a:b"]', '{"..":1}'],
+      ...['["/etc"]', '[".."]', '["a/.."]', '["a:b"]'],
       // What begins a comment, sets a variable, or names files.
       ...["prod#", "#3", '["#"]', "BASH_ENV=x", "*", "a?", "!x", "a^", "50%"],
-      // A quote that isn't closed, or closes one of the script's: only whole JSON has any.
-      ...['"', 'evil"', '"a', '"a""b"', '["a"', '{"a":}', "[a]", "{", '"a"b', '"a\\u002db"', '["a\u2028"]', "\u0000"],
-      // The value that a parser leaves out is in the script too.
-      ...['{"a":"--x","a":"b"}', '{"a":"$(evil)","a":"b"}'],
+      // A quote that isn't closed, or closes one of the script's: only a whole list has any.
+      ...[
+        '"',
+        'evil"',
+        '"a',
+        '"a"',
+        '"a""b"',
+        '["a"',
+        '["a",]',
+        "[a]",
+        "[",
+        '["a"b]',
+        '["a\\u002db"]',
+        '["a\u2028"]',
+        "\u0000",
+      ],
     ])
       expect([text, isPlain(text)]).toEqual([text, false]);
     // One that is long, and wrong at its end, is seen to be at once.
@@ -317,7 +311,7 @@ describe("what a machine runs for a job that a standby names", () => {
     expect(await no({ other: needs().check })).toContain("isn't of those");
     expect(await no(needs({ shards: "[1,2]", more: "x" }))).toBe("`check` gives no output `more`");
     expect(await no(needs({ shards: "[1,2]", said: '"; evil' }))).toContain(
-      "what `check` gave as `said` isn't one plain word, or JSON of these",
+      "what `check` gave as `said` isn't one plain word, or a list of these",
     );
     // An entry that its matrix hasn't with those, and one that can't be worked out.
     expect(await no(needs({ shards: "[1]" }))).toContain("its matrix has no `ci/test (2, linux)`");

@@ -37,15 +37,20 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** Stops an agent running in another process, and waits until it has let go of the folder. */
+/** Stops an agent running in another process, and waits until that is gone: after its socket it removes other files. */
 async function stop(pid: number): Promise<void> {
   try {
     process.kill(pid, "SIGTERM");
   } catch {
     return;
   }
-  const client = new AgentClient(paths(dir).socket);
-  await until(async () => (await client.probe()) === "absent");
+  await until(() => {
+    try {
+      return !process.kill(pid, 0);
+    } catch {
+      return true;
+    }
+  });
 }
 
 describe("how to start this program again", () => {
