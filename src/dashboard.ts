@@ -51,6 +51,7 @@ import {
 import { asJob, type PushedJob } from "./pushed.ts";
 import type { Queue } from "./queue.ts";
 import { type KnownTarget, LOCAL } from "./routing.ts";
+import { KEY_NAMES, type KeysHere, keyProblem } from "./savedkeys.ts";
 import { signalsView } from "./signals.ts";
 import { type BackJobs, LOG_GONE, type LsView, NO_LOG, pushedShown, statusView } from "./views.ts";
 import { isToCome } from "./wait.ts";
@@ -67,8 +68,8 @@ import style from "./web/style.css" with { type: "text" };
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It only reads, but for this machine's settings (`POST /api/settings`), the machines
  * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, limit, label, rename,
- * remove), its standby there, which it pauses, and
- * a job that didn't pass, which it runs again (`POST /api/runs/<id>/again`): each with its key and from its own page.
+ * remove), its standby there, which it pauses, its clouds' API keys (`POST /api/keys/…`: save, test, remove; none is ever given
+ * back), and a job that didn't pass, which it runs again (`POST /api/runs/<id>/again`): each with its key and from its own page.
  * With the key, one can do what `towerline machines` does, but give a machine the permission to push; and start again
  * what ran here already, for the same commit, never a command of one's own.
  */
@@ -88,6 +89,8 @@ export interface DashboardSource {
   back?(now: number): BackJobs | undefined;
   /** Changes the machines, or throws why it can't (`towerline machines`); none on a dashboard that only shows them. */
   changeMachines?: MachineChanges;
+  /** The clouds' API keys that are saved here (`towerline keys`); none on a dashboard that only shows. */
+  keys?: KeysHere;
   /** What was pushed from this machine to its router, as that one said it lately; none on one that may not push. */
   pushed?(): Promise<PushedThere | undefined>;
   /** One of those jobs, as its router tells it, or a part of its log: never another job of the router's (`ofPushed`). */
@@ -199,9 +202,10 @@ export class Access {
 
 /**
  * How long an answer may take, in seconds, before its connection is given up: over the minute that a job run again may
- * take to start (`startCommand`), and what a router has to say something of a job pushed from here. Bun's own is 10.
+ * take to start (`startCommand`), what a router has to say something of a job pushed from here, and what a cloud has to say
+ * whether it takes a key, and its target after. Bun's own is 10.
  */
-const ANSWER_S = 90;
+const ANSWER_S = 180;
 
 /** The pages that it can be opened at. */
 export const PAGES = ["runs", "queue", "performance", "signals", "router", "settings"];
@@ -267,6 +271,7 @@ const FONTS: Record<string, string> = {
 
 const RUN = /^\/api\/runs\/([^/]+)$/;
 const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|label|rename|remove|standby|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
+const KEY_CHANGE = new RegExp(`^/api/keys/(${KEY_NAMES.join("|")})(?:/(test|remove))?$`);
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 const AGAIN = /^\/api\/runs\/([^/]+)\/again$/;
 const PUSHED = /^\/api\/pushed\/([A-Za-z0-9-]{1,64})(?:\/(log))?$/;
@@ -280,13 +285,19 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   const settings = url.pathname === "/api/settings";
   const machines = MACHINE_CHANGE.test(url.pathname);
   const again = AGAIN.exec(url.pathname)?.[1];
+  const keys = KEY_CHANGE.test(url.pathname);
   // A change that is never a page: only a settings' address is both.
-  const only = machines || again !== undefined;
+  const only = machines || keys || again !== undefined;
   const changes = (settings || only) && req.method === "POST";
   if (req.method !== "GET" && req.method !== "HEAD" && !changes)
-    return text(405, "the dashboard only reads, but for its settings, its machines and a job run again", undefined, {
-      allow: settings ? "GET, POST" : only ? "POST" : "GET",
-    });
+    return text(
+      405,
+      "the dashboard only reads, but for its settings, its machines, its keys and a job run again",
+      undefined,
+      {
+        allow: settings ? "GET, POST" : only ? "POST" : "GET",
+      },
+    );
   if (only && !changes) return text(405, "a change is a POST", undefined, { allow: "POST" });
   const file = FILES[url.pathname];
   if (file !== undefined) return text(200, file[0], file[1]);
@@ -308,6 +319,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
     // From this page alone: a browser says whose page asks, and another's hasn't the key either.
     if (req.headers.get("origin") !== `http://${host}`) return text(403, "not from this page");
     if (again !== undefined) return runAgain(decoded(again), source);
+    if (keys) return changeKey(url.pathname, await req.text(), source, req.signal);
     return machines ? changeMachines(url.pathname, await req.text(), source) : change(await req.text(), source, now);
   }
   if (settings) return page(settingsOf(source, now));
@@ -571,9 +583,9 @@ function settingsOf(source: DashboardSource, now: number): string {
 
 /** The Router page, with what its query asks for: the machine being added, one limited, labelled, renamed or removed. */
 function routerOf(query: URLSearchParams, source: DashboardSource, now: number, router?: RouterView): string {
-  const [id, limit, label, rename, remove] = ["join", "limit", "label", "rename", "remove"].map(
-    (name) => query.get(name) ?? undefined,
-  );
+  const [id, limit, label, rename, remove, cloud, change] = [
+    ...["join", "limit", "label", "rename", "remove", "cloud", "key"],
+  ].map((name) => query.get(name) ?? undefined);
   const changes = source.changeMachines;
   const view = source.machines();
   const labelled = label === undefined ? undefined : view.machines.find((m) => m.name === label);
@@ -584,6 +596,9 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
     ...(router === undefined ? {} : { router, pauses: changes !== undefined }),
     ...(back === undefined ? {} : { back }),
     clouds: cloudsOf(source),
+    ...(source.keys === undefined
+      ? {}
+      : { keys: source.keys.view(), ...(cloud === undefined ? {} : { cloud, change }) }),
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
     ...(changes === undefined || limit === undefined ? {} : { limit }),
     ...(changes === undefined || (joining === undefined && limit === undefined)
@@ -608,6 +623,37 @@ function cloudsOf(source: DashboardSource): Clouds | { wrong: string } {
 }
 
 const UUID = /^[0-9a-f-]{36}$/;
+
+/** Changes a cloud's key as the page asks: JSON with nothing of it, or why nothing changed, in words. */
+async function changeKey(
+  path: string,
+  body: string,
+  { keys }: DashboardSource,
+  signal: AbortSignal,
+): Promise<Response> {
+  if (keys === undefined) return text(404, "no such page");
+  const [, name, what] = KEY_CHANGE.exec(path) as unknown as [string, string, "test" | "remove" | undefined];
+  const said = (value: unknown) => text(200, JSON.stringify(value), "application/json");
+  try {
+    if (what === "test") return said(await keys.test(name));
+    if (what === "remove") {
+      await keys.remove(name);
+      return said({});
+    }
+    let key: unknown;
+    try {
+      ({ key } = Object(JSON.parse(body)) as { key?: unknown });
+    } catch {
+      // Said as one that isn't there: the parser's words may have a part of it.
+    }
+    const wrong = keyProblem(key);
+    if (wrong !== undefined) return text(400, wrong);
+    await keys.set(name, key as string, signal);
+    return said({});
+  } catch (error) {
+    return text(409, (error as Error).message);
+  }
+}
 
 /** Changes the machines as the page asks: JSON, or why nothing changed, in words. */
 async function changeMachines(path: string, body: string, source: DashboardSource): Promise<Response> {

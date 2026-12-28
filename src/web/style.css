@@ -1517,6 +1517,19 @@ details ul {
   background: var(--ink);
 }
 
+.b.solid[aria-disabled="true"] {
+  border-color: var(--quiet);
+  color: var(--quiet);
+  background: var(--wash);
+  cursor: default;
+}
+
+.b.red {
+  border-color: var(--fail);
+  color: #ffffff;
+  background: var(--fail);
+}
+
 .b.small {
   height: 36px;
   padding: 0 12px;
@@ -1815,16 +1828,16 @@ details ul {
   vertical-align: middle;
 }
 
-.machines .acts {
+.rows .acts {
   white-space: nowrap;
   text-align: right;
 }
 
-.machines .acts > * + * {
+.rows .acts > * + * {
   margin-left: 18px;
 }
 
-.machines .acts .b + .b {
+.rows .acts .b + .b {
   margin-left: 8px;
 }
 
@@ -1843,7 +1856,7 @@ details ul {
   background: var(--signal);
 }
 
-.machines .name {
+.rows .name {
   width: 160px;
   height: 36px;
   padding: 0 10px;
@@ -1858,7 +1871,7 @@ details ul {
   box-shadow: inset 0 -4px 0 var(--signal);
 }
 
-.machines .name.wide {
+.rows .name.wide {
   width: min(420px, 100%);
 }
 
@@ -1866,12 +1879,12 @@ details ul {
   color: var(--quiet);
 }
 
-.machines .ask td {
+.rows .ask td {
   padding: 0 16px;
   background: var(--wash);
 }
 
-.machines .ask div {
+.rows .ask div {
   display: flex;
   flex-wrap: wrap;
   gap: 10px 24px;
@@ -1880,8 +1893,69 @@ details ul {
   padding: 12px 0;
 }
 
-.machines .ask .b + .b {
+.rows .ask .b + .b {
   margin-left: 8px;
+}
+
+/* A cloud's API key, under its row. Its letters are never shown, though its field is no password's: a browser would offer to
+   keep that. */
+.choose label[for="cloud-key"] {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.choose .do.key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: none;
+  margin-top: 0;
+}
+
+.rows .key .b + .b {
+  margin-left: 0;
+}
+
+.rows .name.secret {
+  width: min(400px, 100%);
+  height: 44px;
+  font:
+    500 16px "Overpass Mono",
+    ui-monospace,
+    monospace;
+  -webkit-text-security: disc;
+}
+
+.rows .name.secret:placeholder-shown {
+  -webkit-text-security: none;
+}
+
+.rows .name.secret::placeholder {
+  color: var(--quiet);
+  opacity: 1;
+}
+
+.rows .name.secret[aria-invalid] {
+  border-color: var(--fail);
+  box-shadow: inset 0 -4px 0 var(--fail);
+}
+
+.its-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  align-items: baseline;
+}
+
+.its-key .ends {
+  font-family: "Overpass Mono", ui-monospace, monospace;
+}
+
+.choose .its-acts {
+  display: flex;
+  gap: 18px;
 }
 
 /* What a machine may run, or has: under its row, or first in the panel of the one being added. */
@@ -1904,11 +1978,11 @@ fieldset {
   font-weight: 800;
 }
 
-.machines .choose td {
+.rows .choose td {
   padding: 18px 20px;
 }
 
-.machines .choose div {
+.rows .choose div {
   display: block;
   padding: 0;
 }
@@ -2307,16 +2381,16 @@ fieldset {
   .machines td.labels.none {
     display: none;
   }
-  .machines tr.ask {
+  .rows tr.ask {
     display: block;
     padding: 0;
   }
-  .machines tr.ask td {
+  .rows tr.ask td {
     display: block;
     padding: 0 12px;
     text-align: left;
   }
-  .machines tr.choose td {
+  .rows tr.choose td {
     padding: 14px 12px;
   }
   /* A cloud too: its name and what is in use, how it is, how much it takes and where its key is. */
@@ -2346,8 +2420,14 @@ fieldset {
   .clouds td.none {
     display: none;
   }
+  .clouds td.acts {
+    text-align: left;
+  }
   .clouds td:nth-child(1) {
     grid-column: 1;
+  }
+  .clouds tr.ask td {
+    grid-column: 1 / -1;
   }
   .clouds td:nth-child(3) {
     grid-row: 1;

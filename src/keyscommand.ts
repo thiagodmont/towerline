@@ -12,7 +12,7 @@ import type { System } from "./system.ts";
  * targets. One is typed, or comes from a pipe: never an argument, which `ps` and a shell's history show.
  */
 
-const USAGE = `usage: towerline keys [--json] | keys set <${KEY_NAMES.join("|")}> | keys remove <${KEY_NAMES.join("|")}>`;
+const USAGE = `usage: towerline keys [--json] | keys set <${KEY_NAMES.join("|")}> | keys test <…> | keys remove <…>`;
 
 /** How long the agent has: it asks the provider with a key before it saves it, and its target again after. */
 const TRIES_MS = 180_000;
@@ -23,7 +23,7 @@ class Unanswered extends Error {}
 export async function keys(args: readonly string[], io: Io, sys: System): Promise<number> {
   const [what, name = "", ...rest] = args;
   const list = what === undefined || (what === "--json" && args.length === 1);
-  if (!list && (!["set", "remove"].includes(what) || !KEY_NAMES.includes(name) || rest.length > 0)) {
+  if (!list && (!["set", "test", "remove"].includes(what) || !KEY_NAMES.includes(name) || rest.length > 0)) {
     // What was typed isn't repeated: it may be the key.
     const typed = what === "set" && rest.length > 0 ? "a key is never an argument: it is asked for\n" : "";
     io.err(`${typed === "" ? "" : `towerline keys: ${typed}`}towerline keys: ${USAGE}\n`);
@@ -55,6 +55,12 @@ export async function keys(args: readonly string[], io: Io, sys: System): Promis
     if (what === "remove") {
       const its = await ask<KeyView>("POST", `/v1/keys/${name}/remove`);
       io.err(`✓ The key of ${name} is forgotten here. ${nowText(its)}\n`);
+      return EXIT.ok;
+    }
+    if (what === "test") {
+      const { why } = await ask<{ why: string | null }>("POST", `/v1/keys/${name}/test`);
+      if (why !== null) throw new Error(printable(why));
+      io.err(`✓ ${name} takes the key saved here, and a job could run there\n`);
       return EXIT.ok;
     }
     // Asked first: an agent that keeps none is known before anything is typed.

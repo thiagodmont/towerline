@@ -22,6 +22,7 @@ import type { Joining, PushedThere } from "../src/network.ts";
 import { type NeedsLabels, ticks } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import type { PushedJob } from "../src/pushed.ts";
+import type { KeysHere, KeyView } from "../src/savedkeys.ts";
 import { LOG_GONE, lsView } from "../src/views.ts";
 import { back, cloudInfo, coming, history, historyAt, info, lsAt, passed, pushed, routed } from "./fixtures/jobs.ts";
 
@@ -189,12 +190,12 @@ describe("the dashboard's server", () => {
     expect((await serve(ask("/", { host: `localhost:${PORT}` }), source(), ACCESS, PORT)).status).toBe(200);
   });
 
-  it("only reads, but for its settings, its machines and a job run again", async () => {
+  it("only reads, but for its settings, its machines, its keys and a job run again", async () => {
     const res = await serve(ask("/api/runs", { method: "POST" }), source(), ACCESS, PORT);
     expect(res.status).toBe(405);
     expect(res.headers.get("allow")).toBe("GET");
-    // A change to the machines, or a job run again, is never a page, nor a GET that a link could make.
-    for (const path of ["/api/machines/add", "/api/runs/jmxm7f00000000000/again"]) {
+    // A change to the machines, a key, or a job run again, is never a page, nor a GET that a link could make.
+    for (const path of ["/api/machines/add", "/api/keys/boat", "/api/runs/jmxm7f00000000000/again"]) {
       for (const method of ["GET", "PUT"]) {
         const change = await serve(ask(path, { method }), source(), ACCESS, PORT);
         expect([change.status, change.headers.get("allow")]).toEqual([405, "POST"]);
@@ -254,6 +255,109 @@ describe("the dashboard's server", () => {
       const page = await (await serve(ask("/api/settings"), settings(), ACCESS, PORT)).text();
       expect(page).toContain("a setting Towerline doesn&#39;t know: <code>slot</code>");
       expect(page).not.toContain("<form");
+    });
+  });
+
+  describe("its clouds' keys", () => {
+    const at = `http://127.0.0.1:${PORT}`;
+    const SECRET = "bk_live_0123456789abcdef7f3a";
+    let calls: unknown[][];
+    let wrong: string | undefined;
+    const saved: KeyView = {
+      name: "boat",
+      variable: "CI_BOAT_KEY",
+      set: false,
+      saved: { at: 1, ends: "7f3a" },
+      on: true,
+    };
+    const keys = (): KeysHere => {
+      const says = async <T>(value: T, ...call: unknown[]) => {
+        calls.push(call);
+        if (wrong !== undefined) throw new Error(wrong);
+        return value;
+      };
+      return {
+        view: () => ({ schema: 1, kept: "file", keys: [saved] }),
+        set: (name, key, signal) => says(saved, "set", name, key, signal?.aborted),
+        test: (name) => says({ why: null }, "test", name),
+        remove: (name) => says(saved, "remove", name),
+      };
+    };
+    const post = async (
+      path: string,
+      body = "",
+      init: Parameters<typeof ask>[1] = {},
+      its = { ...source(), keys: keys() },
+    ) => {
+      const asked = ask(`/api/keys/${path}`, { method: "POST", body, headers: { origin: at }, ...init });
+      const res = await serve(asked, its, ACCESS, PORT);
+      const said = await res.text();
+      expect(said).not.toContain(SECRET);
+      return [res.status, said] as const;
+    };
+    beforeEach(() => {
+      calls = [];
+      wrong = undefined;
+    });
+
+    it("are changed with its key, from its own page alone", async () => {
+      const body = JSON.stringify({ key: SECRET });
+      for (const path of ["boat", "boat/test", "boat/remove"]) {
+        expect((await post(path, body, { key: null }))[0]).toBe(401);
+        for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"])
+          expect((await post(path, body, { headers: { origin } }))[0]).toBe(403);
+        expect((await post(path, body, { headers: {} }))[0]).toBe(403);
+        expect((await post(path, body, { host: "evil.example" }))[0]).toBe(403);
+        // One whose agent keeps none.
+        expect((await post(path, body, {}, source() as never))[0]).toBe(404);
+      }
+      // GitHub's isn't one, nor any other name.
+      for (const path of ["github", "boat/set", "__proto__", "Boat", "boat/"])
+        expect((await post(path, body))[0]).toBe(405);
+      expect(calls).toEqual([]);
+    });
+
+    it("are saved, tried and removed, and say why not, with nothing of one in any answer", async () => {
+      expect(await post("boat", JSON.stringify({ key: SECRET }))).toEqual([200, "{}"]);
+      expect(await post("boat/test")).toEqual([200, '{"why":null}']);
+      expect(await post("boat/remove")).toEqual([200, "{}"]);
+      // For as long as the page that asked is there.
+      expect(calls).toEqual([
+        ["set", "boat", SECRET, false],
+        ["test", "boat"],
+        ["remove", "boat"],
+      ]);
+      wrong = "Boat refused this key";
+      for (const path of ["boat", "boat/test", "boat/remove"])
+        expect(await post(path, JSON.stringify({ key: SECRET }))).toEqual([409, "Boat refused this key"]);
+      calls = [];
+      // What isn't a key is asked of no one, and never repeated: not by a parser either.
+      for (const body of ["", "null", "[]", `{"key": "${SECRET}`, SECRET, JSON.stringify({ key: 7 })])
+        expect(await post("boat", body)).toEqual([400, "the key is a text"]);
+      const [status, why] = await post("boat", JSON.stringify({ key: `${SECRET} x` }));
+      expect([status, why]).toEqual([
+        400,
+        "that isn't a key: one has no space, and only plain letters, digits and signs",
+      ]);
+      expect(calls).toEqual([]);
+    });
+
+    it("are edited under their cloud, where the agent keeps them", async () => {
+      const settings = { targets: { value: ["boat"], set: true, running: null }, targetsOver: null };
+      const its = {
+        ...source(),
+        settings: () => ({ config: settings, targets: [{ name: "boat" }], network: {} }) as never,
+      };
+      const page = async (query: string, of: DashboardSource = { ...its, keys: keys() }) =>
+        (await serve(ask(`/api/router?${query}`), of, ACCESS, PORT)).text();
+      expect(await page("cloud=boat")).toContain('<form data-part="clouds" data-cloud="boat" data-from="boat  1">');
+      expect(await page("cloud=boat&key=replace")).toContain('<input id="cloud-key" name="key"');
+      expect(await page("cloud=boat&key=remove")).toContain("Remove the Boat key that ends in 7f3a?");
+      for (const query of ["", "cloud=github", "cloud=nobody", "key=remove"])
+        expect(await page(query)).toContain('<div data-part="clouds">');
+      expect(await page("")).toContain('href="#/router?cloud=boat" aria-label="Edit Boat">Edit</a>');
+      expect(await page("cloud=boat", its)).not.toContain("Edit");
+      expect(calls).toEqual([]);
     });
   });
 

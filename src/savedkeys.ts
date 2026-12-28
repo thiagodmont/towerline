@@ -82,6 +82,11 @@ export class SavedKeys {
     }
   }
 
+  /** Where they are kept. */
+  get kept(): KeysView["kept"] {
+    return this.#vault === undefined ? "file" : "keychain";
+  }
+
   /** What there is to tell of the key saved for a provider; nothing when none is. */
   saved(name: string): SavedKey | undefined {
     const its = this.#broken === undefined ? this.#entries.get(name) : { at: null, why: this.#broken };
@@ -191,6 +196,8 @@ export const KEY_NAMES: readonly string[] = Object.freeze(Object.keys(KEY_VARS))
 /** A key's length at most: the Keychain's program reads a command of 4096 letters, and it is twice as long there. */
 const KEY_MOST = 1024;
 
+export const noneSaved = (name: string): string => `no key is saved here for \`${name}\``;
+
 /** Why this can't be a key, or nothing when it may be one. It is never repeated. */
 export function keyProblem(key: unknown): string | undefined {
   if (typeof key !== "string" || key === "") return "the key is a text";
@@ -217,7 +224,20 @@ export interface KeyView {
 
 export interface KeysView {
   schema: 1;
+  /** Where one is kept that is saved here: the Mac's Keychain, or a file that only its user can read. */
+  kept: "keychain" | "file";
   keys: KeyView[];
+}
+
+/** The providers' keys as the agent changes them (`/v1/keys`, the dashboard): what is changed counts at once. */
+export interface KeysHere {
+  view(): KeysView;
+  /** Each throws when it can't, with nothing changed. */
+  /** With `signal`, only for as long as whoever asked is there. */
+  set(name: string, key: string, signal?: AbortSignal): Promise<KeyView>;
+  /** Why no job could run now with the one saved, as its provider says; or null when one could. */
+  test(name: string): Promise<{ why: string | null }>;
+  remove(name: string): Promise<KeyView>;
 }
 
 /** What the agent does with the keys saved here: tries one before it is saved, and one change at a time. */
@@ -243,6 +263,10 @@ export class Keys {
     this.#tries = tries;
   }
 
+  get kept(): KeysView["kept"] {
+    return this.#saved.kept;
+  }
+
   /** Each provider's key, with nothing of its target yet. */
   view(): Omit<KeyView, "on" | "unavailable">[] {
     return KEY_NAMES.map((name) => {
@@ -257,11 +281,35 @@ export class Keys {
    */
   set(name: string, key: string, signal?: AbortSignal): Promise<void> {
     return this.#inTurn(async () => {
-      const why = await this.#tries(name, key);
-      if (why !== undefined) throw new Error(unsaid(why, key));
+      const why = await this.#asks(name, key);
+      if (why !== undefined) throw new Error(why);
       if (signal?.aborted) throw new Error("nobody waits for it any more");
       await this.#saved.save(name, key);
     });
+  }
+
+  /** Why no job could run now with the one saved here; nothing when one could. Throws when none is saved. */
+  test(name: string): Promise<string | undefined> {
+    return this.#inTurn(async () => {
+      const its = this.#saved.of(name, this.#given(name));
+      if (its.saved === undefined) throw new Error(noneSaved(name));
+      const why = await its.look?.();
+      if (why !== undefined) return why;
+      // The file is read again when it couldn't be, and may have none for it: the variable's isn't one that is saved here.
+      if (its.saved === undefined) throw new Error(noneSaved(name));
+      const key = its.value as string;
+      return this.#asks(name, key);
+    });
+  }
+
+  /** Why no job could run with a key now, in words that never have it: neither what its provider says, nor what fails. */
+  async #asks(name: string, key: string): Promise<string | undefined> {
+    try {
+      const why = await this.#tries(name, key);
+      return why === undefined ? undefined : unsaid(why, key);
+    } catch (error) {
+      throw new Error(unsaid((error as Error).message, key));
+    }
   }
 
   /** Forgets one: whether there was one. What `may` throws then, once it is its turn, keeps it. */

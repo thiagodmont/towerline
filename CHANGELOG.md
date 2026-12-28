@@ -12,7 +12,8 @@ Each release's notes are its section here; the release workflow publishes them.
 - **Towerline keeps your clouds' API keys.** `towerline keys set instabox` (or `boat`, `celesto`) asks for the key without showing it, tries
   it with the provider, and saves it only when a job could run with it: in your Keychain on a Mac, else in a file only your user
   can read. The agent uses it at once, with no restart, also when a service starts it. `towerline keys` says where each key is and
-  shows its last 4 characters, never more, and `keys remove` forgets one. A saved key comes before the variable (`CI_INSTABOX_KEY`…) and the
+  shows its last 4 characters, never more, `keys test` tries one again, and `keys remove` forgets it. The dashboard does the same: **Edit** beside a
+  cloud on its Router page has a field to paste the key in, and the page keeps nothing of it. A saved key comes before the variable (`CI_INSTABOX_KEY`…) and the
   CLI's own sign-in, which both work as before. [API keys](https://towerline.dev/docs/targets/keys)
 
 ## 0.32.1
