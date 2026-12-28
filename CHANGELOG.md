@@ -32,6 +32,11 @@ Each release's notes are its section here; the release workflow publishes them.
   for each cloud's key, tries each as you save it, says what will be made and what it costs, and makes it. Later the same page lists
   its keys by their last 4 characters, puts another in the place of one, brings the standby up to date and removes it. The browser keeps no key.
   [On the dashboard](https://towerline.dev/docs/guides/standby#on-the-dashboard)
+- **Your other machines work while your computer sleeps.** `towerline config set standby on`, on a phone, a Mac mini or a Linux box that runs
+  jobs for your computer, has it take them from your standby too, while your computer is away. It gets no code and no command from
+  there: it fetches the commit from GitHub itself and runs what that commit's settings say. Off by default. Run
+  `towerline router add cloudflare` again after the upgrade.
+  [On your other machines too](https://towerline.dev/docs/guides/standby#on-your-other-machines-too)
 - **You see which keys your standby has on Cloudflare**, by the last 4 characters of each: `towerline router keys`, and `router keys remove boat`
   deletes one there. For one that is set up already, run `towerline router add cloudflare` again first. The end of a key is known once you
   give it again.

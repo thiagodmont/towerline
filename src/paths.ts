@@ -72,6 +72,8 @@ export interface Paths {
   machines: string;
   /** The folders of the jobs a runner runs for its router, one each, for as long as it runs. */
   runs: string;
+  /** The same for its router's standby: jobs of its own, whose ids are that one's. */
+  standbyRuns: string;
   /** The jobs that run in a container, a folder each, and the images downloaded for them (`contain`). */
   containers: string;
   /** Towerline's program for Linux, on a Mac: what a job's container runs. */
@@ -127,6 +129,7 @@ export function paths(dir: string): Paths {
     certificate: join(dir, "certificate.pem"),
     machines: join(dir, "machines.json"),
     runs: join(dir, "runs"),
+    standbyRuns: join(dir, "standby-runs"),
     containers: join(dir, "containers"),
     linux: join(dir, "linux"),
     upgrades: join(dir, "upgrades"),

@@ -132,9 +132,10 @@ own in it. The router is the one who asks, or one of its machines (docs/plan/sta
   it as it is (docs/plan/commits.md › A run whose process is gone), also after the container was started again, and its
   router finishes it. Meanwhile its statuses say what they did, `towerline wait` keeps waiting, and `ls` has its jobs among
   those to come, for that machine. A newer push that has its jobs ends it.
-- **The user's other machines wait too.** They connect to the computer that is their router, and not to the standby.
+- **The user's other machines wait too**, but for those whose user has them ask the standby (docs/plan/standby-machines.md). The
+  others connect to the computer that is their router alone.
 - **`local` is the router's machine there**, and `machine` the others of the router: known by what the router said of each
-  (its system, processor, slots, labels, whether it makes containers), and never there. So each job is placed as the router
+  (its system, processor, slots, labels, whether it makes containers), and there only while it asks. So each job is placed as the router
   would place it, whatever the container is, and the router finds the same targets on a job that it gets back. What makes
   an agent a standby is `standby.json` in its folder, which says whom it stands in for.
 - GitHub is the one code host it can read, over https with a token. A repository elsewhere is said, and not watched, and so is

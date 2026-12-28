@@ -57,7 +57,7 @@ export interface UnfinishedOptions {
   mostMs?: number;
   /**
    * The user's machines that a job waits for, none of them there: on a standby alone. It leaves the runs that rest (`RunNow`)
-   * as they are, for its router.
+   * as they are, for its router, until one of these machines is there.
    */
   away?: (job: Job) => readonly string[] | undefined;
 }
@@ -89,12 +89,12 @@ export class Unfinished {
     for (const id of ids) {
       // The process this agent started for it ended too, or isn't its own any more: it is looked at again.
       this.#started.delete(id);
+      // It could be started: were it not to be the next time, that is another failure.
+      this.#failed.delete(id);
       for (const run of this.#o.store.openRuns(id)) {
         this.#runs.set(id, run);
         if (!later) continue;
         this.#later.set(id, (this.#o.now ?? Date.now)() + AGAIN_MS);
-        // It could be started: were it not to be the next time, that is another failure.
-        this.#failed.delete(id);
         this.#o.say(`${at(run)}: its run ended before it was over: it is gone on with in ${AGAIN_MS / 1000} s`);
       }
     }
@@ -187,8 +187,13 @@ export class Unfinished {
     if (left.some((name) => newer.some((other) => isOf(other, name) || isOf(name, other)))) {
       return over("a newer run has its jobs");
     }
-    // It has nothing to do here, and says so: were it started again, it would only end again.
-    if (run.rests && this.#o.away !== undefined) return;
+    // It has nothing to do here, and says so: were it started again, it would only end again. Until one of those that it waits for
+    // is there: a machine that asks a standby for jobs too.
+    if (run.rests && this.#o.away !== undefined && this.#waits(jobs)) {
+      // What failed before that is no part of what is tried once one is there.
+      this.#failed.delete(id);
+      return;
+    }
     const { mostMs = MOST_MS } = this.#o;
     if (now - (run.how.back ?? run.beganAt) > mostMs) return over("it began more than a day ago");
     this.#started.add(id);
@@ -204,8 +209,8 @@ export class Unfinished {
         if (isOver) return over(err);
         // It says its own end, once an agent heard of it: not over, and not there, it never began.
         if (coming.has(id) || !store.isOpen(id)) return this.#forget(id);
-        // It went on, and ended for now: it is looked at as such from here on (`add`).
-        if (this.#o.away !== undefined && store.openRuns(id)[0]?.rests) return;
+        // It went on, and ended for now: it is looked at as such from here on (`add`). One that never went on rests as before.
+        if (this.#o.away !== undefined && !this.#started.has(id) && store.openRuns(id)[0]?.rests) return;
         const why = lastLine(err) || `it ended with ${code}`;
         const since = failed?.since ?? now;
         const next = (this.#o.now ?? Date.now)() + AGAIN_MS;
@@ -221,6 +226,11 @@ export class Unfinished {
       })
       // The agent stopped meanwhile: the next one looks at it again.
       .catch(() => {});
+  }
+
+  /** Whether each job that a run waits for machines with waits for them still. */
+  #waits(jobs: readonly Job[]): boolean {
+    return lastOf(jobs).every((job) => job.cut !== true || this.#o.away?.(job) !== undefined);
   }
 
   #forget(id: string): void {

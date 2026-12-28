@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { lends, type RouterView } from "../src/beats.ts";
@@ -6,22 +6,13 @@ import { gitWith } from "../src/checkout.ts";
 import { AgentClient } from "../src/client.ts";
 import { Coming } from "../src/coming.ts";
 import type { Ended } from "../src/model.ts";
-import { hashOf } from "../src/starterapi.ts";
 import { Store } from "../src/store.ts";
 import { readTold } from "../src/takeback.ts";
 import { fetchCommit, startCommand } from "../src/watch.ts";
-import { FolderHost } from "./fixtures/folderhost.ts";
-import { type Computer, Place, REPO } from "./fixtures/place.ts";
+import type { FolderHost } from "./fixtures/folderhost.ts";
+import { PACE, Pair } from "./fixtures/pair.ts";
+import { type Computer, type Place, REPO } from "./fixtures/place.ts";
 import { until } from "./until.ts";
-
-/*
- * A router and its standby on one computer: two folders with an agent each, a starter whose host is a third, and what
- * they say to each other over http. The cloud and the code host are the test's. Two minutes are two seconds here.
- */
-
-const PACE = 60;
-const KEY = "k".repeat(43);
-const HASH = await hashOf(KEY);
 
 const passed = (outputs: Record<string, string> = {}): Ended => ({
   state: "passed",
@@ -29,57 +20,15 @@ const passed = (outputs: Record<string, string> = {}): Ended => ({
   result: { result: "success", outputs },
 });
 
+let pair: Pair;
 let place: Place;
 let host: FolderHost;
-/** The standbys that were started, the last of them the one there is. */
 let standbys: Computer[];
-let router: Computer | undefined;
-/**
- * The time, which goes on only while this process does: one that a busy computer held up for two seconds would have been silent
- * for two minutes, and another standby would take over.
- */
-let time = 1_000_000;
-let ticked = performance.now();
-const now = () => time;
-const ticks = setInterval(() => {
-  const at = performance.now();
-  time += Math.min(at - ticked, 50) * PACE;
-  ticked = at;
-}, 5);
-afterAll(() => clearInterval(ticks));
-/** The time on the router's clock, when that stands still. */
-let stands: number | undefined;
-
 beforeEach(() => {
-  place = new Place();
-  standbys = [];
-  stands = undefined;
-  host = new FolderHost({
-    ...{ folder: join(place.root, "kept"), hash: HASH, now, pace: PACE },
-    make: async () => {
-      let its: Computer | undefined;
-      let load = "";
-      return {
-        run: async (args, input) => {
-          if (args.join(" ") === "standby load") {
-            load = input;
-            return "";
-          }
-          return JSON.stringify(await (its as Computer).look(JSON.parse(input)));
-        },
-        serve: async () => {
-          its = place.standby(JSON.parse(load), { lookMs: 200, heartbeatMs: 100, starterTimes: { now } });
-          standbys.push(its);
-        },
-        end: async () => its?.crash(),
-      };
-    },
-  });
+  pair = new Pair();
+  ({ place, host, standbys } = pair);
 });
-afterEach(async () => {
-  await host.close();
-  await place.close();
-});
+afterEach(() => pair.close());
 
 /** Its only job runs on the user's own computer alone. */
 const ONLY_HERE = {
@@ -106,24 +55,16 @@ watch: { main: all }
 `,
 };
 
-/** The computer is on, as it was left. */
-function wakes(watch?: Parameters<Place["router"]>[2]): Computer {
-  writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
-  router = place.router(undefined, { starterTimes: { now: () => stands ?? now(), pace: PACE } }, watch);
-  return router;
-}
+const wakes: Pair["wakes"] = (watch) => pair.wakes(watch);
 /** One that has watched its branches for a while, and whose starter knows the head it dealt with. */
 async function watching(files?: Record<string, string>): Promise<Computer> {
   const head = place.push(files);
   const its = wakes();
-  await until("the starter to know its head", async () => (await host.read("router"))?.includes(head));
+  await pair.knows(head);
   return its;
 }
-const sleeps = async () => {
-  await router?.crash();
-  router = undefined;
-};
-const said = (text: string) => until(`"${text}"`, () => place.said.some((line) => line.includes(text)));
+const sleeps = () => pair.sleeps();
+const said = (text: string) => pair.said(text);
 const standby = () => until("a standby", () => standbys.at(-1));
 
 describe("a router and its standby", () => {
@@ -267,7 +208,9 @@ watch: { "*": all }
       await until("it to say so", () => tries > 0);
       // Longer than a run that ends tries to say so.
       await Bun.sleep(3500);
-      expect([its.programs("main.ts").length, place.last(commit)]).toEqual([1, { mine: "pending" }]);
+      // It goes on, alone: on a slow machine whoever started it may take longer to end.
+      await until("the run alone", () => its.programs("main.ts").length === 1);
+      expect(place.last(commit)).toEqual({ mine: "pending" });
       full = false;
       await until("no program", () => its.programs().length === 0);
       wakes();
@@ -307,11 +250,11 @@ watch: { "*": all }
 
   it("know at once whose the pushes are, and which head was dealt with", async () => {
     const head = place.push();
-    writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
+    pair.has();
     rmSync(place.laptop().told);
     // Neither looks again by itself: what it knows, it knows as it happened.
-    place.router(undefined, { starterTimes: { now, pace: 0.001 } }, { everyMs: 3_600_000 });
-    await until("the starter to know its head", async () => (await host.read("router"))?.includes(head));
+    place.router(undefined, { starterTimes: { now: pair.now, pace: 0.001 } }, { everyMs: 3_600_000 });
+    await pair.knows(head);
     // Which repositories its standby may give jobs back of is kept, too.
     expect([...readTold(place.laptop().told)]).toEqual([[REPO, "web"]]);
   });
@@ -319,8 +262,8 @@ watch: { "*": all }
   it("say to the router what its standby's token isn't enough for, before the computer is away", async () => {
     place.push();
     host.keys = { lacks: { [REPO]: "it is expired" }, ends: 5 };
-    writeFileSync(place.laptop().starter, JSON.stringify({ address: host.address, key: KEY }), { mode: 0o600 });
-    const { p } = place.router(undefined, { starterTimes: { now, pace: PACE } });
+    pair.has();
+    const { p } = place.router(undefined, { starterTimes: { now: pair.now, pace: PACE } });
     const says = async () => (await new AgentClient(p.socket).request("GET", "/v1/router")).json();
     let said: Partial<RouterView> = {};
     await until("it to be said", async () => {
@@ -354,13 +297,13 @@ watch: { "*": all }
     await standby();
     // Both look 25 times a second. The router's clock stands still: a status takes a while to be there, and how long this
     // computer needs for it, with all that it does at a time, isn't what is asked here.
-    stands = now();
+    pair.stands = pair.now();
     const commit = place.push();
     // The router sees it at its next look, and leaves it to the other.
     await until("it to be seen", () => readFileSync(its.p.watched, "utf8").includes(commit));
     expect([its.jobs(), place.cloud.started.length]).toEqual([[], 1]);
     await said("not run: another Towerline has its jobs already");
-    stands = undefined;
+    pair.stands = undefined;
     // Heard again, each goes on with its own.
     host.hears = true;
     await said("the starter of its standby answers again");

@@ -688,6 +688,46 @@ describe("the runs to finish", () => {
     expect(its.none).toBe(true);
   });
 
+  it("are tried again when one that rested couldn't be gone on with, once a machine of theirs is there", async () => {
+    began({ rests: true });
+    store.left(store.add(request).id);
+    let there = false;
+    const its = unfinished({ away: () => (there ? undefined : ["mac"]) });
+    answer = { code: 2, out: "", err: "towerline run: the disk is full\n" };
+    its.look();
+    expect(asked).toEqual([]);
+    there = true;
+    its.look();
+    await Bun.sleep(0);
+    clock += 30_000;
+    its.look();
+    await Bun.sleep(0);
+    expect([asked.length, its.has("r")]).toEqual([2, true]);
+    // The machine went away: the next time that it is there, there are ten minutes to try again.
+    there = false;
+    clock += 30_000;
+    its.look();
+    clock += 3600_000;
+    there = true;
+    its.look();
+    await Bun.sleep(0);
+    expect([asked.length, its.has("r"), store.isOpen("r")]).toEqual([3, true, true]);
+    clock += 30_000;
+    answer = { code: 0, out: "", err: "" };
+    its.look();
+    connected.add("r");
+    await Bun.sleep(0);
+    expect([asked.length, its.none]).toEqual([4, true]);
+    // It went on for long and rests again, and a machine is there at once: what failed before that is over too.
+    connected.delete("r");
+    clock += 20 * 60_000;
+    its.add(["r"]);
+    answer = { code: 2, out: "", err: "towerline run: the disk is full\n" };
+    its.look();
+    await Bun.sleep(0);
+    expect([asked.length, its.has("r"), store.isOpen("r")]).toEqual([5, true, true]);
+  });
+
   it("are looked at again once the process that went on with one ended for now", async () => {
     began();
     const its = unfinished({ away: () => ["mac"] });

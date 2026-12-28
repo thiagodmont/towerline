@@ -56,6 +56,12 @@ export class Refusal extends Error {
   }
 }
 
+/**
+ * An id is a folder's name here: with no capital, as Towerline's own are, since a Mac's disk takes two that differ by that alone for
+ * one folder.
+ */
+export const isJobId = (id: string): boolean => /^[a-z0-9-]{1,64}$/.test(id);
+
 /** What a worker asks its router for a job it has. */
 export interface RouterSide {
   /** Reports on a job. Throws when the router doesn't answer, or not as one would. */
@@ -93,6 +99,8 @@ export interface WorkerOptions {
   freeBytes?: (path: string) => number;
   /** Its router's name, for the jobs it gives. */
   from?: () => string;
+  /** Who gives them, in words: "the router". */
+  giver?: string;
 }
 
 /** A job it has, until the router has its end. */
@@ -129,6 +137,7 @@ export class Worker {
       limitMs: LIMIT_MS,
       graceMs: GRACE_MS,
       from: () => "its router",
+      giver: "the router",
       freeBytes: (path) => {
         const { bavail, bsize } = statfsSync(path);
         return Number(bavail) * Number(bsize);
@@ -159,8 +168,7 @@ export class Worker {
 
   /** Takes a job, once. */
   take(job: GivenJob): void {
-    // An id is a folder's name here.
-    if (this.#left || this.#runs.has(job.id) || !/^[A-Za-z0-9-]{1,64}$/.test(job.id)) return;
+    if (this.#left || this.#runs.has(job.id) || !isJobId(job.id)) return;
     const run = new Run(job, join(this.#o.runs, job.id));
     this.#runs.set(job.id, run);
     const reported = this.#report(run);
@@ -396,8 +404,15 @@ export class Worker {
 
   /** Reports on a job until the router has its end, or hasn't answered for `aloneMs`. */
   async #report(run: Run): Promise<void> {
-    const { reportMs, aloneMs, router } = this.#o;
-    let [alone, asked] = [0, Date.now()];
+    const { reportMs, aloneMs, router, giver } = this.#o;
+    let [alone, asked, vain] = [0, Date.now(), 0];
+    const giveUp = () => {
+      if (run.ended === undefined) {
+        this.#say(run, `${giver} didn't answer for ${Math.round(aloneMs / 60_000)} minutes: stopped`);
+        this.#stop(run);
+      }
+      this.#o.say(`${giver} never heard how job \`${run.job.id}\` ended: it didn't answer`);
+    };
     for (;;) {
       const { bytes, more } = this.#unsent(run);
       const { ended } = run;
@@ -408,27 +423,28 @@ export class Worker {
       };
       try {
         const answer = await router.report(run.job.id, body);
-        [alone, asked] = [0, Date.now()];
+        const { sent } = run;
         if (answer.ended) {
           if (run.ended === undefined) this.#stop(run);
           return;
         }
         run.sent = answer.received;
         if (answer.stop) this.#stop(run);
-        if (more) continue;
+        [alone, asked] = [0, Date.now()];
+        // One that takes nothing of what there is, or not how it ended, isn't told of it for good: each such answer counts as a turn
+        // in which it said nothing, and whatever it takes in between makes up for none.
+        const stuck = more ? answer.received <= sent : ended !== undefined;
+        if (stuck) vain += reportMs;
+        if (vain >= aloneMs) return giveUp();
+        // It has the next part at once, also when it only said where to go on from: an answer was lost, or it is another now.
+        if (answer.received !== sent && (more || ended !== undefined)) continue;
+        if (stuck && this.#left) return;
       } catch {
         // Counted by the tick, never by the clock alone: a machine that slept asks again before it gives up.
         const now = Date.now();
         alone += Math.min(now - asked, reportMs * 3);
         asked = now;
-        if (alone >= aloneMs) {
-          if (ended === undefined) {
-            this.#say(run, `the router didn't answer for ${Math.round(aloneMs / 60_000)} minutes: stopped`);
-            this.#stop(run);
-          }
-          this.#o.say(`the router never heard how job \`${run.job.id}\` ended: it didn't answer`);
-          return;
-        }
+        if (alone >= aloneMs) return giveUp();
         if (this.#left) return;
       }
       // Its end is told as it comes.
@@ -463,6 +479,7 @@ export class Worker {
   }
 
   async #wait(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
     const { promise, resolve } = Promise.withResolvers<void>();
     const timer = setTimeout(resolve, ms);
     signal.addEventListener("abort", () => resolve(), { once: true });

@@ -16,7 +16,7 @@ A small program in that account notices that your computer is away. Cloudflare c
 
 What it doesn't do:
 
-- **Run a job's code itself.** It only sends jobs to your clouds. One with `targets: [local]`, or with no `targets`, waits for your computer, and its status on GitHub says so. With `targets: [local, instabox]`, it runs on Instabox.
+- **Run a job's code itself.** It only sends jobs to your clouds, and since 0.33.0 to [other machines of yours](#on-your-other-machines-too) that you turn that on for. One with `targets: [local]`, or with no `targets`, waits for your computer unless one of those machines can run it, and its status on GitHub says so. With `targets: [local, instabox]`, it runs on Instabox.
 - **Take over what your computer has already.** When your pre-push hook queued a push's jobs and you close the lid, those that run on a cloud go on there. Those that still wait start once your computer is back.
 - **Make your computer catch up with every push.** You push three times to one branch while it sleeps. The jobs that waited for it then run for the last push only. The statuses of the others say that a newer run has them.
 - **Hear pull requests from forks**, or a code host other than GitHub.
@@ -159,11 +159,44 @@ It stays so until you take them back, also after a restart of your computer. Mea
 
 - What runs on your computer already goes on to its end.
 - What a pre-push hook or a terminal on your computer starts still runs there. So that the standby doesn't run the same push too, it waits 20 seconds before it starts one: the first status comes a little later than usual.
-- A job that only your own machines can run waits until you take the pushes back. So do the pushes of the projects that the standby doesn't hear. The command says which those are.
+- A job that only your own machines can run waits until you take the pushes back, but for one that [another machine of yours](#on-your-other-machines-too) runs for the standby. So do the pushes of the projects that the standby doesn't hear. The command says which those are.
 - The standby costs what it does while your computer is away.
 - When the standby can't start or doesn't work for 10 minutes, your computer takes the pushes back by itself.
 
 If the command says that the starter is from before this, run `towerline router add cloudflare` once. Enter at each key keeps the one that is there.
+
+## On your other machines too
+
+Have a phone, a Mac mini or a Linux box that [runs jobs for your computer](/docs/targets/machine), and that is on while your computer sleeps? Since 0.33.0 it can run them for the standby too, free. Turn it on there, on that machine:
+
+```sh
+towerline config set standby on
+```
+
+It is off by default. Once your computer has told that machine of its standby, which takes a minute, the machine asks the standby for jobs whenever your computer doesn't answer, or has handed its pushes over. `towerline agent status` on that machine says so:
+
+```text
+not connected to the router at https://192.168.1.10:7433: it doesn't answer
+asks its router's standby for jobs meanwhile
+```
+
+What it needs:
+
+- **The same version of Towerline as your computer**, 0.33.0 or later. A [runner can upgrade itself](/docs/targets/machine#let-a-runner-upgrade-itself).
+- **A starter that is up to date**: run `towerline router add cloudflare` once after the upgrade to 0.33.0.
+- **Its own way to a private repository.** The standby sends it no code: the machine fetches each commit from GitHub. A public repository needs nothing. For a private one, give that machine a git sign-in that can only read, such as a [fine-grained token](https://github.com/settings/personal-access-tokens/new) with **Contents** (read) for that repository. Try it there with `git ls-remote https://github.com/you/web.git`. Without it, the jobs of that repository wait for your computer.
+
+Which jobs it runs:
+
+- **Those it could run for your computer**, with the same [labels, limits](/docs/targets/machine#limit-a-machine-to-some-projects) and [pauses](/docs/targets/machine#pause-a-machine-or-use-less-of-it). A job with `targets: [here]` waits.
+- **Only what your branch has now.** It takes from the standby the name of a job and nothing else, looks up the newest commit of that watched branch on GitHub, and runs what that commit's own settings say. When the branch has moved on, the job is canceled, and the newer push has its own.
+- **A job that needs others only when each output of those is one plain word**, also one that it doesn't use: a version, a name, a path in the job's folder, some of these with commas between them, or a JSON list of such words with no space in it (`["18","20"]`). With any other text, the job waits for your computer.
+
+When your computer is back, the machine works for it again. What it runs for the standby goes on to its end first, and your computer gets it with the rest.
+
+<Callout type="warn">
+Whoever may change what runs in your Cloudflare account can then have that machine run a job of your watched branches again, at any time. They can also choose the words that jobs give each other, and say that a job passed when it failed, so that those that need it run. They can't have it run a command of their own, unless one of your scripts lets another job's output say what to run or fetch: a command, a package, a host, an image, a branch to check out. The same goes for an output inside another language's code, such as `sed` or `node -e`. An output can also be empty: `rm -rf $OUT/build` then deletes `/build`. Leave this off on a machine whose jobs do any of that, or deploy with nobody watching.
+</Callout>
 
 ## Pause it, or remove it
 

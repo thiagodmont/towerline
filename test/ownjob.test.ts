@@ -10,6 +10,7 @@ import {
   arePlain,
   bringCommit,
   isPlain,
+  type OwnWork,
   ownSide,
   parseAsked,
   recipeOf,
@@ -159,6 +160,8 @@ describe("what a standby says of a job", () => {
       [null, "an object"],
       [[], "an object"],
       [{ id: "../j1" }, "`id`"],
+      // On a Mac's disk, the folder of `j1` too.
+      [{ id: "J1" }, "`id`"],
       [{ name: "-x" }, "`name`"],
       [{ name: "ci/check\u001b[2J" }, "`name`"],
       [{ weight: 1.5 }, "`weight`"],
@@ -178,7 +181,21 @@ describe("what a standby says of a job", () => {
 
   it("is believed of what another job gave only when that is one word", () => {
     for (const text of [
-      ...["", "true", "10", "1.2.3-rc.1+b", "src/a.ts", "a,b", "é_ü", "0a3f-b", ".github/x", "a..b", "a/-x"],
+      ...[
+        "",
+        "true",
+        "10",
+        "1.2.3-rc.1+b",
+        "src/a.ts",
+        "a,b",
+        "src/a.ts,.b/c,,d",
+        ",",
+        "é_ü",
+        "0a3f-b",
+        ".github/x",
+        "a..b",
+        "a/-x",
+      ],
       ...["[]", '["a","b"]', '["a","b/c",""]', "[1,10.5,true,null]", "[[1,2],[3]]"],
     ])
       expect([text, isPlain(text)]).toEqual([text, true]);
@@ -221,6 +238,22 @@ describe("what a standby says of a job", () => {
       ],
       ...['["/etc"]', '[".."]', '["a/.."]', '["a:b"]'],
       // What begins a comment, sets a variable, or names files.
+      // One among several that a script may take apart at the commas.
+      ...[
+        "a,-x",
+        "a,+x",
+        "a,/etc",
+        "a,..",
+        "a,../b",
+        "a,.",
+        "..,a",
+        ".,a",
+        "a,b/..",
+        "a,b/../c",
+        ",-x",
+        '["a,-x"]',
+        '["a,.."]',
+      ],
       ...["prod#", "#3", '["#"]', "BASH_ENV=x", "*", "a?", "!x", "a^", "50%"],
       // A quote that isn't closed, or closes one of the script's: only a whole list has any.
       ...[
@@ -242,7 +275,7 @@ describe("what a standby says of a job", () => {
       expect([text, isPlain(text)]).toEqual([text, false]);
     // One that is long, and wrong at its end, is seen to be at once.
     const long = 64 * 1024 - 1;
-    for (const text of ["a/", "1", "[", '""', "1,", "a"].map((part) => part.repeat(long)))
+    for (const text of ["a/", "1", "[", '""', "1,", "a", ",", "a,"].map((part) => part.repeat(long)))
       expect(isPlain(`${text.slice(0, long)}$`)).toBe(false);
     expect([isPlain("a".repeat(64 * 1024)), isPlain("a".repeat(64 * 1024 + 1))]).toEqual([true, false]);
     expect([arePlain(needs()), arePlain(needs({ said: "$(evil)" })), arePlain({})]).toEqual([true, false, true]);
@@ -313,6 +346,14 @@ describe("what a machine runs for a job that a standby names", () => {
     expect(await no(needs({ shards: "[1,2]", said: '"; evil' }))).toContain(
       "what `check` gave as `said` isn't one plain word, or a list of these",
     );
+    // One that a job names twice is one all the same, and leaves no room for another.
+    const twice = CI.replace("needs: check", "needs: [check, check]");
+    expect(twice).not.toBe(CI);
+    head = commit({ ".towerline/workflows/ci.yml": twice });
+    expect((await recipe()).spec).toMatchObject({ job: "test", needs: needs() });
+    const evil = { result: "success", outputs: { x: "'; evil; '" } };
+    expect(await no({ ...needs(), evil })).toContain("isn't of those");
+    head = commit({ ".towerline/workflows/ci.yml": CI });
     // An entry that its matrix hasn't with those, and one that can't be worked out.
     expect(await no(needs({ shards: "[1]" }))).toContain("its matrix has no `ci/test (2, linux)`");
     expect(await no(needs({ shards: "x" }))).toContain("it can't be worked out from its commit");
@@ -339,7 +380,7 @@ describe("a commit that a standby names", () => {
   const told = (more: Partial<ToldRepository> = {}): ToldRepository[] => [
     { project: "web", repo: host, watch: { main: "all", "wip/*": false }, ...more },
   ];
-  const bring = async (more: Partial<AskedJob> = {}, of = told()) => {
+  const bring = async (more: Partial<AskedJob> = {}, of = told(), by?: OwnWork["by"]) => {
     const into = join(root, "into");
     mkdirSync(into, { recursive: true });
     const commits = mirrorCommits(join(root, "mirrors"), gitWith(env));
@@ -347,12 +388,18 @@ describe("a commit that a standby names", () => {
       told: of,
       git: gitWith(env),
       commits,
+      ...(by === undefined ? {} : { by }),
     });
     return Bun.spawnSync(["git", "bundle", "list-heads", join(into, "job.bundle")]).stdout.toString();
   };
 
   it("comes from its code host, as the head of a branch that its router watches", async () => {
     expect(await bring()).toContain(`${head} refs/towerline/job/j1`);
+  });
+
+  it("is read by another of its addresses where this machine reads it by that one", async () => {
+    const [repo, by] = ["git@git.example:acme/web.git", (one: string) => (one === repo ? host : one)];
+    expect(await bring({ repo }, told({ repo }), by)).toContain(`${head} refs/towerline/job/j1`);
   });
 
   it("isn't asked for anywhere else, nor for a branch that nobody watches", async () => {
@@ -403,10 +450,10 @@ describe("a commit that a standby names", () => {
       const { did, git } = hangs(from);
       const job = asked({ repo: host });
       const commits = mirrorCommits(join(root, `mirrors-${from}`), git);
-      const own = { told: () => told(), git, commits, env, here: () => phone };
+      const own = { git, commits, env, here: () => phone };
       const side = ownSide(
         async () => ({ received: 0, stop: false, ended: false }),
-        () => job,
+        () => ({ job, told: told() }),
         own,
       );
       const over = new AbortController();
@@ -444,8 +491,8 @@ describe("a machine's worker, with a standby's jobs", () => {
       said.ended ??= ended;
       return { received: at + bytes.length, stop: false, ended: ended !== undefined };
     };
+    const told = [{ project: "web", repo: host, watch: { main: "all" } }];
     const own = {
-      told: () => [{ project: "web", repo: host, watch: { main: "all" } }],
       git: async (...args: Parameters<ReturnType<typeof gitWith>>) => {
         said.asked++;
         return gitWith(env)(...args);
@@ -455,7 +502,7 @@ describe("a machine's worker, with a standby's jobs", () => {
     const worker = new Worker({
       ...{ runs: join(root, "runs"), dir: root, queue, self: [process.execPath, MAIN], slots: () => 1 },
       ...{ env: { PATH: process.env.PATH }, name: () => "phone", say: () => {}, onIdle: idle.resolve, reportMs: 10 },
-      router: ownSide(report, (id) => (id === job.id ? job : undefined), own),
+      router: ownSide(report, (id) => (id === job.id ? { job, told } : undefined), own),
       ...more,
     });
     const { name, weight, commit, branch, repo } = job;

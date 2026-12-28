@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Commits, commitInto, notACommit } from "./boxes.ts";
@@ -11,6 +11,7 @@ import {
   type JobRequest,
   NotNow,
   type Placed,
+  type Remote,
   type Started,
   type Status,
   type Target,
@@ -135,8 +136,10 @@ interface Handed {
   taken: boolean;
   /** Whether its commit was given to its runner: what is there can't be taken back. */
   sent: boolean;
-  /** The folder of its commit's bundle. */
-  folder: string;
+  /** The folder of its commit's bundle: none on a standby. */
+  folder?: string;
+  /** Another here had it before (`follow`): what is left of its log makes room for the machine's, from the start. */
+  anew?: true;
   received: number;
   stop: boolean;
   ended?: Exclude<Status, { state: "running" }>;
@@ -161,8 +164,11 @@ export interface MachineTargetOptions {
   ahead?: (job: Job) => readonly Placed[];
   commits: Commits;
   version: string;
-  /** Whether its machines are waited for, wherever they are: what each can do is what it said last (a standby's). */
-  away?: boolean;
+  /**
+   * On a standby: the machines are its router's, by whose name a job waits that this one can't give the machine there. They are
+   * waited for wherever they are, and what each can do is what it said last.
+   */
+  away?: Away;
   /** Hears that a runner has room, and that a job ended: the queue looks then, not at its next turn. */
   onRoom?: () => void;
   onEnd?: (id: string) => void;
@@ -172,7 +178,16 @@ export interface MachineTargetOptions {
   takeMs?: number;
   noTakerMs?: number;
   lostMs?: number;
+  /** How long after its last ask was answered a runner is still there (`BETWEEN_ASKS_MS`). */
+  betweenMs?: number;
   now?: () => number;
+}
+
+/** What is another matter on a standby (docs/plan/standby-machines.md). */
+export interface Away {
+  router: string;
+  /** Whether a machine that is there can be given a job from here: it has no commit of it, and takes not all that one says. */
+  gives: (name: string, job: Placed) => boolean;
 }
 
 export class MachineTarget implements Target, RunnersWork {
@@ -183,15 +198,35 @@ export class MachineTarget implements Target, RunnersWork {
   readonly liveLog = true;
   /** A job that waits keeps its turn only on the runners that could run it: the others take the next. */
   readonly severalMachines = true;
-  readonly #options: Required<Pick<MachineTargetOptions, "takeMs" | "noTakerMs" | "lostMs" | "now">> &
+  readonly #options: Required<Pick<MachineTargetOptions, "takeMs" | "noTakerMs" | "lostMs" | "betweenMs" | "now">> &
     MachineTargetOptions;
   readonly #handed = new Map<string, Handed>();
   readonly #asking = new Map<string, Asking>();
   /** Those waiting for a runner with room. */
   readonly #changed = new Set<() => void>();
 
+  /**
+   * On a standby alone: its container may be another in the middle of a job, and the machine goes on with it all the same. It says
+   * the log from the start again: another container has none, and what is left of it in this one makes room for that.
+   */
+  readonly follow?: (job: Job) => void;
+
   constructor(options: MachineTargetOptions) {
-    this.#options = { takeMs: TAKE_MS, noTakerMs: NO_TAKER_MS, lostMs: LOST_MS, now: Date.now, ...options };
+    const times = { takeMs: TAKE_MS, noTakerMs: NO_TAKER_MS, lostMs: LOST_MS, betweenMs: BETWEEN_ASKS_MS };
+    this.#options = { ...times, now: Date.now, ...options };
+    if (options.away !== undefined)
+      this.follow = (job) => {
+        const runner = (job.remote as Remote).id;
+        this.#handed.set(job.id, { ...this.#hands(job), runner, offered: new Set([runner]), taken: true, anew: true });
+      };
+  }
+
+  /** A job as no runner has it yet. */
+  #hands(job: Job): Handed {
+    return {
+      ...{ job, offered: new Set(), take: () => {}, taken: false, sent: false },
+      ...{ received: 0, stop: false, silent: 0, looked: this.#options.now() },
+    };
   }
 
   /** A machine that listens for no other has no such target. */
@@ -229,7 +264,7 @@ export class MachineTarget implements Target, RunnersWork {
   }
 
   #canContain(machines: readonly MachineView[]): boolean {
-    return machines.some((m) => (m.connected || this.#options.away === true) && m.containers === true);
+    return machines.some((m) => (m.connected || this.#options.away !== undefined) && m.containers === true);
   }
 
   /** The same for the jobs of one repository: of the machines that may run them alone. */
@@ -287,8 +322,16 @@ export class MachineTarget implements Target, RunnersWork {
   }
 
   awaits(job: Placed): readonly string[] {
-    const able = this.#options.machines().filter((m) => could(m, job));
-    return able.some((m) => m.connected && !m.paused) ? [] : able.map((m) => m.name);
+    const { away, machines } = this.#options;
+    const able = machines().filter((m) => could(m, job));
+    if (able.some((m) => m.connected && !m.paused && this.#gives(m, job))) return [];
+    // One that is there, and has it from its router alone.
+    const names = able.map((m) => (away !== undefined && m.connected && !m.paused ? away.router : m.name));
+    return [...new Set(names)];
+  }
+
+  #gives({ name }: MachineView, job: Placed): boolean {
+    return this.#options.away?.gives(name, job) !== false;
   }
 
   able(job: Placed): readonly string[] {
@@ -318,7 +361,7 @@ export class MachineTarget implements Target, RunnersWork {
     });
     const most = (of: Placed) =>
       there
-        .filter(({ machine, free }) => free >= weightAway(of) && could(machine, of))
+        .filter(({ machine, free }) => free >= weightAway(of) && could(machine, of) && this.#gives(machine, of))
         .reduce<(typeof there)[number] | undefined>(
           (best, one) => (best === undefined || one.free > best.free ? one : best),
           undefined,
@@ -336,33 +379,26 @@ export class MachineTarget implements Target, RunnersWork {
       const its = most(other);
       if (its !== undefined) its.free -= weightAway(other);
     }
-    for (const one of there) if (ahead.some((other) => could(one.machine, other))) one.free = 0;
+    for (const one of there)
+      if (ahead.some((other) => could(one.machine, other) && this.#gives(one.machine, other))) one.free = 0;
     return most(job)?.machine.name;
   }
 
   #isThere(asking: Asking): boolean {
-    return asking.answer !== undefined || this.#options.now() - asking.heard <= BETWEEN_ASKS_MS;
+    return asking.answer !== undefined || this.#options.now() - asking.heard <= this.#options.betweenMs;
   }
 
   /** Bundles the job's commit and gives the job to a runner: started once the runner says it has it. */
   async start(job: Job): Promise<Started> {
-    const { now, takeMs, noTakerMs, commits } = this.#options;
-    const folder = mkdtempSync(join(tmpdir(), "towerline-machine-"));
-    const handed: Handed = {
-      job,
-      offered: new Set(),
-      take: () => {},
-      taken: false,
-      sent: false,
-      folder,
-      received: 0,
-      stop: false,
-      silent: 0,
-      looked: now(),
-    };
+    const { now, takeMs, noTakerMs, commits, away } = this.#options;
+    const handed = this.#hands(job);
     this.#handed.set(job.id, handed);
     try {
-      await commitInto(commits, job, folder, this.#options);
+      // A standby has none for them: each has it from the code host.
+      if (away === undefined) {
+        handed.folder = mkdtempSync(join(tmpdir(), "towerline-machine-"));
+        await commitInto(commits, job, handed.folder, this.#options);
+      }
       const until = now() + noTakerMs;
       // Of those no runner has yet, the ones started before it only: one started after leaves it the room it counted on.
       const others = () => {
@@ -372,6 +408,8 @@ export class MachineTarget implements Target, RunnersWork {
       };
       while (!handed.taken) {
         if (this.off()) throw new Error("this machine listens for no other any more");
+        // They ask their router again once that is back, and may be gone at any time: there it waits as before.
+        if (now() >= until && away !== undefined) throw new NotNow("no machine took it");
         if (now() >= until) throw new Error("no machine with room for it took it: is one still connected?");
         // The one the queue started it for; if that one is gone, any with room rather than none.
         const runner = this.#pick(job, others(), this.#options.ahead?.(job)) ?? this.#pick(job, others());
@@ -472,8 +510,10 @@ export class MachineTarget implements Target, RunnersWork {
     const { received, job } = handed;
     // From elsewhere than where the last ended (an answer was lost): told where to go on from.
     if (at !== received) return { received, stop: handed.stop, ended: false };
-    if (job.log !== null && received < LOG_CAP && log.length > 0)
-      this.#write(job.log, log.subarray(0, LOG_CAP - received));
+    if (job.log !== null && received < LOG_CAP && log.length > 0) {
+      this.#write(job.log, log.subarray(0, LOG_CAP - received), handed.anew);
+      delete handed.anew;
+    }
     handed.received += log.length;
     if (ended !== undefined) this.#endAs(handed, ended);
     return { received: handed.received, stop: handed.stop, ended: handed.ended !== undefined };
@@ -485,6 +525,7 @@ export class MachineTarget implements Target, RunnersWork {
     // Asked again here, whatever was decided when it was offered: this is where the repository leaves the router.
     const machine = this.#options.machines().find((m) => m.name === name);
     if (!handed.sent && (machine === undefined || !mayRun(machine.projects, handed.job.repo))) return undefined;
+    if (handed.folder === undefined) return undefined;
     handed.sent = true;
     return join(handed.folder, "job.bundle");
   }
@@ -599,13 +640,13 @@ export class MachineTarget implements Target, RunnersWork {
   #drop(id: string): void {
     const handed = this.#handed.get(id);
     this.#handed.delete(id);
-    if (handed !== undefined) rmSync(handed.folder, { recursive: true, force: true });
+    if (handed !== undefined) lets(handed);
   }
 
   #endAs(handed: Handed, { state, ...end }: SaidEnd): void {
     const ended = state === undefined ? endOf(end) : { state, exitCode: end.exitCode };
     handed.ended = ended;
-    rmSync(handed.folder, { recursive: true, force: true });
+    lets(handed);
     this.#options.onEnd?.(handed.job.id);
   }
 
@@ -614,17 +655,22 @@ export class MachineTarget implements Target, RunnersWork {
     const handed = this.#handed.get(id) as Handed;
     handed.ended = { state, exitCode: null };
     if (handed.job.log !== null) this.#write(handed.job.log, `\ntowerline: ${why}: the job is ${state}\n`);
-    rmSync(handed.folder, { recursive: true, force: true });
+    lets(handed);
     if (tell) this.#options.onEnd?.(id);
   }
 
-  #write(path: string, text: string | Uint8Array): void {
+  #write(path: string, text: string | Uint8Array, anew = false): void {
     try {
-      appendFileSync(path, text, { mode: 0o600 });
+      writeFileSync(path, text, { mode: 0o600, flag: anew ? "w" : "a" });
     } catch (error) {
       this.#options.say?.(`couldn't keep a job's log: ${(error as Error).message}`);
     }
   }
+}
+
+/** Lets go of a job's bundle. */
+function lets({ folder }: Handed): void {
+  if (folder !== undefined) rmSync(folder, { recursive: true, force: true });
 }
 
 /** Whether a machine has all of a job's labels. */

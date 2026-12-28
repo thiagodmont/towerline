@@ -210,6 +210,13 @@ jobs:
     expect(matrixOf(jobOf("m/only"), scope())).toEqual([{ a: 1 }, { a: 2 }]);
     expect(matrixOf(jobOf("m/empty"), scope())).toEqual([{}]);
     expect(matrixOf(jobOf("m/excluded"), scope())).toEqual([]);
+    // One that no computer's memory would hold is said to be wrong, before it is made.
+    const m = JSON.stringify({ x: Array(1000).fill(1), y: [1] });
+    expect(matrixOf(jobOf("m/fromjson"), scope({ needs: { a: { outputs: { m } } } }))).toHaveLength(1000);
+    const more = m.replace('"y":[1]', '"y":[1,2]');
+    expect(() => matrixOf(jobOf("m/fromjson"), scope({ needs: { a: { outputs: { m: more } } } }))).toThrow(
+      "m/fromjson: its matrix has more than 1000 combinations",
+    );
     expect(matrixOf(jobOf("m/fromjson"), scope({ needs: { a: { outputs: { m: '{"x":[1,2]}' } } } }))).toEqual([
       { x: 1 },
       { x: 2 },

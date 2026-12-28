@@ -218,6 +218,11 @@ describe("towerline standby", () => {
     const { code, out } = await looks;
     expect([code, JSON.parse(out)]).toMatchObject([0, { schema: 1, quiet: true, copy: { asked: [] } }]);
     expect(await towerline("[]", "look")).toMatchObject({ code: 1, err: expect.stringContaining("a look is") });
+    // What a machine of its router's asks comes the same way.
+    expect(await towerline(JSON.stringify({ machine: "x", asked: "{}" }), "machine")).toEqual({
+      ...{ code: 1, out: "" },
+      err: 'towerline standby machine: {"error":"no machine of its router\'s asks so"}\n',
+    });
   });
 
   it("reads what it is given on its input", () => {

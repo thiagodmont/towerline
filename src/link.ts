@@ -38,6 +38,8 @@ export interface RouterFile {
   labels?: string[];
   /** What it said last of its standby, on a machine that asks that one too: what it goes by while its router is away. */
   standby?: ToldStandby;
+  /** Whether it has this machine rest, as it said last: it asks that standby for nothing either then. */
+  paused?: true;
   /** What the router said of itself as this machine joined it; nothing when Towerline 0.18.0 did. */
   router?: { name: string; version: string };
 }
@@ -353,6 +355,7 @@ export class Link {
     this.#find = options.find ?? findRouterAgain;
     this.#asksStandby = options.asksStandby ?? (() => false);
     this.#heardOf = options.router.standby?.id ?? "";
+    if (options.router.paused === true) this.#state.paused = true;
     this.#retryMs = options.retryMs ?? 1000;
     this.#ended = this.#run();
   }
@@ -363,6 +366,8 @@ export class Link {
 
   /** What this machine runs, or has room for, may have changed: an ask that says otherwise is ended, and made again. */
   changed(): void {
+    // What it knows of the standby goes as its user has it ask none, also while its router doesn't answer.
+    if (!this.#asksStandby() && this.#standsBy(undefined)) this.#kept?.(this.#router);
     if (this.#held !== undefined && this.#held.said !== this.#says()) this.#held.end.abort();
   }
 
@@ -527,7 +532,10 @@ export class Link {
       this.#router.mayPush = mayPush === true;
       const labelled = this.#labelled(labels);
       const stands = this.#standsBy(standby);
-      if (this.#told(told) || renamed || allowed || labelled || stands) this.#kept?.(this.#router);
+      const isNew = rests !== (this.#router.paused === true);
+      if (rests) this.#router.paused = true;
+      else delete this.#router.paused;
+      if (this.#told(told) || renamed || allowed || labelled || stands || isNew) this.#kept?.(this.#router);
       if (job !== undefined) this.#work.take(job);
       return undefined;
     } catch (error) {

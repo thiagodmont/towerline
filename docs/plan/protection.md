@@ -62,6 +62,9 @@ their code.
   of the repositories that it was told of, also one that its own token isn't good for. So whoever may change what runs in that
   account can have a commit there say that it passed. That is the same belief, and what a code host requires of a branch
   rests on it.
+- **What a machine of the user's runs for a standby isn't**: it works that out itself, from the head of the branch at the code host
+  (docs/plan/standby-machines.md › What the machine checks). Only how the jobs before it ended is believed there, and what they gave
+  as far as it is one plain word. A machine asks no standby until its user says so on it.
 
 Three security reviews came before the first release that has it, each by a reader with nothing but the code, who also tried
 what they found. What each found is fixed, or among what is believed above.
