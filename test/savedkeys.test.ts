@@ -256,12 +256,23 @@ describe("the keys saved here", () => {
     expect(await keys.test("boat")).toBeUndefined();
     why = "it was revoked";
     expect(await keys.test("boat")).toBe("… was revoked");
+    // Nor is it in what fails.
+    const fails = new Keys({ saved, given: () => given, tries: (_, key) => Promise.reject(new Error(`no ${key}`)) });
+    await expect(fails.test("boat")).rejects.toThrow("no …");
+    await expect(fails.set("boat", NEXT)).rejects.toThrow("no …");
     // One that can't be read is tried with no other in its place.
     vault.wrong = "it is locked";
     const again = new SavedKeys(file(), { vault });
     await again.load();
     const none = new Keys({ saved: again, given: () => given, tries: () => Promise.reject(new Error("asked")) });
     expect(await none.test("boat")).toBe("the key saved here can't be read: it is locked");
+    // A file that couldn't be read, and is gone: there is none to try, and the variable's isn't tried for it.
+    writeFileSync(file(), "[]");
+    const broken = new SavedKeys(file());
+    await broken.load();
+    rmSync(file());
+    const gone = new Keys({ saved: broken, given: () => given, tries: () => Promise.reject(new Error("asked")) });
+    await expect(gone.test("boat")).rejects.toThrow("no key is saved here for `boat`");
   });
 
   it("says that a file it can't read is wrong, repeats nothing of it, and never writes over it", async () => {
