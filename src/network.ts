@@ -1086,8 +1086,9 @@ export class Network {
 
   /**
    * Forgets every machine, and has a certificate of its own made anew: one that kept the old one, or a copy of this
-   * router's files, passes for nothing here. Says which there were, and which of them don't hear of it (`away`). Throws while one
-   * hosts this router's standby: it would go on with that by itself, and take no other certificate for its router's.
+   * router's files, passes for nothing here. Says which there were, and which of them may not have heard that they host no standby
+   * any more (`away`). Throws while one hosts this router's: it would go on with that by itself, and take no other certificate for
+   * its router's.
    */
   async removeAll(): Promise<{ removed: string[]; away: string[] }> {
     const { router } = this.#config;
@@ -1100,7 +1101,9 @@ export class Network {
         `${name} hosts this machine's standby, and would go on with it: \`towerline router remove ${on}\` first`,
       );
     }
-    const away = this.machines().flatMap(({ name, connected }) => (connected ? [] : [name]));
+    // One that went a moment ago is said to be connected still.
+    const hears = ({ name, connected }: MachineView) => connected && !this.#hosted?.mayHost(this.standbyId(name));
+    const away = this.machines().flatMap((its) => (hears(its) ? [] : [its.name]));
     // The machines first: whatever fails after, their keys open nothing.
     const names = this.#known().removeAll();
     for (const name of names) this.#work.removed(name);

@@ -168,6 +168,25 @@ describe("a machine that hosts its router's standby", () => {
     await says();
   });
 
+  it("keeps by which key each router knows this machine, also when another wants it before that one's has begun", async () => {
+    const other = await hashOf("o".repeat(43));
+    const kept: unknown[] = [];
+    // Asked for as each begins.
+    const signIns = async () => {
+      const { hash, by } = JSON.parse(readFileSync(join(folder(), "hosting.json"), "utf8"));
+      kept.push([hash, by]);
+      return { github: "token", clouds: {} };
+    };
+    const its = hosts({ signIns });
+    its.wants(hash, MINE);
+    // It looks for what may run from that folder by then.
+    await Bun.sleep(0);
+    its.wants(other, "n".repeat(43));
+    await until("the other's to begin", () => Object(kept.at(-1))[0] === other);
+    expect(kept[0]).toEqual([hash, await hashOf(MINE)]);
+    expect(kept.at(-1)).toEqual([other, await hashOf("n".repeat(43))]);
+  });
+
   it("says why it can't, and does once it can", async () => {
     const other = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("") });
     let addresses = ["127.0.0.1"];

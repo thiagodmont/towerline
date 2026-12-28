@@ -762,7 +762,7 @@ export async function machines(
       io.err(`towerline machines: ${those}. This one has a new certificate: add again those you keep\n`);
       if (away.length > 0)
         io.err(
-          `towerline machines: ${away.join(", ")} ${away.length === 1 ? "isn't" : "aren't"} connected, and can't hear of it. One that hosted a standby of this machine's before may have it still: \`towerline config unset router\` there ends that\n`,
+          `towerline machines: ${away.join(", ")} may not have heard of it. One that hosted a standby of this machine's before may have it still: \`towerline config unset router\` there ends that, with its agent running\n`,
         );
     } else io.err(`towerline machines: ${name} may connect no more\n`);
     return EXIT.ok;

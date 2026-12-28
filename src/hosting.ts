@@ -302,10 +302,11 @@ export class Hosting {
     // Why another one's couldn't begin is nothing of this one's.
     const isOther = hash !== this.#hash;
     if (isOther) this.#why = undefined;
-    [this.#hash, this.#by] = [hash, hash === undefined ? "" : hashOf(key)];
+    const by = hash === undefined ? "" : hashOf(key);
+    [this.#hash, this.#by] = [hash, by];
     this.#tries = true;
     this.#doing = this.#doing
-      .then(() => this.#changes(hash))
+      .then(() => this.#changes(hash, by))
       .catch((error) => {
         if (hash === this.#hash) this.#cant(error);
       });
@@ -313,7 +314,7 @@ export class Hosting {
     if (isOther) this.#o.changed?.();
   }
 
-  async #changes(hash: string | undefined): Promise<void> {
+  async #changes(hash: string | undefined, by: string): Promise<void> {
     // Another is to be tried after this one.
     if (hash !== this.#hash) return;
     await this.#ends();
@@ -329,7 +330,7 @@ export class Hosting {
       return;
     }
     mkdirSync(folder, { recursive: true, mode: 0o700 });
-    const kept: Kept = { schema: 1, hash, by: this.#by, sent: crypto.randomUUID() };
+    const kept: Kept = { schema: 1, hash, by, sent: crypto.randomUUID() };
     keep(folder, kept);
     this.#begins(kept);
   }

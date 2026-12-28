@@ -965,12 +965,12 @@ describe("every machine removed at once", () => {
     await until("it to connect", async () => (await list("mac")).machines[1]?.connected);
     const unused = await added("nas");
     const before = readFileSync(paths(home("mac")).certificate, "utf8");
-    // One that isn't there now can't hear of it, and is said.
+    // One that isn't there now doesn't hear of it, and is said.
     await joinWith(await added("tablet"));
     const { code, err } = await towerline("mac", "machines", "remove", "--all");
     expect({ code, err }).toEqual({
       code: 0,
-      err: "towerline machines: phone, tablet may connect no more. This one has a new certificate: add again those you keep\ntowerline machines: tablet isn't connected, and can't hear of it. One that hosted a standby of this machine's before may have it still: `towerline config unset router` there ends that\n",
+      err: "towerline machines: phone, tablet may connect no more. This one has a new certificate: add again those you keep\ntowerline machines: tablet may not have heard of it. One that hosted a standby of this machine's before may have it still: `towerline config unset router` there ends that, with its agent running\n",
     });
     expect((await list("mac")).machines).toHaveLength(1);
     expect(readFileSync(paths(home("mac")).certificate, "utf8")).not.toBe(before);
@@ -1361,7 +1361,9 @@ describe("a machine that may host its router's standby", () => {
       );
       expect([network.machines().length, existsSync(p.host)]).toEqual([1, true]);
       network.host("pixel", false);
-      expect(await network.removeAll()).toMatchObject({ removed: ["pixel"] });
+      // Heard a moment ago, but nothing since: it may have it still.
+      expect(network.machines()[0]?.connected).toBe(true);
+      expect(await network.removeAll()).toEqual({ removed: ["pixel"], away: ["pixel"] });
     } finally {
       await network.stop();
     }
