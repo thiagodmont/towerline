@@ -216,6 +216,11 @@ describe("whose a push is", () => {
       its.router.wakes();
       await its.time.pass(1000);
       expect(its.router.last?.yours).toBe(true);
+      const here = its.push();
+      await its.time.pass(2 * MINUTE);
+      expect(its.taken.at(-1)).toEqual(["router", here]);
+      // One that can't be asked may take the same (`Answer.shared`).
+      if (!("run" in failing)) expect(its.both).toEqual([]);
     }
   });
 
@@ -525,9 +530,12 @@ describe("what the router says that it holds", () => {
   it("is nothing while a standby may take pushes that isn't heard any more", async () => {
     const its = await world();
     its.router.sleeps();
+    const there = its.push();
     await its.time.pass(10 * MINUTE);
+    its.outside.start(there, "standby", 60 * MINUTE);
     its.router.wakes();
-    await its.time.pass(40_000);
+    await its.time.pass(3 * MINUTE);
+    expect([its.host.container?.takes, its.router.last?.yours]).toEqual([false, true]);
     its.router.sleeps();
     // It takes no more, then does again, which no one hears; and then it can't be asked nor stopped.
     await its.time.pass(SILENT_MS - 15_000);
