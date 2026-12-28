@@ -910,6 +910,20 @@ describe("the Router page", () => {
     ...{ router: { ...routed, standby: { ...(routed.standby as Its), ...more }, ...router }, pauses: true, ...asked },
   });
 
+  /** What is done with the standby from the page, or was: what has it rest, and what doesn't. */
+  const does = (part: "changing" | "cloudflare", what: string, ended: object | null = null) => {
+    const work = { what, on: null, cloud: null, since: now, lines: [], ended };
+    return (part === "changing"
+      ? { changing: work }
+      : { cloudflare: { made: null, work, said: [] } }) as unknown as Asked;
+  };
+  const resting = [does("changing", "use"), does("changing", "remove"), does("cloudflare", "remove")];
+  const over = { ok: false, why: null, at: now };
+  const working = [
+    ...[does("changing", "add"), does("changing", "use", over), does("changing", "remove", over)],
+    ...[does("cloudflare", "update"), does("cloudflare", "replace"), does("cloudflare", "remove", over)],
+  ];
+
   it("is told by its parts, the same whatever they say, so each is put in place alone", () => {
     const parts = (text: string) => [...text.matchAll(/data-part="([a-z]+)"/g)].map(([, name]) => name);
     const all = ["counts", "map", "who", "standby", "list", "clouds"];
@@ -1109,16 +1123,13 @@ describe("the Router page", () => {
     expect(who([mac], standby({ paused: true }, {}, { pauses: false }))[2]).toBe(
       "Cloudflare is paused: it takes over no more.",
     );
-    // Nor while it is removed or changed over, for which it rests: going on would end that.
-    const what = { what: "remove", on: null, since: now, lines: [] };
-    for (const ended of [null, { ok: false, why: null, at: now }]) {
-      const work = { ...what, ended };
-      for (const its of [{ changing: work }, { cloudflare: { made: null, work, said: [] } }]) {
-        const text = page([mac], standby({ paused: true }, {}, its as unknown as Asked));
-        expect(text.includes('data-machines="standby"')).toBe(ended !== null);
-        expect(text.includes("<p>Cloudflare is paused: it takes over no more.</p>")).toBe(ended === null);
-      }
-    }
+    // Nor while it rests to be removed or changed over from here: going on would end that.
+    const text = (its: Asked) => page([mac], standby({ paused: true }, {}, its));
+    for (const its of resting)
+      expect(text(its)).toMatch(
+        /^(?!.*data-machines="standby").*<p>Cloudflare is paused: it takes over no more\.<\/p>/s,
+      );
+    for (const its of working) expect(text(its)).toContain('<input type="checkbox" data-machines="standby">');
     for (const none of [{}, { router: { ...routed, standby: null } }])
       expect(who([mac], none).slice(2)).toEqual([
         ...["Nothing takes over while it is away: jobs wait for it. In a terminal,", "towerline router add cloudflare"],
@@ -1264,10 +1275,14 @@ describe("the Router page", () => {
     expect(section({ machine: "phone" }, {}, { change: "pause-standby" })).toContain(
       "It stays set up, until you resume it.",
     );
-    // Not while it is removed or changed over: it rests for that, and going on would end it.
-    const changing = { what: "use", on: "phone", since: now, lines: [], ended: null } as unknown as never;
-    for (const paused of [true, false])
-      expect(section({ paused }, {}, { changing, change: "pause-standby" })).not.toMatch(/Pause…|Resume|pause-standby/);
+    // Not while it rests to be removed or changed over, as going on would end that; beside other work, it can be.
+    const says = (paused: boolean, its: Asked) => section({ paused }, {}, { ...its, change: "pause-standby" });
+    for (const its of resting)
+      for (const paused of [true, false]) expect(says(paused, its)).not.toMatch(/Pause…|Resume|pause-standby/);
+    for (const its of working)
+      expect([says(true, its), says(false, its)]).toEqual([
+        ...[expect.stringContaining(resume), expect.stringContaining(form)],
+      ]);
     // Paused already, or a machine's own question, also once that one is gone: nothing is asked of it.
     expect(section({}, {}, { change: "pause" })).not.toContain(form);
     expect(section({ paused: true }, {}, { change: "pause-standby" })).not.toContain(form);

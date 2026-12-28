@@ -101,7 +101,7 @@ import {
   TOKEN_SOON_MS,
   tokenText,
 } from "./views.ts";
-import { cloudsThere, routesThere, type WhoAsked, whoPart } from "./whoroutes.ts";
+import { cloudsThere, isResting, routesThere, type WhoAsked, whoPart } from "./whoroutes.ts";
 
 /*
  * The dashboard's pages, as HTML fragments the page puts in its main part (docs/plan/interfaces.md › The dashboard).
@@ -1696,7 +1696,7 @@ const PAUSE = "pause-standby";
  * is paused by nobody: who does is chosen. Nor is one that is being removed or changed over, which rests for that.
  */
 function pauseButton(router: RouterView, asked: RouterAsked, isAsked: boolean): Html | "" {
-  if (asked.pauses !== true || isAsked || !isFree(asked)) return "";
+  if (asked.pauses !== true || isAsked || isResting(asked)) return "";
   return router.standby?.paused === true
     ? html`<button type="button" class="b" data-machines="resume-standby">Resume</button>`
     : html`<a class="b" href="${route(ROUTER, { do: PAUSE })}">Pause…</a>`;
@@ -1704,7 +1704,7 @@ function pauseButton(router: RouterView, asked: RouterAsked, isAsked: boolean): 
 
 /** Whether that was pressed, and the page asks for sure. One that is paused already isn't asked about. */
 const asksToPause = (router: RouterView, asked: RouterAsked): boolean =>
-  asked.pauses === true && asked.change === PAUSE && isFree(asked) && router.standby?.paused === false;
+  asked.pauses === true && asked.change === PAUSE && !isResting(asked) && router.standby?.paused === false;
 
 /** What comes of pausing it, before it is done. */
 function pausePanel({ lent, machine }: StandbyView, on: string, name: string): Html {
