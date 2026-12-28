@@ -690,6 +690,8 @@ export function startAgent({
     let upgradeSeen: string | undefined;
     const goIfEmpty = () => {
       if (leaving === undefined || stopping || network.busy || pushes.busy || !queue.empty()) return;
+      // A standby half set up, or half deleted, would be left so, and whoever is at its page not told why.
+      if (onPage?.busy === true) return;
       // Changed again since (the watcher hasn't looked yet): not into what may not run. The next look decides.
       if (leaving.why === "upgrade" && watch !== undefined && identity(watch.program) !== upgradeSeen) return;
       stopping = true;
@@ -1104,7 +1106,8 @@ export function startAgent({
         paths: p,
         env,
         exec: realSystem().exec,
-        idle: () => !stopping && leaving === undefined && !network.busy && !pushes.busy && queue.empty(),
+        idle: () =>
+          !stopping && leaving === undefined && !network.busy && !pushes.busy && onPage?.busy !== true && queue.empty(),
         changed: () => network.changed(),
         say,
         ...how,

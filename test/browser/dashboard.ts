@@ -669,7 +669,9 @@ for (const hand of ["pointer", "keyboard"] as const) {
       const at = () => page.js<string>("document.activeElement.outerHTML");
       const off = (selector: string) =>
         page.js(`document.querySelector(${JSON.stringify(selector)}).getAttribute("aria-disabled")`);
-      const [ACCOUNT, TOKEN, INSTABOX] = ["[data-part='account']", "[data-part='token']", "[data-part='key-instabox']"];
+      const [ACCOUNT, TOKEN, INSTABOX, BOAT] = ["account", "token", "key-instabox", "key-boat"].map(
+        (part) => `[data-part='${part}']`,
+      );
       try {
         await page.sees("Nothing takes over while it is away", "[data-part='who']");
         await page.use("a[href='#/router?do=cloudflare']");
@@ -689,9 +691,8 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.fill(`${TOKEN} input`, "no token");
         await page.use(SAVE);
         await page.sees("That isn't a key: one has no space", `${TOKEN} .said.refused`);
-        let lacks = true;
         account.answers = (method, url) =>
-          lacks && method === "GET" && url.endsWith("/repos/acme/api") ? new Response("", { status: 404 }) : undefined;
+          method === "GET" && url.endsWith("/repos/acme/api") ? new Response("", { status: 404 }) : undefined;
         await page.fill(`${TOKEN} input`, token);
         expect(await page.text(`${TOKEN} .said`)).toBe("");
         await page.press("Enter");
@@ -700,9 +701,35 @@ for (const hand of ["pointer", "keyboard"] as const) {
         // What is next has the focus: the field of the first cloud's key.
         await until("the next field", async () => (await at()).includes('id="key-instabox"'));
         await nowhere();
-        lacks = false;
+        // Why it couldn't be tried again stays there, also as the page is asked for with a key half typed.
+        await page.fill(`${INSTABOX} input`, wrong);
+        account.answers = (_, url) =>
+          url.includes("/rate_limit") ? Response.json({ message: "Bad credentials" }, { status: 401 }) : undefined;
+        await page.use(SAVE);
+        await page.sees("That GitHub token can't be used", `${TOKEN} .said.refused`);
+        await page.look();
+        await Bun.sleep(100);
+        await page.sees("That GitHub token can't be used", `${TOKEN} .said.refused`);
+        account.answers = () => undefined;
         await page.use(SAVE);
         await page.sees("✓ Works for web and api.", TOKEN);
+        // The account is looked at again: what is typed stays.
+        const [looks, answer] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+        const { before } = account;
+        account.before = async () => {
+          looks.resolve();
+          await answer.promise;
+        };
+        await page.use(`${ACCOUNT} [name='look']`);
+        await looks.promise;
+        await page.sees("Asking wrangler", ACCOUNT);
+        await page.look();
+        await Bun.sleep(100);
+        expect(await page.value(`${INSTABOX} input`)).toBe(wrong);
+        answer.resolve();
+        account.before = before;
+        await page.sees("✓ Signed in.", ACCOUNT);
+        expect(await page.value(`${INSTABOX} input`)).toBe(wrong);
         // A cloud's key too: one that doesn't work is said, and stays in its field.
         await page.fill(`${INSTABOX} input`, wrong);
         await page.use(`${INSTABOX} [name='cloud-key']`);
@@ -723,6 +750,32 @@ for (const hand of ["pointer", "keyboard"] as const) {
         await page.use("a[href='#/router?do=cloudflare']");
         await page.sees("7f3a ✓ Works.", INSTABOX);
         await until("it can be sent", async () => (await off("[name='send']")) === null);
+        // Not while a key is typed that isn't saved: it would be left out, unsaid.
+        await page.fill(`${BOAT} input`, second);
+        await page.use("[name='send']");
+        await page.sees(
+          "The Boat key is typed, and not saved yet: save it first, or empty its field.",
+          "#made-said.refused",
+        );
+        expect([await at(), account.workers.size]).toEqual([expect.stringContaining('id="key-boat"'), 0]);
+        // Given up while it is tried, by a button that asks for something else: it isn't kept.
+        const tries = Promise.withResolvers<void>();
+        takes.wait = tries.promise;
+        await page.use(`${BOAT} [name='cloud-key']`);
+        await page.sees("Testing…", `${BOAT} [name='cloud-key']`);
+        await page.use("[name='close']");
+        await page.sees("Who routes");
+        tries.resolve();
+        delete takes.wait;
+        await page.use("a[href='#/router?do=cloudflare']");
+        await page.sees("Only select repositories", TOKEN);
+        expect([await page.value(`${BOAT} input`), await page.value(`${INSTABOX} input`)]).toEqual(["", ""]);
+        await page.fill(`${TOKEN} input`, token);
+        await page.press("Enter");
+        await page.sees("✓ Works for web and api.", TOKEN);
+        await page.fill(`${INSTABOX} input`, first);
+        await page.press("Enter");
+        await page.sees("7f3a ✓ Works.", INSTABOX);
         const [sends, go] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
         deploys.before = async () => {
           sends.resolve();
@@ -1343,7 +1396,7 @@ async function withCloudflare(hand: Hand) {
   const { config } = paths(home("mac"));
   mkdirSync(join(home("mac"), "bin"), { recursive: true, mode: 0o700 });
   writeFileSync(join(home("mac"), "bin", "wrangler"), "#!/bin/sh\n", { mode: 0o755 });
-  writeFileSync(config, '{"targets": ["instabox"]}');
+  writeFileSync(config, '{"targets": ["instabox", "boat"]}');
   const account = new Account();
   account.signedIn = false;
   const deploys: { before: () => Promise<void> } = { before: async () => {} };
@@ -1376,18 +1429,21 @@ async function withCloudflare(hand: Hand) {
       return real(url.replace(/^https:\/\/[^/]+/, told.address), init);
     }) as typeof fetch),
   );
-  const takes = new Set<string>();
+  const takes: Set<string> & { wait?: Promise<void> } = new Set<string>();
   const saved = new SavedKeys(join(root, "keys.json"), {});
   await saved.load();
-  const tries = async (_: string, key: string) => (takes.has(key) ? undefined : "Instabox refused this key");
+  const tries = async (_: string, key: string) => {
+    await takes.wait;
+    return takes.has(key) ? undefined : "Instabox refused this key";
+  };
   const keys = new Keys({ saved, given: () => ({ variable: "CI_INSTABOX_KEY" }), tries });
-  const instabox: Target = { name: "instabox", ...running, room: 5 };
+  const both: Target[] = ["instabox", "boat"].map((name) => ({ name, ...running, room: 5 }));
   const watched = ["web", "api"].map((project) => ({
     ...{ project, root, repo: `https://github.com/acme/${project}.git`, watch: { main: "all" as const } },
   }));
   const git = async () => ({ code: 1, out: "", err: "no network" });
   machine("mac", 0, {
-    ...{ targets: [instabox], clouds: new CloudSettings({}, { targets: ["instabox"] }, config), keys },
+    ...{ targets: both, clouds: new CloudSettings({}, { targets: ["instabox", "boat"] }, config), keys },
     branches: { self: ["false"], env: {}, git, watched: async () => watched },
     // A minute of its starter's is over in one of these milliseconds' hundreds.
     cloudflare: {

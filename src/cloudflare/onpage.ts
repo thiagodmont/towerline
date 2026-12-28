@@ -113,8 +113,12 @@ export class OnPage {
   #account: AccountView | undefined;
   /** What was found with it: what is sent goes there. */
   #found: { wanted: Wanted; its: Found; at: number } | undefined;
+  /** The one of several that was chosen. */
+  #chosen: string | undefined;
   /** What it was asked for last, so that an answer to one before isn't taken for it. */
   #asked = 0;
+  /** How often what was typed was forgotten: a key that was being tried then isn't kept. */
+  #forgot = 0;
   #given: Record<string, string> = {};
   /** What the token that was typed is good for. */
   #heard: Heard | undefined;
@@ -186,13 +190,19 @@ export class OnPage {
     }
   }
 
+  /** Whether something is being done there now, which the agent's leaving would cut short. */
+  get busy(): boolean {
+    return this.#goesOn;
+  }
+
   /** Somebody is at its page: what is typed there is kept, and the account is looked at when that wasn't done lately. */
   opened(): void {
     clearTimeout(this.#left);
     this.#left = setTimeout(() => this.forget(), LEFT_MS);
     this.#left.unref?.();
     const isOld = this.#found !== undefined && this.#now() - this.#found.at >= LEFT_MS;
-    if ((this.#account === undefined || (isOld && this.#account.is === "found")) && !this.#goesOn) void this.look();
+    if ((this.#account === undefined || (isOld && this.#account.is === "found")) && !this.#goesOn)
+      void this.look(this.#chosen);
   }
 
   /** What was done last was read: it is shown no more. */
@@ -204,15 +214,20 @@ export class OnPage {
   forget(): void {
     clearTimeout(this.#left);
     this.#asked++;
+    this.#forgot++;
     [this.#account, this.#found, this.#heard, this.#given] = [undefined, undefined, undefined, {}];
+    this.#chosen = undefined;
     this.seen();
   }
 
-  /** Looks at the account that wrangler is signed in to, or at this one of them. What comes of it is in the view. */
+  /**
+   * Looks at the account that wrangler is signed in to, or at this one of them. What comes of it is in the view, which has what was
+   * found before until then: a key may be being typed there.
+   */
   async look(account?: string): Promise<void> {
     const mine = ++this.#asked;
     this.#account = { is: "asking" };
-    this.#found = undefined;
+    this.#chosen = account;
     const comes = (its: AccountView, found?: { wanted: Wanted; its: Found }) => {
       if (mine !== this.#asked) return;
       this.#account = its;
@@ -236,10 +251,11 @@ export class OnPage {
     const its = key ?? this.#given[TOKEN];
     if (its === undefined) throw new Error("no token is typed here any more: paste it again");
     checked(its);
+    const forgot = this.#forgot;
     const here = this.#here();
     const { wanted } = this.#found ?? { wanted: await wantedOf(here) };
     const heard = await heardWith(here, wanted, its);
-    signal?.throwIfAborted();
+    this.#isWanted(forgot, signal);
     // Given up meanwhile, or another in its place.
     if (key === undefined && this.#given[TOKEN] !== its) return;
     [this.#given[TOKEN], this.#heard] = [its, heard];
@@ -252,10 +268,16 @@ export class OnPage {
       delete this.#given[name];
       return;
     }
+    const forgot = this.#forgot;
     await this.#tried(cloud, key);
-    // Whoever typed it is gone: nobody would know that it is kept.
-    signal?.throwIfAborted();
+    this.#isWanted(forgot, signal);
     this.#given[name] = key;
+  }
+
+  /** Throws when whoever typed a key is gone since: nobody would know that it is kept. */
+  #isWanted(forgot: number, signal: AbortSignal | undefined): void {
+    signal?.throwIfAborted();
+    if (this.#forgot !== forgot) throw new Error("the set-up was given up meanwhile: the key isn't kept");
   }
 
   async #tried(cloud: string, key: string): Promise<void> {
@@ -276,11 +298,14 @@ export class OnPage {
     this.#begin(now.standby === null ? "set-up" : "update", null, async (here) => {
       // As it is now, with nobody else changing it: something may have been made since the account was looked at.
       const wanted = await wantedOf(here, found.its.account.id);
-      if (wanted.made?.worker !== made?.worker)
+      const { account, worker } = found.its;
+      // One that was begun here and cut short is the one that was found.
+      if (wanted.made?.worker !== made?.worker && wanted.made?.worker !== worker)
         throw new Error("it was changed meanwhile, in another place: look at it again");
       return withWrangler(here, async (wrangler) => {
-        wrangler.account = found.its.account.id;
-        return this.#sent(await send(here, wrangler, wanted, found.its, given, heard));
+        // A new one keeps the name that it was found with: by that it is known here when this is cut short.
+        const its = { ...(await lookAt(here, wrangler, wanted, account.id)), worker };
+        return this.#sent(await send(here, wrangler, wanted, its, given, heard));
       });
     });
   }
@@ -299,6 +324,8 @@ export class OnPage {
   /** Puts a key in the place of the one that the standby has for a cloud, or gives it its first, once that is tried. */
   async replace(cloud: string, key: string, signal?: AbortSignal): Promise<void> {
     this.#isFree();
+    if (cloud !== GITHUB && !this.#o.targets().includes(cloud))
+      throw new Error(`\`${cloud}\` is off here, so its key would be deleted there again: turn it on first`);
     const here = this.#here();
     let heard: Heard | undefined;
     if (cloud === GITHUB) {

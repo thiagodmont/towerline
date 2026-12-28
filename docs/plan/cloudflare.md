@@ -152,7 +152,8 @@ docs/plan/router-page.md › The standby on Cloudflare, on its page.
   question, and says so to who started it, but nobody sees what a service has. The standby's keys are its own, so that each can be ended alone.
 - **One piece of work at a time**, which goes on when the page is left: its lines are the command's, and how it ended stays until somebody
   read it. "Stop" is the terminal's Ctrl-C, and the agent that stops ends it so too: `cloudflare.json` has it go on from there. The command
-  and the page wait for each other by the same lock.
+  and the page wait for each other by the same lock. An agent that leaves by itself, for an upgrade say, waits for it, as for a job
+  that runs.
 - **What is sent goes to the account that was looked at**, and only while what is there is what was seen: set up in a terminal
   meanwhile, it says to look again.
 - **Whoever has the dashboard's key can do all this.** They can put a key of their own there, so that the standby's jobs run in their

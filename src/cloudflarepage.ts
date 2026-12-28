@@ -30,7 +30,7 @@ const works = (words: string): Html => html`<b><span aria-hidden="true">✓ </sp
 
 /** A form that has a button and nothing to fill in: what the button asks is its name. */
 const ask = (name: string, words: string, how = "act", more: Part = ""): Html =>
-  html`<form data-cloudflare><button class="${how}" name="${name}"${more}>${words}</button><span class="said" role="status"></span></form>`;
+  html`<form data-cloudflare><button class="${how}" name="${name}"${more}>${words}</button><span class="said" id="ask-${name}" role="status"></span></form>`;
 
 /** Its title as it goes on, once it went well, and when it didn't. */
 const WORDS: Readonly<Record<Doing, readonly [string, string, string]>> = {
@@ -68,7 +68,7 @@ export function workPanel(work: WorkView, isSetUp: boolean): Html {
 ${said}${ended?.why == null ? "" : html`<p class="why bad">${quoted(capital(ended.why))}</p>`}${
   force === "" ? "" : html`<p class="quiet">Deleted anyway, what it did last and didn't give back yet is lost.</p>`
 }
-<p class="do">${buttons}</p><p class="said" role="status"></p></form>`;
+<p class="do">${buttons}</p><p class="said" id="work-said" role="status"></p></form>`;
 }
 
 /** The first station: which account it goes to, or what is to be done in a terminal first. */
@@ -85,7 +85,7 @@ function accountStep(account: AccountView | null, here: string, attributes: Html
     if (account.is === "several")
       return html`<p>Which of your accounts is it to be in?</p><form data-cloudflare class="accounts">${account.accounts.map(
         ({ id, name }) => html`<button class="b" name="look" value="${id}">${name}</button>`,
-      )}<span class="said" role="status"></span></form>`;
+      )}<span class="said" id="ask-look" role="status"></span></form>`;
     if (account.needs === "login") return terminal("Sign in with Cloudflare's own command line.", ["wrangler login"]);
     return terminal(
       account.needs === "update"
@@ -99,9 +99,9 @@ function accountStep(account: AccountView | null, here: string, attributes: Html
 
 /** The second: a GitHub token of its own, tried as it is saved. */
 function tokenStep(view: CloudflareView, here: string, isTyped: boolean, attributes: Html): Html {
-  const { given, there, heard, token, account } = view;
+  const { given, there, heard, token } = view;
   const title = html`<h2>A GitHub token of its own</h2>`;
-  if (account?.is !== "found" || token === null || heard === null)
+  if (token === null || heard === null)
     return html`<section data-part="token"${attributes}>${title}<p class="quiet">It runs only what is pushed to a repository that the token's user may push to.</p></section>`;
   const its = given[GITHUB];
   if (!isTyped && (its !== undefined || there.includes(GITHUB))) {
@@ -141,9 +141,10 @@ function keyStep(cloud: string, view: CloudflareView, isTyped: boolean, attribut
   const name = targetName(cloud);
   const its = view.given[cloud];
   const part = `key-${cloud}`;
-  if (view.account?.is !== "found") return html`<section data-part="${part}" hidden></section>`;
+  // Once the account is found, and as it is looked at again: its field may be being typed in.
+  if (view.token === null) return html`<section data-part="${part}" hidden></section>`;
   if (!isTyped && its !== undefined)
-    return html`<form data-part="${part}" data-cloudflare data-of="${cloud}"${attributes}><p><b>${name} key</b> ${endsIn(its.ends)}${works("Works.")} <button class="act" name="forget">Remove</button></p><p class="said" role="status"></p></form>`;
+    return html`<form data-part="${part}" data-cloudflare data-of="${cloud}"${attributes}><p><b>${name} key</b> ${endsIn(its.ends)}${works("Works.")} <button class="act" name="forget">Remove</button></p><p class="said" id="${part}-said" role="status"></p></form>`;
   if (!isTyped && view.there.includes(cloud))
     return html`<section data-part="${part}"${attributes}><p><b>${name} key</b> ${works("It has one already.")} <a class="act" href="${route(ROUTER, { do: SET_UP, cloud })}">Replace</a></p></section>`;
   return html`<form data-part="${part}" data-from="typed" data-cloudflare data-of="${cloud}"${attributes}><label for="${part}">${name} key</label>
@@ -169,7 +170,7 @@ ${hears.length === 0 ? "" : html`<p>It hears the pushes of ${listed(hears)}.${he
 <p class="quiet">${KEPT}.</p>
 <form data-cloudflare><p class="do"><button class="b solid" name="send"${isReady ? "" : html` aria-disabled="true"`}>Set it up</button> <button class="b" name="close" data-go="/router">Cancel</button></p>${
     lacks.length === 0 ? "" : html`<p class="quiet">It needs ${listed(lacks)} first.</p>`
-  }<p class="said" role="status"></p></form></section>`;
+  }<p class="said" id="made-said" role="status"></p></form></section>`;
 }
 
 /** The page that sets a standby up: four stations, or what is being done once it was asked for. */
@@ -224,7 +225,7 @@ export function doingPart(view: CloudflareView, { change }: AskedThere, clock: C
     if (change === "remove" && view.made !== null)
       return html`<form class="panel" data-cloudflare aria-labelledby="remove-title"><h2 id="remove-title" data-first tabindex="-1">Remove Cloudflare?</h2>
 <p>What it did is brought here first, once its jobs ended. Then its program, its computer and its keys there are deleted. The keys themselves go on working until you end them at GitHub and at each cloud.</p>
-<p class="do"><button class="b red" name="remove" data-go="/router">Remove it</button> <a class="b" href="${route(ROUTER)}">Keep it</a></p><p class="said" role="status"></p></form>`;
+<p class="do"><button class="b red" name="remove" data-go="/router">Remove it</button> <a class="b" href="${route(ROUTER)}">Keep it</a></p><p class="said" id="remove-said" role="status"></p></form>`;
     return "";
   };
   return html`<div data-part="doing" class="standby doing">${asks()}</div>`;
@@ -247,7 +248,7 @@ export function olderThere({ made, work, starts }: CloudflareView, version: stri
   const [why, words] = made.isThis
     ? ["GitHub's machines were turned on after this was sent, so it starts no job there.", "Send it again"]
     : [`What is on Cloudflare is from Towerline ${made.version}, and this is ${version}.`, "Bring it up to date"];
-  return html`<form data-cloudflare class="older"><p>${why} <button class="b solid" name="update">${words}</button></p><p class="said" role="status"></p></form>`;
+  return html`<form data-cloudflare class="older"><p>${why} <button class="b solid" name="update">${words}</button></p><p class="said" id="older-said" role="status"></p></form>`;
 }
 
 /** The keys that it has there, a row each, with the panel of the one being replaced or removed. */
@@ -263,14 +264,16 @@ export function keysThere(
     return html`<div data-part="there" class="keys"><p class="quiet">Which keys it has isn't known: a Towerline before 0.33.0 sent them. Once it is brought up to date, they are listed here.</p></div>`;
   const on = [GITHUB, ...view.clouds];
   const all = CLOUD_NAMES.filter((cloud) => on.includes(cloud) || keys.some((key) => key.cloud === cloud));
-  const asked = all.find((cloud) => cloud === there && view.work?.ended !== null);
+  const asked = all.find(
+    (cloud) => cloud === there && view.work?.ended !== null && (change !== "replace" || on.includes(cloud)),
+  );
   const kept = (cloud: string) => keys.find((key) => key.cloud === cloud);
   const act = (words: string, cloud: string, what: string) =>
     html`<a class="act" href="${route(ROUTER, { there: cloud, do: what })}" aria-label="${words} the ${keyOf(cloud)} there">${words}</a>`;
   const acts = (cloud: string, isThere: boolean): Part =>
     !isThere
       ? act("Add", cloud, "replace")
-      : html`${act("Replace", cloud, "replace")}${cloud === GITHUB ? "" : html` ${act("Remove", cloud, "remove")}`}`;
+      : html`${on.includes(cloud) ? html`${act("Replace", cloud, "replace")} ` : ""}${cloud === GITHUB ? "" : act("Remove", cloud, "remove")}`;
   const how = (cloud: string): Part => {
     const its = kept(cloud);
     if (its === undefined) return html`<span class="quiet">None: a job that runs only there waits for ${here}</span>`;

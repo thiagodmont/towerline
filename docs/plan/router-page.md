@@ -37,11 +37,12 @@ With no standby, "Set up Cloudflare…" is under who routes. It opens a page of 
 sign in, the GitHub token, a key for each cloud, and what will be made and what that costs, with the one button that makes it. With one, the
 standby's part has its log and "Remove…", and under it are its keys. What each does: docs/plan/cloudflare.md › On the dashboard.
 
-- **Each step is a part of its own**, so that a key half typed stays as the account is found. What is being done takes the place of the
+- **Each step is a part of its own**, so that a key half typed stays as the account is found, and as it is looked at again. One
+  that is typed and not saved is asked for before anything is sent. What is being done takes the place of the
   steps, a line at a time, asked for each second.
 - **The keys are a table**: whose each is, its end, how it is, and "Replace" and "Remove", whose panel opens under its row. The token's row
   says for which projects it works and when it ends, as its starter says. A cloud's says when it was sent: nobody can try a key that
-  Cloudflare gives back to no one.
+  Cloudflare gives back to no one. That of a cloud which is off here can only be removed: it would be deleted as another is sent.
 - **Its log is what this machine's agent said of it** since it started: that it took over, what it gave back, why it can't start. What
   it said there is in its jobs' logs.
 - **Not as in the mockup**: "This month: 38 hours, about $1.90" isn't there yet, as nobody counts these hours (TOW-130). "Pause" is the box

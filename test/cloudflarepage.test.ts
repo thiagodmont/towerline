@@ -256,6 +256,11 @@ describe("a standby on Cloudflare, on the Router page", () => {
     expect(words(there({}, {}, { keys: old }))).toContain(
       "Celesto not known Celesto is off here: it is deleted the next time that this is sent",
     );
+    // So another in its place would be too.
+    expect(there({}, {}, { keys: old })).toContain("there=celesto&amp;do=remove");
+    expect(there({}, {}, { keys: old })).not.toContain("there=celesto&amp;do=replace");
+    expect(there({}, { there: "celesto", change: "replace" }, { keys: old })).toStartWith("<div");
+    expect(there({}, { there: "celesto", change: "remove" }, { keys: old })).toStartWith("<form");
     expect(words(there({ clouds: ["celesto"] }, {}, { keys: old }))).toContain("It isn't known here when it was sent");
     expect(words(there({}, {}, { keys: null }))).toContain("Which keys it has isn't known");
   });

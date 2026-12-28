@@ -822,9 +822,17 @@ function editedCloud(form) {
   savable(form);
 }
 
-/** The key being tried to be saved, while its page is there: left, no one would hear whether it was, so it isn't. */
-let saving;
-window.addEventListener("hashchange", () => saving?.abort());
+/** The keys being tried to be saved, while their page is there: left, no one would hear whether each was, so it isn't. */
+const saving = new Set();
+window.addEventListener("hashchange", () => {
+  for (const trying of saving) trying.abort();
+});
+/** One more, until it is taken out. */
+function tries() {
+  const trying = new AbortController();
+  saving.add(trying);
+  return trying;
+}
 
 /** What a cloud's form says of its limit and its size, of what differs in it: null for its plan's. */
 function limitsIn({ most, size }) {
@@ -863,6 +871,7 @@ async function changeCloud(form, submitter) {
   const words = button.textContent;
   const cancel = form.querySelector(".ask .do a.b");
   let left = false;
+  let trying;
   /** Goes to where this ends, unless the reader is elsewhere by now. */
   const go = (to) => {
     left = location.hash === hash;
@@ -911,9 +920,9 @@ async function changeCloud(form, submitter) {
     const limits = limitsIn(form.elements);
     if (key !== "") {
       button.textContent = "Testing…";
-      saving = new AbortController();
+      trying = tries();
       const otherwise = {
-        signal: saving.signal,
+        signal: trying.signal,
         more: " Nothing was changed.",
         silent: "The agent didn't answer: it may be saved still. Look again in a moment.",
       };
@@ -944,7 +953,7 @@ async function changeCloud(form, submitter) {
     await show(true);
     view.querySelector(".its-key")?.focus({ preventScroll: true });
   } finally {
-    saving = undefined;
+    saving.delete(trying);
     delete form.dataset.saving;
     button.textContent = words;
     if (button.name === "save") savable(form);
@@ -980,12 +989,24 @@ async function changeThere(form, submitter) {
   const words = button.textContent;
   const isTrying = field !== undefined || name === "token";
   let left = false;
+  tried = undefined;
   said.replaceChildren();
   said.classList.remove("refused");
+  // One that is typed and not saved would be left out, unsaid.
+  const typed = name === "send" ? [...view.querySelectorAll(".steps [name='key']")] : [];
+  const unsaved = typed.find((one) => one.value.trim() !== "");
+  if (unsaved !== undefined) {
+    delete form.dataset.saving;
+    const what = unsaved.labels[0].textContent;
+    said.replaceChildren(`The ${what} is typed, and not saved yet: save it first, or empty its field.`);
+    said.classList.add("refused");
+    unsaved.focus();
+    return;
+  }
   button.setAttribute("aria-disabled", "true");
   hold(form, true);
   if (isTrying) button.textContent = "Testing…";
-  saving = field === undefined ? undefined : new AbortController();
+  const trying = field === undefined ? undefined : tries();
   try {
     const asked = {
       ...(form.dataset.of === undefined ? {} : { cloud: form.dataset.of }),
@@ -996,18 +1017,20 @@ async function changeThere(form, submitter) {
     const otherwise =
       field === undefined
         ? {}
-        : { signal: saving.signal, silent: "The agent didn't answer: it may have it still. Look again in a moment." };
+        : { signal: trying.signal, silent: "The agent didn't answer: it may have it still. Look again in a moment." };
     const done = await change(`cloudflare/${name}`, asked, said, otherwise);
     if (done === undefined) {
       if (location.hash === hash) field?.setAttribute("aria-invalid", "true");
       else if (field !== undefined) field.value = "";
+      // A field that is typed in keeps its form, and what is said there; a button's is another by the next refresh.
+      if (field === undefined) keepTried(said, hash);
       return;
     }
     if (field !== undefined) field.value = "";
     left = button.dataset.go !== undefined && location.hash === hash && location.hash !== `#${button.dataset.go}`;
     if (left) location.hash = button.dataset.go;
   } finally {
-    saving = undefined;
+    saving.delete(trying);
     delete form.dataset.saving;
     button.textContent = words;
     button.setAttribute("aria-disabled", String(field !== undefined && field.value.trim() === ""));

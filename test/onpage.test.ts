@@ -250,7 +250,7 @@ describe("a standby set up on the dashboard", () => {
       its.forget();
       return undefined;
     };
-    await its.token();
+    await expect(its.token()).rejects.toThrow("the set-up was given up meanwhile");
     expect(its.view()).toMatchObject({ heard: null });
     expect(its.view().given).toEqual({});
   });
@@ -263,6 +263,33 @@ describe("a standby set up on the dashboard", () => {
     await expect(its.token(TOKEN, gone.signal)).rejects.toThrow();
     await Bun.sleep(5);
     expect(its.view().given).toEqual({});
+  });
+
+  it("doesn't keep a key either whose set-up was given up as it was tried", async () => {
+    await its.look();
+    refuses = () => void its.forget();
+    await expect(its.key("instabox", KEY)).rejects.toThrow("the set-up was given up meanwhile: the key isn't kept");
+    account.answers = () => void its.forget();
+    await expect(its.token(TOKEN)).rejects.toThrow("the set-up was given up meanwhile: the key isn't kept");
+    expect(its.view().given).toEqual({});
+  });
+
+  it("looks again at the account that was chosen, and has what was found there meanwhile", async () => {
+    const labs = { id: "b".repeat(32), name: "Labs" };
+    account.accounts.push(labs);
+    await its.look();
+    await its.look(labs.id);
+    const { token, heard } = its.view();
+    expect(token).not.toBeNull();
+    now += 15 * 60_000;
+    its.opened();
+    // Its steps stay as they are: a key may be being typed in one. It isn't sent before the answer.
+    expect(its.view()).toMatchObject({ account: { is: "asking" }, token, heard, isReady: false });
+    await until("the answer", () => its.view().account?.is !== "asking");
+    expect(its.view().account).toEqual({ is: "found", name: "Labs" });
+    // Asked by a person, it is to be chosen again.
+    await its.look();
+    expect(its.view()).toMatchObject({ account: { is: "several" }, token: null });
   });
 
   it("keeps what was typed for 15 minutes with nobody at the page", async () => {
@@ -316,6 +343,7 @@ describe("a standby set up on the dashboard", () => {
       expect(asks).toThrow("something is being done there already");
     await expect(its.replace("boat", OTHER)).rejects.toThrow("something is being done there already");
     await expect(its.remove(true)).rejects.toThrow("something is being done there already");
+    expect(its.busy).toBe(true);
     // It isn't forgotten as it goes on, whatever the page asks.
     its.seen();
     its.forget();
@@ -323,6 +351,7 @@ describe("a standby set up on the dashboard", () => {
     expect(its.view()).toMatchObject({ account: null, work: { what: "set-up", ended: null } });
     go.resolve();
     expect((await ended()).ended.ok).toBe(true);
+    expect(its.busy).toBe(false);
     expect(secrets()).toMatchObject({ GH_TOKEN: TOKEN, CI_INSTABOX_KEY: KEY });
   });
 
@@ -347,6 +376,23 @@ describe("a standby set up on the dashboard", () => {
     its.send();
     expect((await ended()).what).toBe("set-up");
     expect(secrets()).toMatchObject({ GH_TOKEN: TOKEN, CI_INSTABOX_KEY: KEY });
+  });
+
+  it("is sent again from the page where it was cut short, with what is there by then", async () => {
+    await its.look();
+    await its.token(TOKEN);
+    await its.key("instabox", KEY);
+    account.failures.set("deploy", { message: "The account has no Workers Paid plan" });
+    its.send();
+    expect((await ended()).ended.ok).toBe(false);
+    account.failures.clear();
+    its.seen();
+    // Half of it came there, another cloud's key say, which nothing here needs.
+    const { worker: name } = read(p().cloudflare);
+    account.workers.set(name, { secrets: { CI_CELESTO_KEY: "old" }, files: {} });
+    its.send();
+    expect((await ended()).ended).toEqual({ ok: true, why: null });
+    expect(Object.keys(secrets()).sort()).toEqual(["CI_INSTABOX_KEY", "GH_TOKEN", "KEY_HASH"]);
   });
 
   it("isn't sent once it was changed in another place", async () => {
@@ -400,6 +446,10 @@ describe("a standby changed on the dashboard", () => {
     await expect(its.replace("instabox", OTHER)).rejects.toThrow("it doesn't work");
     expect(its.view().work).toBeNull();
     refuses = () => undefined;
+    // One whose cloud is off here would be deleted there as this is sent.
+    targets = ["instabox"];
+    await expect(its.replace("boat", OTHER)).rejects.toThrow("`boat` is off here, so its key would be deleted");
+    targets = ["instabox", "boat"];
     await its.replace("instabox", OTHER);
     expect(its.view().work).toMatchObject({ what: "replace", cloud: "instabox" });
     expect((await ended()).ended).toEqual({ ok: true, why: null });
