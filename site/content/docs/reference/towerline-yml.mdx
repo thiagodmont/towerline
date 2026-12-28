@@ -119,7 +119,7 @@ Then say on your router which machines have them, with [`towerline machines labe
 towerline machines label mac-mini chrome cloudflare
 ```
 
-Or on the dashboard's Router page (Machines before 0.33.0), click a machine's labels and write them there.
+Or on the dashboard's Router page, choose **Edit** beside the machine and write them there (before 0.33.0, on the Machines page, click its labels).
 
 - The job runs on the first of its targets with room, and of your machines, only on one that has all of its labels.
 - The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too may run there, first when the cloud comes first, or when your machines that have its labels are busy or asleep.

@@ -910,6 +910,7 @@ export function startAgent({
               pauses(p.starter, paused);
               await beats?.asks();
             },
+            runningOn: (name) => others.jobsOf(name).length,
             needing: (name) =>
               queue.onlyOn(name).map((job) => ({ project: job.project, name: job.name, labels: job.labels ?? [] })),
             limitAdding: (id, only) => {
@@ -985,7 +986,7 @@ export function startAgent({
     const slotsOfMachine = async (name: string, most: number | null) => {
       network.isRouter("says how many of its slots are used", "slots");
       const { waiting } = await changeMachine(name, { most });
-      return { waiting };
+      return { waiting, ...(network.isOwn(name) ? { slots: queue.local.slots } : {}) };
     };
     // It rests: what waits for it waits on, and what it runs goes on, or is ended.
     const pauseMachine = async (name: string, paused: boolean, end: boolean): Promise<Paused> => {
@@ -1464,7 +1465,7 @@ interface Context {
   /** Gives a machine, this one too, another name (`POST /v1/machines/<name>/rename`). Throws when it can't. */
   renameMachine: (from: string, to: string) => Promise<void>;
   /** Uses this many of a machine's slots at most, or all with null (`POST /v1/machines/<name>/slots`). Throws when it can't. */
-  slotsOfMachine: (name: string, most: number | null) => Promise<Pick<MachineChanged, "waiting">>;
+  slotsOfMachine: (name: string, most: number | null) => Promise<SlotsSaid>;
   /** Has a machine rest, or not any more (`POST /v1/machines/<name>/pause`). Throws when it can't. */
   pauseMachine: (name: string, paused: boolean, end: boolean) => Promise<Paused>;
   /** The logs folder, when it has one. */
@@ -1488,6 +1489,12 @@ export interface Paused {
   name: string;
   running: Waiting[];
   waiting: Waiting[];
+}
+
+/** What came of how many of a machine's slots are used; `slots`: how many this machine has now, when it is that one. */
+export interface SlotsSaid {
+  waiting: Waiting[];
+  slots?: number;
 }
 
 /** What came of a machine's limit: its repositories, and the jobs it changes something for. */

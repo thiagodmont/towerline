@@ -544,6 +544,11 @@ describe("the router's side", () => {
     const clock = { now: Date.now, noTakerMs: 50 };
     machines = [known("phone", { paused: true }), known("nas", { projects: [] })];
     await expect(target(clock).start(job())).rejects.toThrow("the machines that could run it are paused");
+    // Another that could have it is there and full: it waits for either of them in the queue.
+    machines = [known("phone", { paused: true }), known("nas")];
+    const full = target({ now: Date.now, noTakerMs: 60_000 });
+    asks(full, "nas", 0);
+    await expect(full.start(job())).rejects.toThrow(NotNow);
     machines = [known("phone", { paused: true, projects: [] }), known("nas")];
     await expect(target(clock).start(job())).rejects.toThrow("no machine with room for it took it");
     // One that it was offered to may have it, whose answer was lost: it isn't started again for another's pause.
@@ -1738,7 +1743,7 @@ jobs:
     const last = queued(mac, request(of));
     await until("it to run there", () => last.log().includes("started"));
     expect((await said(["machines", "pause", "phone", "--end"])).err).toContain(
-      "ci/check runs there now, and is ended\n",
+      "ci/check runs there now, and is asked to stop\n",
     );
     expect(await last.ended).toMatchObject({ job: { state: "canceled" } });
     for (const [args, why, on] of [
@@ -1787,9 +1792,9 @@ jobs:
     writeFileSync(go, "");
     await Promise.all([first.ended, second.ended]);
     // This machine's is its own setting.
-    expect((await slots("slots", "mac", "0")).code).toBe(0);
+    expect(await slots("slots", "mac", "0")).toMatchObject({ code: 0, err: "✓ mac has 0 slots from now on\n" });
     expect(JSON.parse(readFileSync(paths(home("mac")).config, "utf8")).slots).toBe(0);
-    expect((await slots("slots", "mac", "--off")).code).toBe(0);
+    expect((await slots("slots", "mac", "--off")).err).toBe("✓ mac has 1 slot from now on: its own setting is gone\n");
     expect(readFileSync(paths(home("mac")).config, "utf8")).not.toContain("slots");
     expect(await slots("slots", "phone", "0")).toMatchObject({ code: 1, err: expect.stringContaining("1 to 1000") });
     await expect(post("mac", "/v1/machines/phone/slots", {})).rejects.toThrow("`most` is a number, or null for all");

@@ -140,6 +140,8 @@ export interface MachineChanges {
   pauseStandby(paused: boolean): Promise<void>;
   /** The waiting jobs that only the other machine called `name` could run, or only this one with none, for their labels. */
   needing(name?: string): NeedsLabels[];
+  /** How many jobs of this queue the other machine called `name` runs now, whatever it was called as they started. */
+  runningOn(name: string): number;
 }
 
 export interface Dashboard {
@@ -617,7 +619,10 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
       : { repositories: changes.repositories() }),
     ...(changes === undefined || edited === undefined
       ? {}
-      : { machine: edited.name, needing: changes.needing(edited.here ? undefined : edited.name) }),
+      : {
+          ...{ machine: edited.name, needing: changes.needing(edited.here ? undefined : edited.name) },
+          runs: edited.here ? 0 : changes.runningOn(edited.name),
+        }),
   }).text;
 }
 

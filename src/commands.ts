@@ -1,6 +1,6 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { inWords } from "./address.ts";
-import type { Labelled, Limited, Paused } from "./agent.ts";
+import type { Labelled, Limited, Paused, SlotsSaid } from "./agent.ts";
 import type { FullAt } from "./api.ts";
 import { type Asking, RIGHT } from "./byname.ts";
 import { EXIT, type Io } from "./cli.ts";
@@ -720,6 +720,7 @@ export async function machines(
       Added &
       Limited &
       Labelled &
+      SlotsSaid &
       Paused & { removed: string[]; error?: string };
     // One from before codes answers with a line, or has no such path, or wants a name.
     // One from before limits makes a code with none: it is said nowhere, so no machine joins with it.
@@ -812,17 +813,20 @@ function limitedText(name: string, { projects, mayPush, running, waiting }: Limi
 
 const nowhereText = (job: Waiting) => `  ${title(job)} waits, and can run nowhere now: \`towerline cancel ${job.id}\``;
 
-/** How many of a machine's slots are used now, and which jobs that leaves with nowhere to run. */
-function slotsText(name: string, most: number | null, { waiting }: Pick<Limited, "waiting">): string {
-  const its = most === null ? "all the slots it has" : `at most ${most} slot${most === 1 ? "" : "s"}`;
-  return [`✓ ${name} uses ${its} from now on`, ...waiting.map(nowhereText), ""].join("\n");
+/** How many of a machine's slots are used now, and which jobs that leaves with nowhere to run. `slots`: this machine's own. */
+function slotsText(name: string, most: number | null, { waiting, slots }: SlotsSaid): string {
+  const count = (n: number) => `${n} slot${n === 1 ? "" : "s"}`;
+  const its = most === null ? "uses all the slots it has" : `uses at most ${count(most)}`;
+  const now = `${slots === undefined ? its : `has ${count(slots)}`} from now on`;
+  const unset = slots !== undefined && most === null ? ": its own setting is gone" : "";
+  return [`✓ ${name} ${now}${unset}`, ...waiting.map(nowhereText), ""].join("\n");
 }
 
 /** That a machine rests, what becomes of what it runs, and what waits for it. */
 function pausedText({ name, running, waiting }: Paused, ends: boolean): string {
   return [
     `✓ ${name} is paused: it gets no job until \`towerline machines resume ${name}\``,
-    ...running.map((job) => `  ${title(job)} runs there now, and ${ends ? "is ended" : "will finish"}`),
+    ...running.map((job) => `  ${title(job)} runs there now, and ${ends ? "is asked to stop" : "will finish"}`),
     ...waiting.map((job) => `  ${title(job)} waits for it`),
     "",
   ].join("\n");

@@ -66,7 +66,8 @@ read there is never "not paused", nor "all of them".
 - **At most** lowers what counts as the machine's slots, wherever the router asks: its room, which jobs fit it, and the most that
   any machine has. Jobs of the machine's own aren't in it. They leave the router less of the slots, as before.
 - **Neither says anything to the runner that it has to obey**, so an older one is paused as well: the router alone gives jobs. One
-  of this version hears that it is paused, with the answer to the ask it holds, to say so in its own list.
+  of this version hears that it is paused, with the answer to the ask it holds, to say so in its own list. It says with each ask
+  what it heard, as with its labels: an ask that has it otherwise is answered at once.
 - **The router itself is never paused**, nor capped: its `slots` say how many jobs it runs, 0 for none, and `machines slots` on
   it sets those.
 - **One change is one write** (`Machines.change`): a new name, labels, projects, slots and a pause are checked together, then all

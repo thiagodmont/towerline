@@ -674,11 +674,16 @@ async function changeMachine(form, submitter) {
       : button.name === "remove"
         ? ["remove", { name }]
         : ["pause", { name, paused: true, end: button.name === "end" }];
+  tried = undefined;
   hold(form, true);
   let left = false;
   try {
     const done = await change(`machines/${what}`, asked, said);
-    if (done === undefined) return;
+    if (done === undefined) {
+      // What was typed keeps its panel as it is; a question has nothing that does.
+      if (what !== "edit") keepTried(said, hash);
+      return;
+    }
     if (what === "pause") {
       const waits = done.waiting.map((job) => `${job.project} › ${job.name}`).join(", ");
       toSay = { at: "machines-said", text: waits === "" ? "" : `Waits until ${name} is resumed: ${waits}.` };
@@ -746,21 +751,22 @@ view.addEventListener("click", (event) => {
 });
 
 /**
- * What was said last of a saved key, at the page's address then: it stays there while the page is refreshed. What came of
- * trying it is of that key alone (`from`), and is over once there is another, or none.
+ * What was said last in a panel with no field that keeps it, at the page's address then: it stays there while the page is
+ * refreshed. What came of trying a saved key is of that key alone (`from`), and is over once there is another, or none.
  */
 let tried;
 
 /** Keeps what `said` says now, for the page that is put in the place of this one. */
 function keepTried(said, hash, from) {
-  tried = { hash, from, words: [...said.childNodes], refused: said.classList.contains("refused") };
+  tried = { at: said.id, hash, from, words: [...said.childNodes], refused: said.classList.contains("refused") };
 }
 
-/** Says what was said of a cloud's saved key, on the page where that was. */
+/** Says that again, on the page where it was. */
 function showTried() {
-  const said = document.getElementById("cloud-said");
-  const another = tried?.from !== undefined && tried.from !== said?.closest("form").dataset.from;
-  if (tried?.hash !== location.hash || another) tried = undefined;
+  if (tried === undefined) return;
+  const said = document.getElementById(tried.at);
+  const another = tried.from !== undefined && tried.from !== said?.closest("form").dataset.from;
+  if (tried.hash !== location.hash || another) tried = undefined;
   if (said === null || tried === undefined || said.textContent !== "") return;
   said.replaceChildren(...tried.words);
   said.classList.toggle("refused", tried.refused);
@@ -788,13 +794,18 @@ function limitsIn({ most, size }) {
   return its;
 }
 
+/** The field that had the focus as its form was held: one that is disabled loses it. */
+let heldField;
+
 /** Keeps a form's fields as they are while the agent is asked: what is changed meanwhile would be lost, unsaid. */
 function hold(form, held) {
+  if (held) heldField = form.contains(document.activeElement) ? document.activeElement : undefined;
   for (const field of form.elements) {
     // A choice can't be read only.
     if (field.tagName === "SELECT" || field.type === "checkbox" || field.type === "radio") field.disabled = held;
     else if (field.tagName === "INPUT") field.readOnly = held;
   }
+  if (!held && document.activeElement === document.body) heldField?.focus({ preventScroll: true });
 }
 
 /**

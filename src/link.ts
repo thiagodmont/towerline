@@ -353,9 +353,11 @@ export class Link {
     if (this.#held !== undefined && this.#held.said !== this.#says()) this.#held.end.abort();
   }
 
-  /** What it says as it asks. The labels are only what it heard: which it has is its router's to say. */
+  /** What it says as it asks. Its labels, and whether it is paused, are only what it heard: both are its router's to say. */
   #says(): string {
-    return JSON.stringify({ about: this.#about(), ...this.#work.ask(), labels: this.#heard });
+    const { connected, paused = false } = this.#state;
+    const heard = { labels: this.#heard, ...(connected ? { paused } : {}) };
+    return JSON.stringify({ about: this.#about(), ...this.#work.ask(), ...heard });
   }
 
   async stop(): Promise<void> {

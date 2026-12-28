@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import { Access, startDashboard } from "../../src/dashboard.ts";
 import { findRouters } from "../../src/find.ts";
 import { joinRouter } from "../../src/join.ts";
 import { placeOfKey } from "../../src/keys.ts";
-import type { MachinesView } from "../../src/machines.ts";
+import { Machines, type MachinesView } from "../../src/machines.ts";
 import type { Job, JobRequest, Status, Target } from "../../src/model.ts";
 import { paths } from "../../src/paths.ts";
 import type { PushedJob } from "../../src/pushed.ts";
@@ -999,6 +999,18 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.sees("Connected 0 of 3, at most 2 web chrome, db", row("pixel"));
       expect((await machines())[1]).toMatchObject({ most: 2, labels: ["chrome", "db"], projects: [WEB] });
       expect(await at()).toBe("Edit pixel");
+      // A choice that is refused has the focus still.
+      await page.use("a[aria-label='Edit pixel']");
+      await page.choose(`input[name='only'][value='${WEB}']`);
+      await page.press("Enter");
+      await page.sees("Tick one project at least", "#machine-said");
+      await until(
+        "its choices to be there again",
+        async () => !(await page.js(`document.querySelector("${FORM} [name='only']").disabled`)),
+      );
+      expect(await at()).toBe("only");
+      await page.use("tr.ask a.b");
+      await until("the panel to go", async () => !(await page.shown(FORM)));
       // This machine has slots of its own, and rests by them.
       await page.use("a[aria-label='Edit mac']");
       await page.sees("Its slots are how many jobs run here at once", FORM);
@@ -1022,7 +1034,17 @@ for (const hand of ["pointer", "keyboard"] as const) {
       await page.use("tr.ask a.b");
       await until("the question to go", async () => !(await page.shown(FORM)));
       expect((await machines())[1]?.paused).toBe(false);
+      // Why it wasn't paused is there still once the list is another.
       await page.use("a[aria-label='Pause pixel']");
+      const change = spyOn(Machines.prototype, "change").mockImplementationOnce(() => {
+        throw new Error("the disk is full");
+      });
+      await page.use(`${FORM} [name='pause']`);
+      await page.sees("The disk is full.", "#machine-said");
+      change.mockRestore();
+      await post("/v1/machines/pixel/label", { labels: ["gpu"] });
+      await page.sees("gpu", row("pixel"));
+      expect(await page.text("#machine-said")).toBe("The disk is full.");
       await page.use(`${FORM} [name='end']`);
       await page.sees("Waits until pixel is resumed: web › ci/next.", "#machines-said");
       await page.sees("Paused by you", row("pixel"));

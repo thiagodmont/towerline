@@ -1312,6 +1312,8 @@ export interface RouterAsked {
   machine?: string;
   repositories?: readonly string[];
   needing?: readonly NeedsLabels[];
+  /** How many of this queue's jobs it runs now. */
+  runs?: number;
 }
 
 /** The clouds, as this machine's settings and its agent have them. */
@@ -1527,7 +1529,7 @@ function machinesPart(view: MachinesView, ls: Pick<LsView, "targets">, now: numb
   const here = view.machines.find((m) => m.here);
   // A runner's machines are its router's to change.
   const changes = here?.role.router !== false;
-  const { join, machine, change, repositories = [], needing = [] } = asked;
+  const { join, machine, change, repositories = [], needing = [], runs = 0 } = asked;
   const edited = changes ? view.machines.find((m) => machine !== undefined && m.name === machine) : undefined;
   const cell = (what: string, value: string, none: boolean) =>
     html`<td class="${what}${none ? " none" : ""}">${value}</td>`;
@@ -1553,7 +1555,7 @@ function machinesPart(view: MachinesView, ls: Pick<LsView, "targets">, now: numb
       changes ? cell("may", m.here ? "-" : mayRunWords(m), m.here) : ""
     }${cell("labels", labels || "-", labels === "")}${changes ? html`<td class="acts">${acts}</td>` : ""}</tr>${
       m === edited
-        ? html`<tr class="ask choose" data-key="${m.name} edit"><td colspan="6"><fieldset>${machinePanel(m, { change, ls, repositories, needing })}
+        ? html`<tr class="ask choose" data-key="${m.name} edit"><td colspan="6"><fieldset>${machinePanel(m, { change, runs, repositories, needing })}
 <p class="said" id="machine-said" role="status"></p></fieldset></td></tr>`
         : ""
     }`;
@@ -1587,20 +1589,20 @@ ${list}
 function machineIs({ paused, running }: MachineView, status: string, does: string): Part {
   if (status.includes("needs upgrade"))
     return html`<b>${capital(status)}</b> <span class="sub">Gets no job: upgrade ${does.startsWith("to ") ? `it ${does}` : does}</span>`;
+  if (status.includes("upgrading itself")) return html`${capital(status)} <span class="sub">${does}</span>`;
   if (running.length > 0) return html`${capital(status)}, ${paused ? "still runs" : "runs"} <b>${does}</b>`;
   return does === "busy" ? `${capital(status)}, busy` : capital(status);
 }
 
 interface Given {
   change: string | undefined;
-  ls: Pick<LsView, "targets">;
+  runs: number;
   repositories: readonly string[];
   needing: readonly NeedsLabels[];
 }
 
 /** Under a machine's row: all that can be changed of it, or what comes of pausing or removing it, once asked. */
-function machinePanel(m: MachineView, { change, ls, repositories, needing }: Given): Html {
-  const running = ls.targets.flatMap((t) => t.running).filter((job) => !m.here && job.machine === m.name).length;
+function machinePanel(m: MachineView, { change, runs: running, repositories, needing }: Given): Html {
   const cancel = (words: string) => html`<a class="b" href="${route(ROUTER)}">${words}</a>`;
   if (change === "pause" && !m.here) {
     const goes =

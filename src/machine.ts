@@ -376,8 +376,8 @@ export class MachineTarget implements Target, RunnersWork {
         // The one the queue started it for; if that one is gone, any with room rather than none.
         const runner = this.#pick(job, others(), this.#options.ahead?.(job)) ?? this.#pick(job, others());
         if (runner === undefined) {
-          // It is with none, and those that could have it rest: it waits for them in the queue.
-          if (handed.offered.size === 0 && this.awaits(job).some((name) => this.paused().includes(name)))
+          // It is with none, and one that could have it rests: it waits in the queue, for that one or for room on another.
+          if (handed.offered.size === 0 && this.able(job).some((name) => this.paused().includes(name)))
             throw new NotNow("the machines that could run it are paused");
           await this.#change(Math.min(1000, noTakerMs));
           continue;

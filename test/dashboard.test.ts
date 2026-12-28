@@ -447,6 +447,7 @@ describe("the dashboard's server", () => {
     let calls: unknown[][];
     let joining: Joining;
     let needing: NeedsLabels[];
+    let runs = 0;
     const changes = (): MachineChanges => ({
       add: async (...args: unknown[]) => {
         calls.push(["add", ...args]);
@@ -482,6 +483,8 @@ describe("the dashboard's server", () => {
         calls.push(["needing", name]);
         return needing;
       },
+      // What it was called as they started is another's to know.
+      runningOn: () => runs,
       pauseStandby: async (paused) => {
         calls.push(["pauseStandby", paused]);
         if (!paused) throw new Error("no standby is set up from this machine");
@@ -775,8 +778,17 @@ describe("the dashboard's server", () => {
       const pausing = await page("machine=phone&do=pause");
       expect(pausing).toContain('data-machines="edit" data-name="phone" data-from="phone pause"');
       expect(pausing).toContain("<legend>Pause phone?</legend>");
+      expect(pausing).not.toContain('name="end"');
       const removing = await page("machine=old-mac&do=remove");
       expect(removing).toContain("<legend>Remove old-mac?</legend>");
+      expect(removing).not.toContain("would be lost");
+      runs = 1;
+      expect(await page("machine=phone&do=pause")).toContain('name="end">End its job too</button>');
+      expect(await page("machine=phone&do=remove")).toContain(" The job it runs now would be lost.");
+      runs = 2;
+      expect(await page("machine=phone&do=pause")).toContain("Those that run there go on to their end.");
+      expect(await page("machine=phone&do=remove")).toContain(" The jobs it runs now would be lost.");
+      runs = 0;
       // This machine is edited, never paused or removed; and a name that is none is no form.
       for (const what of ["pause", "remove"]) {
         const own = await page(`machine=mac&do=${what}`);
@@ -784,6 +796,14 @@ describe("the dashboard's server", () => {
         expect(own).not.toContain(` name="${what}"`);
       }
       expect(await page("machine=nas")).not.toContain("<form");
+      // One that upgrades itself says to what, also while it still runs a job.
+      const [mac, phone] = sample.machines;
+      for (const running of [[], [{ project: "web", name: "ci/check" }]]) {
+        const upgrade = { to: mac.version, why: null };
+        const its = { ...phone, connected: true, paused: false, version: "0.1.0", upgrade, running };
+        const said = await page("", { ...of(), machines: () => ({ ...sample, machines: [mac, its] }) });
+        expect(said).toMatch(/<td class="is">Upgrading itself[^<]* <span class="sub">to 0\.18\.0<\/span><\/td>/);
+      }
       const list = await page("");
       expect(list).toContain('aria-label="Remove phone"');
       expect(list).toContain('aria-label="Pause phone"');
