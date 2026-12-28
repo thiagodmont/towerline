@@ -38,7 +38,7 @@ import { saidIn } from "./link.ts";
 import { ownKept, pruneLogs } from "./logs.ts";
 import { parseLook, Standing } from "./look.ts";
 import { MachineTarget, type MachineTargetOptions } from "./machine.ts";
-import { type MachinesView, machineName } from "./machines.ts";
+import { type MachineChange, type MachinesView, machineName } from "./machines.ts";
 import { Made } from "./made.ts";
 import { type Job, type JobState, STATES, type Target } from "./model.ts";
 import { type Adding, Network } from "./network.ts";
@@ -818,6 +818,12 @@ export function startAgent({
         ...(waiting.length === 0 ? {} : { waiting: waiting.map(asWaiting) }),
       };
     };
+    /** Ends these jobs, which run on `where`. */
+    const endAll = (jobs: readonly Job[], where: string) => {
+      for (const { id } of jobs) {
+        queue.cancel(id).catch((error: Error) => say(`couldn't stop \`${id}\` on \`${where}\`: ${error.message}`));
+      }
+    };
     const changeCloud = async (name: string, { on, end = false, most, size }: CloudChange): Promise<ConfigChanged> => {
       if (on !== undefined && clouds?.from === TARGETS_VAR) {
         throw new BadChange(`the agent was started with ${TARGETS_VAR}, which names the clouds that are on`);
@@ -829,9 +835,10 @@ export function startAgent({
         ...(size === undefined ? {} : { size: { [name]: size } }),
       });
       if (on === false && end) {
-        for (const { id } of queue.list("running").filter((job) => job.target === name)) {
-          queue.cancel(id).catch((error: Error) => say(`couldn't stop \`${id}\` on \`${name}\`: ${error.message}`));
-        }
+        endAll(
+          queue.list("running").filter((job) => job.target === name),
+          name,
+        );
       }
       return after;
     };
@@ -873,7 +880,8 @@ export function startAgent({
             const live = queue.list("queued", "running");
             const waits = sayWaits(queue.lockWaits(live));
             const away = Object.fromEntries(queue.away(live));
-            return lsView(info(), live, { usual: usualOf(queue, live, now), waits, away, coming: toCome() }, now);
+            const said = { waits, away, paused: queue.paused() };
+            return lsView(info(), live, { usual: usualOf(queue, live, now), ...said, coming: toCome() }, now);
           },
           router: () => standbyPage(),
           back: backNow,
@@ -889,11 +897,14 @@ export function startAgent({
             add: () => addMachine(undefined, false, true),
             joining: (id) => network.joining(id),
             typed: (id, n, number) => network.typed(id, n, number),
-            rename: renameMachine,
             remove: (name) => network.remove(name),
             repositories: () => eachOnce((store as Store).repositories().map(({ repo }) => repo)),
-            limit: limitMachine,
-            label: labelMachine,
+            pause: pauseMachine,
+            edit: (name, { only, ...change }) => {
+              network.isRouter("says that", "limit");
+              const projects = only == null ? only : repositoriesHere(only);
+              return changeMachine(name, { ...change, ...(projects === undefined ? {} : { projects }) });
+            },
             // Its page is asked for next: the starter has heard of it by then, or didn't answer.
             pauseStandby: async (paused) => {
               pauses(p.starter, paused);
@@ -929,25 +940,63 @@ export function startAgent({
         throw error;
       }
     };
-    // Which waiting jobs that leaves with nowhere to go is said, not a reason to refuse: a limit holds at once.
-    const limitMachine = (name: string, only: string[] | null): Limited => {
-      const projects = only === null ? null : repositoriesHere(only);
+    /** What is said of this machine itself is a setting of its own; what it may run, and when it rests, isn't said. */
+    const changeThis = async ({ name: to, projects, labels, most, paused }: MachineChange) => {
+      const { name } = network;
+      if (projects !== undefined)
+        throw new Error(`\`${name}\` is this machine itself: a limit is for one of the others`);
+      if (paused !== undefined)
+        throw new Error(`\`${name}\` is this machine itself: \`towerline config set slots 0\` has it run no job`);
+      if (to !== undefined) network.checkFree(to);
+      const before = [...network.labels];
+      await configure({
+        ...(to === undefined ? {} : { name: to }),
+        ...(labels === undefined ? {} : { labels: labels.length === 0 ? null : labels }),
+        ...(most === undefined ? {} : { slots: most }),
+      });
+      return { name, labels: before, running: [] };
+    };
+    /**
+     * Changes what is said of a machine, this one too: all of it, or nothing. Which waiting jobs that leaves with nowhere to go
+     * is said, not a reason to refuse: it holds at once.
+     */
+    const changeMachine = async (name: string, change: MachineChange): Promise<MachineChanged> => {
       const before = new Set(queue.nowhere().map((job) => job.id));
-      const running = network.limit(name, projects);
-      const waiting = queue.nowhere().filter((job) => !before.has(job.id));
+      const its = network.isOwn(name) ? await changeThis(change) : network.change(name, change);
+      return { ...its, waiting: queue.nowhere().flatMap((job) => (before.has(job.id) ? [] : [asWaiting(job)])) };
+    };
+    const limitMachine = async (name: string, only: string[] | null): Promise<Limited> => {
+      network.isRouter("says what it may run", "limit");
+      const projects = only === null ? null : repositoriesHere(only);
+      const { running, waiting } = await changeMachine(name, { projects });
       const mayPush = network.machines().some((m) => m.name.toLowerCase() === name.toLowerCase() && m.mayPush === true);
-      return { projects, mayPush, running, waiting: waiting.map(asWaiting) };
+      return { projects, mayPush, running, waiting };
     };
     const labelMachine = async (name: string, asked: string[]): Promise<Labelled> => {
+      network.isRouter("says what it has", "label");
       const labels = labelList(asked);
-      const before = new Set(queue.nowhere().map((job) => job.id));
-      const { own, ...its } = network.label(name, labels);
-      if (own) await configure({ labels: labels.length === 0 ? null : labels });
-      const waiting = queue.nowhere().filter((job) => !before.has(job.id));
-      return { ...its, labels, waiting: waiting.map(asWaiting) };
+      const { name: its, labels: before, waiting } = await changeMachine(name, { labels });
+      return { name: its, labels, before, waiting };
     };
     const renameMachine = async (from: string, to: string) => {
-      if (!network.rename(from, to)) await configure({ name: to });
+      network.isRouter("names it", "rename");
+      await changeMachine(from, { name: to });
+    };
+    const slotsOfMachine = async (name: string, most: number | null) => {
+      network.isRouter("says how many of its slots are used", "slots");
+      const { waiting } = await changeMachine(name, { most });
+      return { waiting };
+    };
+    // It rests: what waits for it waits on, and what it runs goes on, or is ended.
+    const pauseMachine = async (name: string, paused: boolean, end: boolean): Promise<Paused> => {
+      network.isRouter("says when it rests", paused ? "pause" : "resume");
+      const before = new Set(queue.away().keys());
+      const { name: its } = await changeMachine(name, { paused });
+      if (!paused) return { name: its, running: [], waiting: [] };
+      const running = others.jobsOf(its);
+      if (end) endAll(running, its);
+      const waiting = [...queue.away().keys()].flatMap((id) => (before.has(id) ? [] : (queue.get(id) ?? [])));
+      return { name: its, running: running.map(asWaiting), waiting: waiting.map(asWaiting) };
     };
     const server = Bun.serve({
       unix: p.socket,
@@ -976,6 +1025,8 @@ export function startAgent({
           limitMachine,
           labelMachine,
           renameMachine,
+          slotsOfMachine,
+          pauseMachine,
           logs,
           pushed: (push, router) => opened.pushed(push, router),
           commit: commitHere,
@@ -1407,16 +1458,37 @@ interface Context {
     only?: string[],
   ) => Promise<Adding & { listening?: string }>;
   /** Limits a machine to some projects, or to none with null (`POST /v1/machines/<name>/limit`). Throws when it can't. */
-  limitMachine: (name: string, only: string[] | null) => Limited;
+  limitMachine: (name: string, only: string[] | null) => Promise<Limited>;
   /** Gives a machine, this one too, these labels (`POST /v1/machines/<name>/label`). Throws when it can't. */
   labelMachine: (name: string, labels: string[]) => Promise<Labelled>;
   /** Gives a machine, this one too, another name (`POST /v1/machines/<name>/rename`). Throws when it can't. */
   renameMachine: (from: string, to: string) => Promise<void>;
+  /** Uses this many of a machine's slots at most, or all with null (`POST /v1/machines/<name>/slots`). Throws when it can't. */
+  slotsOfMachine: (name: string, most: number | null) => Promise<Pick<MachineChanged, "waiting">>;
+  /** Has a machine rest, or not any more (`POST /v1/machines/<name>/pause`). Throws when it can't. */
+  pauseMachine: (name: string, paused: boolean, end: boolean) => Promise<Paused>;
   /** The logs folder, when it has one. */
   logs: string | undefined;
 }
 
 const asWaiting = ({ id, project, name }: Job): Waiting => ({ id, project, name });
+
+/** What came of a change to a machine: its name and its labels as they were, and the jobs that it changes something for. */
+export interface MachineChanged {
+  name: string;
+  labels: string[];
+  /** Those the machine has already, of projects it may run no more: they go on. */
+  running: { project: string; name: string }[];
+  /** Those waiting that no target would ever start now. */
+  waiting: Waiting[];
+}
+
+/** What came of a machine's pause: its name, the jobs that it has, and those that now wait for it. */
+export interface Paused {
+  name: string;
+  running: Waiting[];
+  waiting: Waiting[];
+}
 
 /** What came of a machine's limit: its repositories, and the jobs it changes something for. */
 export interface Limited {
@@ -1450,6 +1522,8 @@ const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const RENAME = /^\/v1\/machines\/([^/]+)\/rename$/;
 const LIMIT = /^\/v1\/machines\/([^/]+)\/limit$/;
 const LABEL = /^\/v1\/machines\/([^/]+)\/label$/;
+const SLOTS = /^\/v1\/machines\/([^/]+)\/slots$/;
+const PAUSE = /^\/v1\/machines\/([^/]+)\/pause$/;
 const KEY = /^\/v1\/keys\/([^/]+?)(?:\/(test|remove))?$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
@@ -1575,7 +1649,7 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     // None said is a mistake, never no limit: that is null.
     if (only !== null && !areWords(only)) return json(400, { error: "`only` is a list of projects, or null for all" });
     try {
-      return json(200, ctx.limitMachine(decodeURIComponent(limited[1] as string), only));
+      return json(200, await ctx.limitMachine(decodeURIComponent(limited[1] as string), only));
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }
@@ -1600,6 +1674,30 @@ async function route(req: Request, ctx: Context): Promise<Response> {
     try {
       await ctx.renameMachine(decodeURIComponent(renamed[1] as string), name);
       return json(200, ctx.network.view());
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
+  }
+  const slots = SLOTS.exec(path);
+  if (slots !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const { most } = Object(await body(req)) as { most?: unknown };
+    // None said is a mistake, never no limit: that is null.
+    if (most !== null && typeof most !== "number") return json(400, { error: "`most` is a number, or null for all" });
+    try {
+      return json(200, await ctx.slotsOfMachine(decodeURIComponent(slots[1] as string), most));
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
+  }
+  const pause = PAUSE.exec(path);
+  if (pause !== null) {
+    if (method !== "POST") return notAllowed("POST");
+    const { paused, end = false } = Object(await body(req)) as { paused?: unknown; end?: unknown };
+    if (typeof paused !== "boolean" || typeof end !== "boolean")
+      return json(400, { error: "`paused` and `end` are true or false" });
+    try {
+      return json(200, await ctx.pauseMachine(decodeURIComponent(pause[1] as string), paused, end));
     } catch (error) {
       return json(409, { error: (error as Error).message });
     }
@@ -1658,14 +1756,16 @@ async function route(req: Request, ctx: Context): Promise<Response> {
         waits?: Record<string, SaidWait>;
         full?: Record<string, FullAt[]>;
         away?: Record<string, string[]>;
+        paused?: string[];
         back?: LsBack;
       } = {};
       // `waits=1`: the queued jobs that wait for a lock, and which; those whose targets refuse to start them; and those
-      // that only machines that are away could run.
+      // that only machines that are away, or paused, could run.
       if (url.searchParams.get("waits") === "1") {
         extra.waits = sayWaits(ctx.queue.lockWaits());
         extra.full = Object.fromEntries(ctx.queue.refused());
         extra.away = Object.fromEntries(ctx.queue.away());
+        extra.paused = ctx.queue.paused();
       }
       // `coming=1`: the jobs the runs connected now are still to queue.
       if (url.searchParams.get("coming") === "1") {

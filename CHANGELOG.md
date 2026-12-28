@@ -20,6 +20,10 @@ Each release's notes are its section here; the release workflow publishes them.
 - **You say how many jobs a cloud runs at once**, to spend less (`towerline config set most.instabox 5`), and the size of an Instabox box
   (`towerline config set size.instabox 8x16`). Both are in the cloud's **Edit** panel on the dashboard. On GitHub the number can go over
   20, for a paid plan. [Which cloud targets a machine has](https://towerline.dev/docs/targets#which-cloud-targets-a-machine-has)
+- **A machine of yours can rest.** `towerline machines pause phone` gives it no job until `machines resume phone`: what it runs goes on to its
+  end, or is ended with `--end`, and a job that only it could run waits and says so. `towerline machines slots phone 2` uses only
+  two of its slots. The dashboard's Router page has **Pause** beside each machine, and one **Edit** panel for its name, slots, labels and
+  projects. [Pause a machine, or use less of it](https://towerline.dev/docs/targets/machine#pause-a-machine-or-use-less-of-it)
 
 ## 0.32.1
 

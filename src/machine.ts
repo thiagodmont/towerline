@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { type Commits, commitInto, notACommit } from "./boxes.ts";
 import { type HasLabels, labelsNamed, lacking } from "./labels.ts";
 import { LOG_CAP } from "./logs.ts";
-import type { MachineView } from "./machines.ts";
+import { type MachineView, slotsGiven } from "./machines.ts";
 import {
   type EndState,
   type Job,
   type JobRequest,
+  NotNow,
   type Placed,
   type Started,
   type Status,
@@ -218,6 +219,10 @@ export class MachineTarget implements Target, RunnersWork {
     return haveOf(this.#options.machines());
   }
 
+  paused(): readonly string[] {
+    return this.#options.machines().flatMap((m) => (m.paused ? [m.name] : []));
+  }
+
   /** Whether a machine connected now can make a container. */
   get containers(): boolean {
     return this.#canContain(this.#options.machines());
@@ -283,7 +288,7 @@ export class MachineTarget implements Target, RunnersWork {
 
   awaits(job: Placed): readonly string[] {
     const able = this.#options.machines().filter((m) => could(m, job));
-    return able.some((m) => m.connected) ? [] : able.map((m) => m.name);
+    return able.some((m) => m.connected && !m.paused) ? [] : able.map((m) => m.name);
   }
 
   able(job: Placed): readonly string[] {
@@ -299,16 +304,17 @@ export class MachineTarget implements Target, RunnersWork {
   }
 
   /**
-   * The runner a job goes to while `running` run: one there now, of this version, with room for it, and that no job
-   * `ahead` of it could be waiting for. Of several, the one with the most free slots, then by name.
+   * The runner a job goes to while `running` run: one there now that doesn't rest, of this version, with room for it, and
+   * that no job `ahead` of it could be waiting for. Of several, the one with the most free slots, then by name.
    */
   #pick(job: Placed, running: readonly Placed[], ahead: readonly Placed[] = []): string | undefined {
     const there = this.#options.machines().flatMap((machine) => {
       const asking = this.#asking.get(machine.name);
-      if (asking === undefined || machine.version !== this.#options.version || !this.#isThere(asking)) return [];
+      if (machine.paused || asking === undefined || machine.version !== this.#options.version || !this.#isThere(asking))
+        return [];
       // What it has of this router's is counted below, from what runs: an ask may be older than the last end.
       const ours = asking.jobs.reduce((sum, id) => sum + heldBy(this.#handed.get(id)), 0);
-      return [{ machine, free: asking.free + ours }];
+      return [{ machine, free: Math.min(asking.free + ours, machine.most ?? Number.POSITIVE_INFINITY) }];
     });
     const most = (of: Placed) =>
       there
@@ -370,6 +376,9 @@ export class MachineTarget implements Target, RunnersWork {
         // The one the queue started it for; if that one is gone, any with room rather than none.
         const runner = this.#pick(job, others(), this.#options.ahead?.(job)) ?? this.#pick(job, others());
         if (runner === undefined) {
+          // It is with none, and those that could have it rest: it waits for them in the queue.
+          if (handed.offered.size === 0 && this.awaits(job).some((name) => this.paused().includes(name)))
+            throw new NotNow("the machines that could run it are paused");
           await this.#change(Math.min(1000, noTakerMs));
           continue;
         }
@@ -481,15 +490,16 @@ export class MachineTarget implements Target, RunnersWork {
   }
 
   /**
-   * What a machine may run changed. A job it was offered goes to another, one it took without its commit yet is lost,
-   * and one it has the commit of goes on: these are said, those it may run no more.
+   * What a machine is given changed. A job it was offered, and may run no more, goes to another, one it took without its
+   * commit yet is lost, and one it has the commit of goes on: these are said. One that rests keeps those it took.
    */
   limited(name: string): Pick<Job, "project" | "name">[] {
     const machine = this.#options.machines().find((m) => m.name === name);
     const goOn: Pick<Job, "project" | "name">[] = [];
     for (const [id, handed] of this.#handed) {
       const { job, runner, taken, sent, ended } = handed;
-      if (ended !== undefined || (machine !== undefined && mayRun(machine.projects, job.repo))) continue;
+      const may = machine !== undefined && mayRun(machine.projects, job.repo);
+      if (ended !== undefined || (may && (!machine.paused || (taken && runner === name)))) continue;
       if (sent && runner === name) goOn.push({ project: job.project, name: job.name });
       if (sent) continue;
       handed.offered.delete(name);
@@ -507,13 +517,21 @@ export class MachineTarget implements Target, RunnersWork {
   }
 
   /**
-   * A machine has other labels: the ask it holds is answered at once, as it hears them with that. With none held, it says
-   * the old ones with its next (`serveRunners`). A job that waited for them may go there now, and one it has already goes on.
+   * A machine has other labels, or rests, or no more: the ask it holds is answered at once, as it hears that with it. With none
+   * held, it says the old labels with its next (`serveRunners`). A job that waited for this may go there now, and one it has
+   * already goes on.
    */
-  labelled(name: string): void {
+  told(name: string): void {
     this.#asking.get(name)?.answer?.(undefined);
     for (const wake of this.#changed) wake();
     this.#options.onRoom?.();
+  }
+
+  /** The jobs that a machine has now, until each has ended. */
+  jobsOf(name: string): Job[] {
+    return [...this.#handed.values()].flatMap(({ job, runner, taken, ended }) =>
+      taken && runner === name && ended === undefined ? [job] : [],
+    );
   }
 
   /** A machine has another name: what it runs, or was offered, is its still. */
@@ -629,8 +647,7 @@ function could(
 ): boolean {
   return (
     has(machine, labels) &&
-    machine.slots !== null &&
-    machine.slots >= weightAway({ weight }) &&
+    (slotsGiven(machine) ?? 0) >= weightAway({ weight }) &&
     runs(machine, { steps }) &&
     mayRun(machine.projects, repo)
   );
@@ -641,9 +658,9 @@ function heldBy(handed: Handed | undefined): number {
   return handed === undefined ? 0 : weightAway(handed.job);
 }
 
-/** The most slots one of them has: not known while one hasn't said, which may have more than the others. */
+/** The most slots one of them gives: not known while one hasn't said, which may have more than the others. */
 function mostOf(machines: readonly MachineView[]): number | undefined {
-  const slots = machines.map((m) => m.slots);
+  const slots = machines.map(slotsGiven);
   return slots.length === 0 || slots.includes(null) ? undefined : Math.max(...slots.map(Number));
 }
 

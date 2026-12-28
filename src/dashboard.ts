@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { byClick } from "./again.ts";
-import type { Labelled, Limited } from "./agent.ts";
+import type { MachineChanged, Paused } from "./agent.ts";
 import type { CommitHere } from "./api.ts";
 import type { RouterView } from "./beats.ts";
 import { type CloudChange, MOST, SIZE } from "./clouds.ts";
@@ -26,7 +26,7 @@ import {
 import { keyOf } from "./jobs.ts";
 import { labelsProblem } from "./labels.ts";
 import { placeJobs, waitingSteps } from "./lanes.ts";
-import type { MachinesView } from "./machines.ts";
+import type { MachineChange, MachinesView } from "./machines.ts";
 import { FINAL, type Job } from "./model.ts";
 import type { Adding, Joining, NetworkStatus, PushedThere } from "./network.ts";
 import {
@@ -68,7 +68,7 @@ import style from "./web/style.css" with { type: "text" };
  * The dashboard: pages of what the agent keeps, served on 127.0.0.1 only, behind a key (docs/plan/interfaces.md › The
  * dashboard). The agent starts it when it is first asked for (`POST /v1/dashboard`, on its socket), so an agent nobody
  * opens it for listens on no port. It only reads, but for this machine's settings (`POST /api/settings`), the machines
- * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, limit, label, rename,
+ * that may connect to it (`POST /api/machines/…`: add one, type the number of one that asks by name, edit, pause,
  * remove), its standby there, which it pauses, its clouds' API keys (`POST /api/keys/…`: save, test, remove; none is ever given
  * back), and a job that didn't pass, which it runs again (`POST /api/runs/<id>/again`): each with its key and from its own page.
  * With the key, one can do what `towerline machines` does, but give a machine the permission to push; and start again
@@ -111,6 +111,11 @@ export interface DashboardSource {
   timeZone?: string;
 }
 
+/** What is asked of a machine: what isn't named stays. */
+export interface MachineEdit extends Pick<MachineChange, "name" | "labels" | "most"> {
+  only?: string[] | null;
+}
+
 /** What the Router page changes of the machines, as `towerline machines` does: never a machine that may push. */
 export interface MachineChanges {
   /** A code for a machine to join with, waiting for one that asks by name too: `listening` says where, if only now. */
@@ -119,16 +124,18 @@ export interface MachineChanges {
   joining(id: string): Joining;
   /** What was typed for the `n`th machine that asks: whether it is its number; null refuses it. */
   typed(id: string, n: number, number: string | null): boolean | undefined;
-  rename(from: string, to: string): Promise<void>;
+  /**
+   * Changes what is said of a machine, this one too: its name, its labels, how many of its slots are used at most (all with
+   * null), and the repositories whose jobs it may run (any with null). All that is asked, or nothing.
+   */
+  edit(name: string, change: MachineEdit): Promise<Pick<MachineChanged, "waiting">>;
+  /** Has a machine rest, or not any more; `end`: the jobs that it has from here are ended too. */
+  pause(name: string, paused: boolean, end: boolean): Promise<Pick<Paused, "waiting">>;
   remove(name: string): boolean;
   /** The repositories jobs ran of here, by their addresses, the latest first. */
   repositories(): string[];
-  /** Has a machine run jobs of these repositories only, or of any with null. */
-  limit(name: string, only: string[] | null): Limited;
-  /** The same for the machine being added, joined or not. With none in the list, it runs nothing until one is. */
+  /** Limits the machine being added, joined or not, to these repositories. With none in the list, it runs nothing until one is. */
   limitAdding(id: string, only: string[] | null): void;
-  /** Gives a machine, this one too, these labels in place of those it had. */
-  label(name: string, labels: string[]): Promise<Labelled>;
   /** Has its standby take over no more, or again (`towerline router pause`). */
   pauseStandby(paused: boolean): Promise<void>;
   /** The waiting jobs that only the other machine called `name` could run, or only this one with none, for their labels. */
@@ -273,7 +280,7 @@ const FONTS: Record<string, string> = {
 };
 
 const RUN = /^\/api\/runs\/([^/]+)$/;
-const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|label|rename|remove|standby|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
+const MACHINE_CHANGE = /^\/api\/machines\/(add|edit|pause|remove|standby|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
 const KEY_CHANGE = new RegExp(`^/api/keys/(${KEY_NAMES.join("|")})(?:/(test|remove))?$`);
 const CLOUD_CHANGE = new RegExp(`^/api/clouds/(${CLOUD_NAMES.join("|")})$`);
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
@@ -587,14 +594,12 @@ function settingsOf(source: DashboardSource, now: number): string {
   }
 }
 
-/** The Router page, with what its query asks for: the machine being added, one limited, labelled, renamed or removed. */
+/** The Router page, with what its query asks for: the machine being added, or one of them, or a cloud, being changed. */
 function routerOf(query: URLSearchParams, source: DashboardSource, now: number, router?: RouterView): string {
-  const [id, limit, label, rename, remove, cloud, change] = [
-    ...["join", "limit", "label", "rename", "remove", "cloud", "do"],
-  ].map((name) => query.get(name) ?? undefined);
+  const [id, machine, cloud, change] = ["join", "machine", "cloud", "do"].map((name) => query.get(name) ?? undefined);
   const changes = source.changeMachines;
   const view = source.machines();
-  const labelled = label === undefined ? undefined : view.machines.find((m) => m.name === label);
+  const edited = machine === undefined ? undefined : view.machines.find((m) => m.name === machine);
   // Asked for again and again while the page waits: the wait by name stays open while it is.
   const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
   const back = source.back?.(now);
@@ -604,17 +609,15 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
     clouds: cloudsOf(source),
     edits: source.changeCloud !== undefined,
     ...(source.keys === undefined ? {} : { keys: source.keys.view() }),
-    ...(cloud === undefined ? {} : { cloud, change }),
+    change,
+    ...(cloud === undefined ? {} : { cloud }),
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
-    ...(changes === undefined || limit === undefined ? {} : { limit }),
-    ...(changes === undefined || (joining === undefined && limit === undefined)
+    ...(changes === undefined || (joining === undefined && edited === undefined)
       ? {}
       : { repositories: changes.repositories() }),
-    ...(changes === undefined || labelled === undefined
+    ...(changes === undefined || edited === undefined
       ? {}
-      : { label: labelled.name, needing: changes.needing(labelled.here ? undefined : labelled.name) }),
-    ...(changes === undefined || rename === undefined ? {} : { rename }),
-    ...(changes === undefined || remove === undefined ? {} : { remove }),
+      : { machine: edited.name, needing: changes.needing(edited.here ? undefined : edited.name) }),
   }).text;
 }
 
@@ -694,6 +697,10 @@ async function changeCloud(name: string, body: string, source: DashboardSource):
   }
 }
 
+const areRepositories = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((repo) => typeof repo === "string");
+const NO_LIST = "`only` is a list of repositories, or null for every project";
+
 /** Changes the machines as the page asks: JSON, or why nothing changed, in words. */
 async function changeMachines(path: string, body: string, source: DashboardSource): Promise<Response> {
   const changes = source.changeMachines;
@@ -709,41 +716,47 @@ async function changeMachines(path: string, body: string, source: DashboardSourc
   try {
     // Never one that may push: that takes a terminal.
     if (what === "add") return said(await changes.add());
-    if (what === "rename") {
-      const { from, to } = asked;
-      if (typeof from !== "string" || typeof to !== "string") return text(400, "`from` and `to` are names");
-      await changes.rename(from, to.trim());
-      return said({});
+    if (what === "edit") {
+      const { name, to, most, labels, only } = asked;
+      if (typeof name !== "string" || !["string", "undefined"].includes(typeof to))
+        return text(400, "`name` is a machine's, and `to` what it is called from now");
+      if (most != null && typeof most !== "number")
+        return text(400, "`most` is a number, or null for all of its slots");
+      const wrong = labels === undefined ? undefined : labelsProblem(labels);
+      if (wrong !== undefined) return text(400, wrong);
+      if (only != null && !areRepositories(only)) return text(400, NO_LIST);
+      if (only?.length === 0) return text(400, "tick one project at least, or choose every one");
+      const { waiting } = await changes.edit(name, {
+        ...(to === undefined ? {} : { name: String(to).trim() }),
+        ...(most === undefined ? {} : { most }),
+        ...(labels === undefined ? {} : { labels: labels as string[] }),
+        ...(only === undefined ? {} : { only }),
+      });
+      return said({ waiting });
+    }
+    if (what === "pause") {
+      const { name, paused, end = false } = asked;
+      if (typeof name !== "string") return text(400, "`name` is a machine's");
+      if (typeof paused !== "boolean" || typeof end !== "boolean")
+        return text(400, "`paused` and `end` are true or false");
+      const { waiting } = await changes.pause(name, paused, end);
+      return said({ waiting });
     }
     if (what === "remove") {
       if (typeof asked.name !== "string") return text(400, "`name` is a machine's");
       return changes.remove(asked.name) ? said({}) : text(404, `no machine is called \`${asked.name}\``);
     }
-    if (what === "limit" || what.endsWith("/limit")) {
-      const { name, only } = asked;
+    if (what.endsWith("/limit")) {
+      const { only } = asked;
       // Said each time, so that nothing left out is taken for every project.
-      if (only !== null && !(Array.isArray(only) && only.every((repo) => typeof repo === "string"))) {
-        return text(400, "`only` is a list of repositories, or null for every project");
-      }
-      if (what !== "limit") {
-        changes.limitAdding(what.slice("joins/".length, -"/limit".length), only);
-        return said({});
-      }
-      if (typeof name !== "string") return text(400, "`name` is a machine's");
-      if (only?.length === 0) return text(400, "tick one project at least, or choose all of them");
-      return said(changes.limit(name, only));
+      if (only !== null && !areRepositories(only)) return text(400, NO_LIST);
+      changes.limitAdding(what.slice("joins/".length, -"/limit".length), only);
+      return said({});
     }
     if (what === "standby") {
       if (typeof asked.paused !== "boolean") return text(400, "`paused` is true or false");
       await changes.pauseStandby(asked.paused);
       return said({});
-    }
-    if (what === "label") {
-      const { name, labels } = asked;
-      if (typeof name !== "string") return text(400, "`name` is a machine's");
-      const wrong = labelsProblem(labels);
-      if (wrong !== undefined) return text(400, wrong);
-      return said(await changes.label(name, labels as string[]));
     }
     const { n, number } = asked;
     if (typeof n !== "number" || (number !== null && typeof number !== "string")) {
@@ -887,7 +900,7 @@ function runOf(kept: Job, source: DashboardSource, now: number): string {
   const ls = source.ls(now);
   const shown = ls.targets.flatMap((t) => [...t.running, ...t.queued]).find((j) => j.id === job.id);
   const status = statusView(job, undefined, {
-    ...(shown === undefined ? {} : { away: shown.away }),
+    ...(shown === undefined ? {} : { away: shown.away, paused: shown.paused }),
     ...(shown?.usualMs === null || shown === undefined ? {} : { usualMs: shown.usualMs }),
     ...(shown?.startsAt === null || shown === undefined ? {} : { startsAt: shown.startsAt }),
   });

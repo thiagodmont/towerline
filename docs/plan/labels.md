@@ -38,8 +38,8 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
 - **They go with the machine**: one removed and added again has none, and gets no job that needs one until it is said.
   A file whose labels can't be read is an error, as with a limit: never "none".
 - **Shown** in `towerline machines`, in a column once a machine has some, and in `--json` (`labels`; null where it isn't
-  known, as of the others on a runner). On the dashboard's Router page the column is always there: on a router, a click on
-  a machine's labels is where they are first written. Its row then says, before anything is saved, which waiting jobs could
+  known, as of the others on a runner). On the dashboard's Router page the column is always there, and a machine's panel is
+  where they are first written: it says, before anything is saved, which waiting jobs could
   run nowhere without them: those that name labels and that this machine alone could run.
 
 ### A job's labels
@@ -84,7 +84,7 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
   `towerline.yml`.
 
 **Not protected**: labels say where a job works, not where its code may go. That is a limit's to say
-(`docs/plan/machines.md` › Limiting a machine to some projects).
+(`docs/plan/limits.md` › Limiting a machine to some projects).
 
 **After this**: `here` goes from `towerline.yml` (TOW-101), and stays for `--on here`. `--on` with a machine's name, for one run,
 is a card of its own.

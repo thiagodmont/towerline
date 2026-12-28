@@ -460,27 +460,23 @@ describe("the dashboard's server", () => {
         calls.push(["typed", id, n, number]);
         return number === null ? undefined : number === "123456";
       },
-      rename: async (from, to) => {
-        calls.push(["rename", from, to]);
-        if (to === "mac") throw new Error("`mac` is this machine's own name");
+      edit: async (name, change) => {
+        calls.push(["edit", name, change]);
+        if (name === "nas") throw new Error(`no machine is called \`${name}\``);
+        return { waiting: change.labels?.length === 0 ? [{ id: "j1", project: "web", name: "ui" }] : [] };
+      },
+      pause: async (name, paused, end) => {
+        calls.push(["pause", name, paused, end]);
+        if (name === "nas") throw new Error(`no machine is called \`${name}\``);
+        return { waiting: paused ? [{ id: "j2", project: "web", name: "e2e" }] : [] };
       },
       remove: (name) => {
         calls.push(["remove", name]);
         return name === "phone";
       },
       repositories: () => ["https://git.example.com/ana/notes", "git@github.com:Acme/web.git"],
-      limit: (name, only) => {
-        calls.push(["limit", name, only]);
-        if (name !== "phone") throw new Error(`no machine is called \`${name}\``);
-        return { projects: only, mayPush: false, running: [], waiting: [] };
-      },
       limitAdding: (id, only) => {
         calls.push(["limitAdding", id, only]);
-      },
-      label: async (name, labels) => {
-        calls.push(["label", name, labels]);
-        if (name === "nas") throw new Error(`no machine is called \`${name}\``);
-        return { name, labels, before: [], waiting: [] };
       },
       needing: (name) => {
         calls.push(["needing", name]);
@@ -513,7 +509,7 @@ describe("the dashboard's server", () => {
         JSON.stringify({ code: "tl_x", until: 1, id: ID, projects: null }),
       ]);
       expect(calls).toEqual([["add"]]);
-      for (const path of ["add", "limit", "label", "rename", "remove", "standby", `joins/${ID}`, `joins/${ID}/limit`]) {
+      for (const path of ["add", "edit", "pause", "remove", "standby", `joins/${ID}`, `joins/${ID}/limit`]) {
         expect((await post(path, "{}", { key: null })).status).toBe(401);
         for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"]) {
           expect((await post(path, "{}", { headers: { origin } })).status).toBe(403);
@@ -525,16 +521,11 @@ describe("the dashboard's server", () => {
       // One whose agent changes none, and a path that is no change.
       const none = ask("/api/machines/add", { method: "POST", body: "{}", headers: { origin: at } });
       expect((await serve(none, source(), ACCESS, PORT)).status).toBe(404);
-      expect((await post("joins/nothing", "{}")).status).toBe(405);
+      for (const path of ["joins/nothing", "limit", "label", "rename"])
+        expect((await post(path, "{}")).status).toBe(405);
     });
 
-    it("are renamed, removed, and given the number typed, or say why not", async () => {
-      expect(await said(await post("rename", '{"from": "phone", "to": " pixel "}'))).toEqual([200, "{}"]);
-      expect(await said(await post("rename", '{"from": "phone", "to": "mac"}'))).toEqual([
-        409,
-        "`mac` is this machine's own name",
-      ]);
-      expect((await post("rename", '{"from": "phone"}')).status).toBe(400);
+    it("are removed, and given the number typed, or say why not", async () => {
       expect(await said(await post("remove", '{"name": "phone"}'))).toEqual([200, "{}"]);
       expect(await said(await post("remove", '{"name": "nas"}'))).toEqual([404, "no machine is called `nas`"]);
       expect((await post("remove", "{}")).status).toBe(400);
@@ -544,10 +535,6 @@ describe("the dashboard's server", () => {
       expect(await typed({ n: 1, number: null })).toEqual([200, '{"right":null}']);
       expect((await typed({ n: "1", number: "1" }))[0]).toBe(400);
       expect(await said(await post("add", "{"))).toEqual([400, "a change is JSON"]);
-      expect(calls.filter(([what]) => what === "rename")).toEqual([
-        ["rename", "phone", "pixel"],
-        ["rename", "phone", "mac"],
-      ]);
     });
 
     it("have a standby, which is paused or goes on, and is shown only when one is set up", async () => {
@@ -578,54 +565,68 @@ describe("the dashboard's server", () => {
       expect(await page({ settings })).toContain('<p class="bad"><code>config.json</code> is no JSON.</p>');
     });
 
-    it("are limited to the projects given, or to none with null, and never by what is left out", async () => {
-      const limit = (body: unknown, path = "limit") => post(path, JSON.stringify(body)).then(said);
-      expect(await limit({ name: "phone", only: ["a"] })).toEqual([
+    it("are edited, with all that was changed in one request, and never by what is left out", async () => {
+      const edit = (body: unknown) => post("edit", JSON.stringify(body)).then(said);
+      const all = { to: " pixel ", most: 2, labels: ["chrome", "db"], only: ["https://github.com/acme/web"] };
+      expect(await edit({ name: "phone", ...all })).toEqual([200, '{"waiting":[]}']);
+      expect(await edit({ name: "phone", most: null, only: null })).toEqual([200, '{"waiting":[]}']);
+      expect(await edit({ name: "mac", labels: [], paused: true, mayPush: true })).toEqual([
         200,
-        '{"projects":["a"],"mayPush":false,"running":[],"waiting":[]}',
+        '{"waiting":[{"id":"j1","project":"web","name":"ui"}]}',
       ]);
-      expect(await limit({ name: "phone", only: null })).toEqual([
-        200,
-        '{"projects":null,"mayPush":false,"running":[],"waiting":[]}',
-      ]);
-      expect(await limit({ name: "nas", only: null })).toEqual([409, "no machine is called `nas`"]);
-      expect((await limit({ only: null }))[0]).toBe(400);
-      expect(await limit({ only: [] }, `joins/${ID}/limit`)).toEqual([200, "{}"]);
+      expect(await edit({ name: "nas", most: 1 })).toEqual([409, "no machine is called `nas`"]);
       expect(calls).toEqual([
-        ["limit", "phone", ["a"]],
-        ["limit", "phone", null],
-        ["limit", "nas", null],
-        ["limitAdding", ID, []],
+        ["edit", "phone", { name: "pixel", most: 2, labels: ["chrome", "db"], only: ["https://github.com/acme/web"] }],
+        ["edit", "phone", { most: null, only: null }],
+        ["edit", "mac", { labels: [] }],
+        ["edit", "nas", { most: 1 }],
       ]);
-      for (const wrong of [{}, { only: "a" }, { only: [1] }, { only: { 0: "a" } }]) {
-        expect(await limit({ name: "phone", ...wrong })).toEqual([
-          400,
-          "`only` is a list of repositories, or null for every project",
-        ]);
-        expect((await limit(wrong, `joins/${ID}/limit`))[0]).toBe(400);
-      }
+      for (const [wrong, why] of [
+        [{ name: 1 }, "`name` is a machine's, and `to` what it is called from now"],
+        [{ name: "phone", to: null }, "`name` is a machine's, and `to` what it is called from now"],
+        [{ name: "phone", most: "2" }, "`most` is a number, or null for all of its slots"],
+        [{ name: "phone", labels: "chrome" }, "`labels` is a list of labels (`chrome`)"],
+        [{ name: "phone", labels: null }, "`labels` is a list of labels (`chrome`)"],
+        [{ name: "phone", only: "a" }, "`only` is a list of repositories, or null for every project"],
+        [{ name: "phone", only: [1] }, "`only` is a list of repositories, or null for every project"],
+        [{ name: "phone", only: [] }, "tick one project at least, or choose every one"],
+      ] as const)
+        expect(await edit(wrong)).toEqual([400, why]);
+      expect((await edit({ name: "phone", labels: ["Chrome"] }))[1]).toEndWith("not `Chrome`");
       expect(calls).toHaveLength(4);
     });
 
-    it("are given labels, all of them each time, or say why not", async () => {
-      const label = (body: unknown) => post("label", JSON.stringify(body)).then(said);
-      expect(await label({ name: "phone", labels: ["chrome", "db"] })).toEqual([
-        200,
-        '{"name":"phone","labels":["chrome","db"],"before":[],"waiting":[]}',
-      ]);
-      expect((await label({ name: "mac", labels: [] }))[0]).toBe(200);
-      expect(await label({ name: "nas", labels: [] })).toEqual([409, "no machine is called `nas`"]);
+    it("are paused, with what they run left or ended, and get jobs again", async () => {
+      const pause = (body: unknown) => post("pause", JSON.stringify(body)).then(said);
+      const waits = '{"waiting":[{"id":"j2","project":"web","name":"e2e"}]}';
+      expect(await pause({ name: "phone", paused: true })).toEqual([200, waits]);
+      expect(await pause({ name: "phone", paused: true, end: true })).toEqual([200, waits]);
+      expect(await pause({ name: "phone", paused: false })).toEqual([200, '{"waiting":[]}']);
+      expect(await pause({ name: "nas", paused: true })).toEqual([409, "no machine is called `nas`"]);
       expect(calls).toEqual([
-        ["label", "phone", ["chrome", "db"]],
-        ["label", "mac", []],
-        ["label", "nas", []],
+        ["pause", "phone", true, false],
+        ["pause", "phone", true, true],
+        ["pause", "phone", false, false],
+        ["pause", "nas", true, false],
       ]);
-      expect(await label({ labels: [] })).toEqual([400, "`name` is a machine's"]);
-      for (const labels of [undefined, null, "chrome", [1]]) {
-        expect(await label({ name: "phone", labels })).toEqual([400, "`labels` is a list of labels (`chrome`)"]);
+      expect(await pause({ paused: true })).toEqual([400, "`name` is a machine's"]);
+      for (const wrong of [{}, { paused: "yes" }, { paused: true, end: 1 }])
+        expect(await pause({ name: "phone", ...wrong })).toEqual([400, "`paused` and `end` are true or false"]);
+      expect(calls).toHaveLength(4);
+    });
+
+    it("have what one that is to join may run said, each time", async () => {
+      const limit = (body: unknown) => post(`joins/${ID}/limit`, JSON.stringify(body)).then(said);
+      expect(await limit({ only: [] })).toEqual([200, "{}"]);
+      expect(await limit({ only: null })).toEqual([200, "{}"]);
+      expect(calls).toEqual([
+        ["limitAdding", ID, []],
+        ["limitAdding", ID, null],
+      ]);
+      for (const wrong of [{}, { only: "a" }, { only: [1] }, { only: { 0: "a" } }]) {
+        expect(await limit(wrong)).toEqual([400, "`only` is a list of repositories, or null for every project"]);
       }
-      expect((await label({ name: "phone", labels: ["Chrome"] }))[1]).toEndWith("not `Chrome`");
-      expect(calls).toHaveLength(3);
+      expect(calls).toHaveLength(2);
     });
 
     it("show the labels of each, written in its row, and which waiting jobs need them", async () => {
@@ -634,8 +635,8 @@ describe("the dashboard's server", () => {
         return (await serve(ask(`/api/router?${query}`), its, ACCESS, PORT)).text();
       };
       const list = await page();
-      expect(list).toContain('aria-label="Labels of mac: chrome, cloudflare">chrome, cloudflare</a></td>');
-      expect(list).toContain('<a class="act none" href="#/router?label=phone" aria-label="Labels of phone: none">None');
+      expect(list).toContain('<td class="labels">chrome, cloudflare</td>');
+      expect(list).toContain('<td class="labels none">-</td>');
       expect(calls).toEqual([]);
       // This machine too: it is asked about as no other's name.
       needing = [
@@ -644,29 +645,29 @@ describe("the dashboard's server", () => {
         { project: "web", name: "site/deploy", labels: ["cloudflare"] },
         { project: "api", name: "docs", labels: ["cloudflare"] },
       ];
-      const mac = await page("label=mac");
-      expect(mac).toContain('<form data-part="list" data-machines="label" data-from="mac">');
-      expect(mac).toContain("<legend>What does mac have?</legend>");
-      expect(mac).toContain('value="chrome cloudflare" autocomplete="off"');
+      const mac = await page("machine=mac");
+      expect(mac).toContain('<form data-part="list" data-machines="edit" data-name="mac"');
+      expect(mac).toContain("<legend>Edit mac</legend>");
+      expect(mac).toContain('name="labels" class="name wide" value="chrome, cloudflare"');
       expect([...mac.matchAll(/<p class="stays">(.*?)<\/p>/g)].map(([, line]) => line)).toEqual([
         "Without <b>cloudflare</b>, <b>web › site/deploy</b>, <b>api › docs</b>, which wait, could run nowhere.",
         "Without <b>chrome</b> or <b>cloudflare</b>, <b>web › &lt;ui&gt;</b>, which waits, could run nowhere.",
       ]);
       needing = [];
-      const phone = await page("label=phone");
-      expect(phone).toContain('<tr class="ask choose" data-key="phone label"><td colspan="8">');
-      expect(phone).toContain('value="" autocomplete="off"');
+      const phone = await page("machine=phone");
+      expect(phone).toContain('<tr class="ask choose" data-key="phone edit"><td colspan="6">');
+      expect(phone).toContain('name="labels" class="name wide" value=""');
       expect(phone).not.toContain('class="stays"');
       expect(calls).toEqual([
         ["needing", undefined],
         ["needing", "phone"],
       ]);
-      expect(await page("label=nas")).not.toContain("<form");
+      expect(await page("machine=nas")).not.toContain("<form");
       // A runner's page changes nothing, and knows only its own.
       const [first, , last] = sample.machines;
       const router = { ...first, here: false, labels: null };
       const runner = { schema: 1, machines: [router, { ...last, here: true, labels: ["chrome"] }] };
-      const there = await page("label=phone", runner);
+      const there = await page("machine=phone", runner);
       expect(there).not.toContain("<form");
       expect(there).toContain('<td class="labels none">-</td>');
       expect(there).toContain('<td class="labels">chrome</td>');
@@ -675,18 +676,17 @@ describe("the dashboard's server", () => {
     it("offer no repository by the path from its folder that its old jobs have", async () => {
       const limited = (m: MachineView) => ({ ...m, projects: ["../web.git", "/src/web.git"] });
       const machines = { ...sample, machines: sample.machines.map(limited) };
-      const served = await serve(ask("/api/router?limit=phone"), { ...of(), machines: () => machines }, ACCESS, PORT);
+      const served = await serve(ask("/api/router?machine=phone"), { ...of(), machines: () => machines }, ACCESS, PORT);
       const page = await served.text();
       expect(page).toContain('value="/src/web.git" checked>');
       expect(page).not.toContain('value="../web.git"');
     });
 
-    it("show what one may run in its row, chosen from the repositories jobs ran of here", async () => {
+    it("show what one may run in its panel, chosen from the repositories jobs ran of here", async () => {
       const page = async (query: string, machines = sample) =>
         (await serve(ask(`/api/router?${query}`), { ...of(), machines: () => machines }, ACCESS, PORT)).text();
-      const phone = await page("limit=phone");
-      expect(phone).toContain('<form data-part="list" data-machines="limit" data-from="phone">');
-      expect(phone).toContain("<legend>What may phone run?</legend>");
+      const phone = await page("machine=phone");
+      expect(phone).toContain('<div role="group" aria-labelledby="machine-may">');
       expect(phone).toContain('value="only" checked>');
       // In the order they ran, each once and ticked or not as it is.
       const boxes = [
@@ -696,23 +696,14 @@ describe("the dashboard's server", () => {
         ["https://git.example.com/ana/notes", true, "notes", "git.example.com/ana/notes"],
         ["https://github.com/acme/web.git", false, "web", "acme/web"],
       ]);
-      expect(phone).not.toContain("will finish");
       expect(phone).not.toContain("it may push");
-      expect(await page("limit=old-mac")).toContain("But it may push: what it pushes runs on this machine");
+      expect(await page("machine=old-mac")).toContain("But it may push: what it pushes runs on this machine");
       const [mac, , last] = sample.machines;
       const of2 = (more: object) => ({ schema: 1, machines: [mac, { ...last, ...more }] });
-      const running = [{ project: "<i>", name: "one" }];
-      const open = await page("limit=phone", of2({ projects: null, running }));
-      expect(open).toContain('value="all" checked>');
-      expect(open).toContain('<p class="stays"><b>&lt;i&gt; › one</b> runs there now, and will finish.');
-      expect(await page("limit=phone", of2({ running: [...running, ...running] }))).toContain(
-        "run there now, and will",
-      );
-      const none = await page("", of2({ projects: [] }));
-      expect(none).toContain(">Nothing yet</a>");
-      // Never this machine, nor one that is none.
-      expect(await page("limit=mac")).not.toContain("<form");
-      expect(await page("limit=nas")).not.toContain("<form");
+      expect(await page("machine=phone", of2({ projects: null }))).toContain('value="all" checked>');
+      expect(await page("", of2({ projects: [] }))).toContain('<td class="may">Nothing yet</td>');
+      // This one runs what is queued on it: that isn't chosen.
+      expect(await page("machine=mac")).not.toContain("May run</p>");
     });
 
     it("show the one being added as its add goes, asked for again and again while it waits", async () => {
@@ -775,22 +766,30 @@ describe("the dashboard's server", () => {
       expect(await page(`join=${ID}`)).toContain("This code is no longer good");
     });
 
-    it("show one being renamed or removed in its row, and only where it can be", async () => {
+    it("show one being edited, paused or removed under its row, and only where it can be", async () => {
       const page = async (query: string, from = of()) =>
         (await serve(ask(`/api/router?${query}`), from, ACCESS, PORT)).text();
-      const renaming = await page("rename=phone");
-      expect(renaming).toContain('<form data-part="list" data-machines="rename" data-from="phone">');
-      expect(renaming).toContain('<input name="name" value="phone" aria-label="New name for phone"');
-      const removing = await page("remove=old-mac");
-      expect(removing).toContain('data-machines="remove" data-name="old-mac"');
-      expect(removing).toContain("<b>Remove old-mac?</b>");
-      // This machine is renamed, never removed; and a name that is none is no form.
-      expect(await page("remove=mac")).not.toContain("<form");
-      expect(await page("remove=mac")).not.toContain("Remove mac?");
-      expect(await page("rename=nas")).not.toContain("<form");
-      expect(await page("")).toContain('aria-label="Remove phone"');
+      const editing = await page("machine=phone");
+      expect(editing).toContain('name="name" class="name" value="phone"');
+      expect(editing).toContain('name="most" class="name" value="" placeholder="1"');
+      const pausing = await page("machine=phone&do=pause");
+      expect(pausing).toContain('data-machines="edit" data-name="phone" data-from="phone pause"');
+      expect(pausing).toContain("<legend>Pause phone?</legend>");
+      const removing = await page("machine=old-mac&do=remove");
+      expect(removing).toContain("<legend>Remove old-mac?</legend>");
+      // This machine is edited, never paused or removed; and a name that is none is no form.
+      for (const what of ["pause", "remove"]) {
+        const own = await page(`machine=mac&do=${what}`);
+        expect(own).toContain("<legend>Edit mac</legend>");
+        expect(own).not.toContain(` name="${what}"`);
+      }
+      expect(await page("machine=nas")).not.toContain("<form");
+      const list = await page("");
+      expect(list).toContain('aria-label="Remove phone"');
+      expect(list).toContain('aria-label="Pause phone"');
+      expect(list).not.toMatch(/aria-label="(Remove|Pause|Resume) mac"/);
       // One that only shows them, and a runner, change nothing.
-      const shows = await page("rename=phone&join=" + ID, { ...source(), machines: () => sample });
+      const shows = await page("machine=phone&join=" + ID, { ...source(), machines: () => sample });
       expect(shows).not.toContain("<form");
       expect(shows).not.toContain("join-code");
       const runner = {
@@ -800,6 +799,7 @@ describe("the dashboard's server", () => {
       runner.machines[2] = { ...runner.machines[2], here: true };
       const theirs = await page("", { ...of(), machines: () => runner });
       expect(theirs).not.toContain("data-machines");
+      expect(theirs).not.toContain('class="act"');
       expect(theirs).toContain("The router&#39;s own page shows every machine, and changes them.");
     });
   });

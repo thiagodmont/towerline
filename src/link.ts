@@ -289,8 +289,9 @@ export interface LinkState {
   why?: string;
   /** What the router last said of itself, and when. */
   router?: RouterSays;
-  /** Whether the router runs what this machine pushes, as it last said. */
+  /** Whether the router runs what this machine pushes, as it last said; and whether it gives it no new job. */
   mayPush?: boolean;
+  paused?: boolean;
   seenAt: number | null;
 }
 
@@ -452,6 +453,7 @@ export class Link {
         router,
         job,
         mayPush,
+        paused,
         labels,
         name: its,
         addresses: told,
@@ -461,6 +463,7 @@ export class Link {
         router?: { name?: unknown; about?: unknown };
         job?: GivenJob;
         mayPush?: unknown;
+        paused?: unknown;
         labels?: unknown;
       };
       const about = parseAbout(router?.about);
@@ -469,7 +472,16 @@ export class Link {
       }
       const name = String(router?.name);
       if (!this.#state.connected) this.#say(`connected to the router ${name}, at ${this.#router.address}`);
-      this.#state = { connected: true, router: { name, about }, mayPush: mayPush === true, seenAt: Date.now() };
+      const rests = paused === true;
+      if (rests !== (this.#state.paused === true))
+        this.#say(
+          rests
+            ? "the router gives this machine no new job: it is paused there"
+            : "the router gives this machine jobs again",
+        );
+      this.#state = {
+        ...{ connected: true, router: { name, about }, mayPush: mayPush === true, paused: rests, seenAt: Date.now() },
+      };
       const renamed = typeof its === "string" && its !== this.#router.name && MACHINE_NAME.test(its);
       if (renamed) {
         this.#say(`the router calls this machine ${its} now`);

@@ -15,7 +15,7 @@ import { join } from "node:path";
 import type { Event } from "../src/api.ts";
 import { keptOf, Pack } from "../src/files.ts";
 import { LOGS_CAP } from "../src/logs.ts";
-import { type JobRequest, type Packed, StartRefused, type Target } from "../src/model.ts";
+import { type JobRequest, NotNow, type Packed, StartRefused, type Target } from "../src/model.ts";
 import { NotYours, Queue, Refused } from "../src/queue.ts";
 import { MoveRefused, Store } from "../src/store.ts";
 import { FakeTarget } from "./fixtures/target.ts";
@@ -441,6 +441,32 @@ describe("a target that refuses a start", () => {
     boat.end(job.id, { state: "passed", exitCode: 0 });
     await until("it to end", () => its.kinds().includes("ended"));
     expect(q.targets().find((t) => t.name === "box")?.full).toMatchObject([{ why: "no room" }]);
+    await q.close();
+  });
+
+  it("that only can't have it now takes it as soon as it can, with nothing said of a refusal", async () => {
+    const box = new FakeTarget("box", 1);
+    box.startError = new NotNow("the machines that could run it are paused");
+    let room = true;
+    const hasRoom = box.hasRoom.bind(box);
+    box.hasRoom = (...of) => room && hasRoom(...of);
+    const { q } = with_([box]);
+    const its = run();
+    // What it was to run on went as it was started there.
+    const start = box.start.bind(box);
+    box.start = async (job) => {
+      room = box.startError === undefined;
+      return start(job);
+    };
+    const job = q.submit(there, its.listen);
+    await until("it to be tried", () => !room);
+    await Bun.sleep(50);
+    expect(q.get(job.id)).toMatchObject({ state: "queued", target: null, startedAt: null });
+    expect(q.targets().find((t) => t.name === "box")?.full).toBeUndefined();
+    expect(its.kinds()).toEqual(["queued"]);
+    [box.startError, room] = [undefined, true];
+    q.look();
+    await until("it to run there", () => q.get(job.id)?.state === "running");
     await q.close();
   });
 

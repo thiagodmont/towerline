@@ -273,6 +273,7 @@ export function serveRunners(options: {
         addresses: options.addresses?.() ?? [],
         mayPush: machines.mayPush(name),
         labels: machines.labels(name),
+        ...(machines.isPaused(name) ? { paused: true } : {}),
         ...(job === undefined ? {} : { job }),
       });
     },

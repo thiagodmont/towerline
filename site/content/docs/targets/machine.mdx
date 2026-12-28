@@ -275,7 +275,7 @@ towerline machines limit phone web api      # these two: it replaces the list
 towerline machines limit phone --off        # every project again
 ```
 
-Or on the dashboard's Router page, click what it may run. While you add a machine there, choose it above the command: it is kept at each click.
+Or on the dashboard's Router page, choose **Edit** beside it (before 0.33.0, click what it may run). While you add a machine there, choose it above the command: it is kept at each click.
 
 To limit one before its first job, add it so: `towerline machines add tablet --only web`. Give `--only` once for each project. Since 0.23.0.
 
@@ -300,6 +300,27 @@ What a limit can't do:
 - **Take code back.** A machine keeps what it could copy from jobs it ran before.
 - **Outlast its machine.** One you remove and add again may run every project, unless you add it with `--only`.
 - **Hold in an older version.** A router put back to a Towerline before 0.23.0 ignores the limits.
+
+## Pause a machine, or use less of it
+
+Since 0.33.0. To have a machine rest, because you need it for yourself or its battery is low, on the router:
+
+```sh
+towerline machines pause phone
+```
+
+It gets no new job until you say `towerline machines resume phone`, also when either machine restarts. What it runs goes on to its end, or is ended now with `pause phone --end`. A job that another machine, this one or a cloud can take goes there. One that only it could run waits, and says so: `for phone, which is paused`.
+
+To let it work and keep some of it for yourself, say how many of its slots your jobs may use at once:
+
+```sh
+towerline machines slots phone 2
+towerline machines slots phone --off        # all it has again
+```
+
+Its own `slots` stay as they are: they are the most it runs in all, with the jobs you start on it. The router itself isn't paused: `towerline config set slots 0` there has it run none, and only say where each job goes.
+
+Both are on the dashboard's Router page too: **Pause** beside a machine, and **At most, at once** in its **Edit** panel.
 
 ## In a container
 

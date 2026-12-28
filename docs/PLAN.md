@@ -93,11 +93,12 @@ here, in the code or on a card, is the section of that name: this list says whic
   › Instabox's boxes · › Boat's boxes · › Celesto's computers · › The tools of a box
 - [containers](plan/containers.md): before you change `--container`, or the engines that run one.
   › In a container
-- [machines](plan/machines.md): before you change how a router gives jobs to its runners, what a runner may run, or a
-  push from one.
-  › Your machines · › A job there · › While it runs · › The machines, in one list · › Limiting a machine to some
-  projects · › Their names · › Running without anyone there · › A runner that upgrades itself · › A push from a runner ·
+- [machines](plan/machines.md): before you change how a router gives jobs to its runners, or a push from one.
+  › Your machines · › A job there · › While it runs · › The machines, in one list · › Their names ·
+  › Running without anyone there · › A runner that upgrades itself · › A push from a runner ·
   › The jobs pushed from a runner · › In what order
+- [limits](plan/limits.md): before you change what a machine may be given.
+  › Limiting a machine to some projects · › Paused, and how much at most
 - [joining](plan/joining.md): before you change how a machine joins its router and finds it again, or anything that a
   machine without a key can reach.
   › Connecting them · › Finding the router again · › Joining by name · › What protects it
@@ -111,7 +112,7 @@ here, in the code or on a card, is the section of that name: this list says whic
 - [cloudflare](plan/cloudflare.md): before you change `src/cloudflare/`, or how `towerline router` sets it up.
   › The standby on Cloudflare · › What runs there · › What the container starts from · › Setting it up
 - [router-page](plan/router-page.md): before you change the dashboard's Router page.
-  › What it has · › A cloud's row · › A cloud's key
+  › What it has · › A machine's row · › A cloud's row · › A cloud's key
 - [interfaces](plan/interfaces.md): before you change the CLI's commands and `--json`, the dashboard's pages, or
   `menubar/`.
   › The command line · › The dashboard · › The menu bar · › The standby

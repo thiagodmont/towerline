@@ -141,6 +141,10 @@ Usage:
                                                         its address, or . for this folder's); --off: any
   towerline machines label <name> <label>... | --off    what a machine has (\`chrome\`), this one too: all its
                                                         labels, in place of those it had; --off: none
+  towerline machines slots <name> <number> | --off      use at most so many of a machine's slots, this one's
+                                                        too; --off: all it has
+  towerline machines pause <name> [--end]               give it no job until \`machines resume <name>\`: what it
+                                                        runs goes on to its end, or is ended now
   towerline machines rename <name> <new name>           call one otherwise, this one too, even while it runs jobs
   towerline machines remove <name> | --all              that machine may connect no more; or none may, and this
                                                         one gets a new certificate

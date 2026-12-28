@@ -106,7 +106,7 @@ export interface Commits {
  *
  * `exact`: whether only a repository's own address may answer for it, now. Git follows an address that sends it on to
  * another, signed in there as this machine's user: a machine limited to the first would be sent the second's code
- * (docs/plan/machines.md › Limiting a machine to some projects). GitHub's own only send a renamed repository's on to
+ * (docs/plan/limits.md › Limiting a machine to some projects). GitHub's own only send a renamed repository's on to
  * itself.
  */
 /**

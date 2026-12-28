@@ -192,7 +192,6 @@ export function machinesAway({ machines }: StandsFor, version: string): MachineV
     seenAt: null,
     used: null,
     running: [],
-    mayPush: null,
-    upgrade: null,
+    ...{ mayPush: null, paused: false, most: null, upgrade: null },
   }));
 }

@@ -290,10 +290,12 @@ export interface Target {
    * is a cloud's, to which they are nothing.
    */
   labelsFor?(job: JobRequest): readonly (readonly string[])[];
-  /** For the user's own machines, those that could run a job, by name, when none of them is there now. */
+  /** For the user's own machines, those that could run a job, by name, when none of them takes one now. */
   awaits?(job: Placed): readonly string[];
   /** For the user's other machines, those that could run a job, by name, there now or not. */
   able?(job: Placed): readonly string[];
+  /** For the user's other machines, those that the user has rest: a job that only they could run waits for them. */
+  paused?(): readonly string[];
   /** What it is called in a message, when its name isn't a word the project's settings may have used. */
   readonly called?: string;
   /** Why it won't run this job (one it can't run as it is: a commit not pushed), or nothing when it will. */
@@ -605,6 +607,12 @@ export class StartRefused extends Error {
     this.ends = ends;
   }
 }
+
+/**
+ * A start that surely made nothing, and that no one refused: its job goes back in the queue, as what it was to run on isn't
+ * to have it now.
+ */
+export class NotNow extends Error {}
 
 /** Why a request can't be queued, or nothing when it can. */
 export function invalid(request: JobRequest, targets: readonly Target[]): string | undefined {

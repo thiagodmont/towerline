@@ -65,6 +65,9 @@ export interface MachineView {
   projects: string[] | null;
   /** What its user says it has, for the jobs that need it. Null: it isn't known, as of the router on a runner. */
   labels: string[] | null;
+  /** Whether it is given no new job, as the router's user says; and how many of its slots at most are used. Null: all. */
+  paused: boolean;
+  most: number | null;
   /** The upgrade it makes by itself: to which version, and why it couldn't yet. Null: none, or it isn't known now. */
   upgrade: { to: string; why: string | null } | null;
 }
@@ -189,6 +192,33 @@ interface Kept {
   projects?: string[];
   /** What it has, as the router's user says: nothing, unless it says so. */
   labels?: string[];
+  /** How many of its slots the router uses at most: all, unless it says so. */
+  most?: number;
+  /** Whether it is given no new job: only when it isn't. */
+  paused?: true;
+}
+
+/** What is changed of a machine: what isn't named stays as it is. */
+export interface MachineChange {
+  name?: string;
+  /** Those it may run; null: every one. */
+  projects?: string[] | null;
+  labels?: readonly string[];
+  /** How many of its slots are used at most; null: all of them. */
+  most?: number | null;
+  paused?: boolean;
+}
+
+/** What is wrong with the most of its slots that a machine is given, or nothing. */
+export function mostSlotsProblem(most: unknown): string | undefined {
+  return Number.isInteger(most) && Number(most) >= 1 && Number(most) <= MOST_SLOTS
+    ? undefined
+    : `how many slots at most is a whole number, 1 to ${MOST_SLOTS} (\`towerline machines pause\` has a machine run none)`;
+}
+
+/** How many of a machine's slots the router may use; null while it hasn't said how many it has. */
+export function slotsGiven({ slots, most }: Pick<MachineView, "slots" | "most">): number | null {
+  return slots === null ? null : Math.min(slots, most ?? slots);
 }
 
 /** How long a code to join is good for. */
@@ -360,28 +390,48 @@ export class Machines {
     return found !== undefined && mayRun(found.projects ?? null, repo);
   }
 
-  /** Limits a machine to jobs of these repositories, or to none with null. Its name as kept. Throws when it can't. */
-  limit(name: string, projects: string[] | null): string {
+  /**
+   * Changes what this router's user says of a machine, all of it or nothing: its key, and what isn't named, stay. How it was.
+   * Throws, saying why, when it can't.
+   */
+  change(
+    name: string,
+    { name: to, projects, labels, most, paused }: MachineChange,
+  ): { name: string; labels: string[] } {
     const found = this.#find(name);
     if (found === undefined) throw new Error(`no machine is called \`${name}\``);
-    const { projects: _, ...rest } = found;
-    this.#keep(this.#kept.map((m) => (m === found ? { ...rest, ...(projects === null ? {} : { projects }) } : m)));
-    return found.name;
+    // `phone` may be `Phone`: it is no other machine's.
+    if (to !== undefined && !same(found.name, to)) this.checkFree(to);
+    const wrong = most == null ? undefined : mostSlotsProblem(most);
+    if (wrong !== undefined) throw new Error(wrong);
+    const its = { ...found };
+    if (to !== undefined) its.name = to;
+    if (projects === null) delete its.projects;
+    else if (projects !== undefined) its.projects = projects;
+    if (labels?.length === 0) delete its.labels;
+    else if (labels !== undefined) its.labels = labelList(labels);
+    if (most === null) delete its.most;
+    else if (most !== undefined) its.most = most;
+    if (paused === false) delete its.paused;
+    else if (paused === true) its.paused = true;
+    this.#keep(this.#kept.map((m) => (m === found ? its : m)));
+    if (its.name !== found.name) {
+      const live = this.#live.get(found.name);
+      this.#live.delete(found.name);
+      if (live !== undefined) this.#live.set(its.name, live);
+      for (const code of this.#codes.values()) if (code.joined === found.name) code.joined = its.name;
+    }
+    return { name: found.name, labels: found.labels ?? [] };
+  }
+
+  /** Whether this router's user has it rest. */
+  isPaused(name: string): boolean {
+    return this.#find(name)?.paused === true;
   }
 
   /** What a machine has, as this router's user says: nothing, for one that isn't there. */
   labels(name: string): string[] {
     return this.#find(name)?.labels ?? [];
-  }
-
-  /** Gives a machine these labels, in place of those it had: its name as kept, and those. Throws when it can't. */
-  label(name: string, labels: readonly string[]): { name: string; before: string[] } {
-    const found = this.#find(name);
-    if (found === undefined) throw new Error(`no machine is called \`${name}\``);
-    const { labels: before = [], ...rest } = found;
-    const has = labels.length === 0 ? rest : { ...rest, labels: labelList(labels) };
-    this.#keep(this.#kept.map((m) => (m === found ? has : m)));
-    return { name: found.name, before };
   }
 
   /** What the machine of this `id`'s code may run, while no machine used it. */
@@ -440,21 +490,6 @@ export class Machines {
     }
   }
 
-  /** Gives a machine another name, its key and what it may do as they were. Throws, saying why, when it can't. */
-  rename(from: string, to: string): string {
-    const found = this.#find(from);
-    if (found === undefined) throw new Error(`no machine is called \`${from}\``);
-    // `phone` may be `Phone`: it is no other machine's.
-    if (!same(from, to)) this.checkFree(to);
-    const before = found.name;
-    this.#keep(this.#kept.map((m) => (m === found ? { ...m, name: to } : m)));
-    const live = this.#live.get(before);
-    this.#live.delete(before);
-    if (live !== undefined) this.#live.set(to, live);
-    for (const code of this.#codes.values()) if (code.joined === before) code.joined = to;
-    return before;
-  }
-
   /** Throws, saying why, when no machine can be called `name` from now: one has it, or may join as it with a code. */
   checkFree(name: string): void {
     this.check(name);
@@ -476,17 +511,15 @@ export class Machines {
     const now = this.#now();
     return this.#kept
       .toSorted((a, b) => a.name.localeCompare(b.name))
-      .map(({ name, seenAt, about, mayPush, projects, labels = [] }) => {
+      .map(({ name, seenAt, about, mayPush, projects, labels = [], most = null, paused = false }) => {
         const connected = seenAt !== null && now - seenAt <= CONNECTED_MS && this.#live.has(name);
-        return viewOf(
-          name,
-          { router: false, runner: true },
-          { seenAt, connected },
-          this.#live.get(name) ?? about,
-          mayPush === true,
-          projects ?? null,
+        return viewOf(name, { router: false, runner: true }, { seenAt, connected }, this.#live.get(name) ?? about, {
+          mayPush: mayPush === true,
+          projects: projects ?? null,
           labels,
-        );
+          most,
+          paused,
+        });
       });
   }
 
@@ -532,12 +565,14 @@ function readKept(file: string): Kept[] {
   }
   try {
     const { machines } = JSON.parse(text) as { machines: Kept[] };
-    // A limit that can't be read is never none, and nor are labels.
-    const isKept = ({ name, key, projects, labels }: Kept) =>
+    // A limit that can't be read is never none, and nor are labels, or a pause.
+    const isKept = ({ name, key, projects, labels, most, paused }: Kept) =>
       MACHINE_NAME.test(name) &&
       /^[0-9a-f]{64}$/.test(key) &&
       (projects === undefined || isLimit(projects)) &&
-      (labels === undefined || labelsProblem(labels) === undefined);
+      (labels === undefined || labelsProblem(labels) === undefined) &&
+      (most === undefined || mostSlotsProblem(most) === undefined) &&
+      (paused === undefined || paused === true);
     if (!machines.every(isKept)) throw new Error();
     // Each is found by its name: of two with one, a key could have the other's limit.
     if (new Set(machines.map(({ name }) => name.toLowerCase())).size < machines.length) throw new Error();
@@ -552,15 +587,13 @@ function readKept(file: string): Kept[] {
   }
 }
 
-/** One machine of the list. What it runs is only said while it is connected. */
+/** One machine of the list. What it runs is only said while it is connected. `said`: what its router's user says of it. */
 export function viewOf(
   name: string,
   role: Role,
   { here = false, connected, seenAt }: { here?: boolean; connected: boolean; seenAt: number | null },
   about: (Known & Partial<About>) | null,
-  mayPush: boolean | null = null,
-  projects: string[] | null = null,
-  labels: string[] | null = null,
+  said: Partial<Pick<MachineView, "mayPush" | "projects" | "labels" | "most" | "paused">> = {},
 ): MachineView {
   return {
     name,
@@ -576,9 +609,7 @@ export function viewOf(
     containers: about === null || (here && about.containers === undefined) ? null : about.containers === true,
     used: connected ? (about?.used ?? null) : null,
     running: connected ? (about?.running ?? []) : [],
-    mayPush,
-    projects,
-    labels,
+    ...{ mayPush: null, projects: null, labels: null, paused: false, most: null, ...said },
     upgrade: connected && about?.upgrade !== undefined ? { why: null, ...about.upgrade } : null,
   };
 }
@@ -614,20 +645,30 @@ export function atOnce(slots: number): string {
 export function machineStatus(machine: MachineView, router: MachineView | undefined, now: number): [string, string] {
   const { connected, seenAt, mayPush, here } = machine;
   const pushes = mayPush === true ? ", may push" : "";
+  const rests = machine.paused ? (here ? `paused by ${router?.name ?? "its router"}` : "paused by you") : undefined;
+  const first = rests === undefined ? "" : `${rests}, `;
   const is = machine === router ? "router" : here ? "runner" : "connected";
   if (!connected) {
     const off = seenAt === null ? "never connected" : `offline for ${ago(now - seenAt)}`;
-    return [`${machine === router ? "router, " : ""}${off}${pushes}`, "-"];
+    return [`${machine === router ? "router, " : ""}${first}${off}${pushes}`, "-"];
   }
   const theirs = router?.version ?? null;
   if (machine !== router && machine.version !== null && theirs !== null && machine.version !== theirs) {
     // One that upgrades itself, to that version: under way, or why not yet. (An agent from before says none.)
     const its = machine.upgrade?.to === theirs ? machine.upgrade : null;
-    if (its !== null && its.why === null) return [`upgrading itself${pushes}`, `to ${its.to}`];
+    if (its !== null && its.why === null) return [`${first}upgrading itself${pushes}`, `to ${its.to}`];
     const why = its === null ? "" : ` (it couldn't by itself: ${its.why})`;
-    return [`needs upgrade${pushes}`, `${olderOf(machine.version, theirs, "").trim()}${why}`];
+    return [`${first}needs upgrade${pushes}`, `${olderOf(machine.version, theirs, "").trim()}${why}`];
   }
-  return [`${is}${pushes}`, doing(machine)];
+  return [`${rests ?? is}${pushes}`, doing(machine)];
+}
+
+/** A machine's slots, in a few words: those in use, of those it has, and how many of them are used at most. */
+export function slotsInUse({ slots, used, most }: MachineView): string {
+  if (slots === null) return "-";
+  const its = used === null ? `${slots}` : `${used} of ${slots}`;
+  // (An agent from before it says none.)
+  return (most ?? slots) >= slots ? its : `${its}, at most ${most}`;
 }
 
 /** What a machine may run, in a few words. */
@@ -646,7 +687,7 @@ export function machinesText(view: MachinesView, now: number): string {
   const labelled = view.machines.some((m) => (m.labels ?? []).length > 0);
   const rows = view.machines.map((m) => {
     const [status, does] = machineStatus(m, router, now);
-    const slots = m.slots === null ? "-" : m.used === null ? `${m.slots}` : `${m.used} of ${m.slots}`;
+    const slots = slotsInUse(m);
     const may = limited ? [m === router ? "-" : mayRunText(m.projects ?? null)] : [];
     const has = labelled ? [(m.labels ?? []).join(", ") || "-"] : [];
     return [`${m.name}${m.here ? " (here)" : ""}`, status, slots, ...may, ...has, does];
