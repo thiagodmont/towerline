@@ -199,6 +199,26 @@ describe("whose a push is", () => {
     expect(its.taken.filter(([by]) => by === "router")).toEqual([]);
   });
 
+  it("stays the router's, once it has them, when it is silent for less than two minutes", async () => {
+    // One whose standby still has work, and one whose standby can't be asked nor stopped.
+    for (const failing of [{}, { run: 1, stop: 1 }]) {
+      const its = await world();
+      its.router.sleeps();
+      const there = its.push();
+      await its.time.pass(10 * MINUTE);
+      its.outside.start(there, "standby", 90 * MINUTE);
+      Object.assign(its.failing, failing);
+      its.router.wakes();
+      await its.time.pass(ANYWAY_MS + 2 * MINUTE);
+      expect(its.router.last?.yours).toBe(true);
+      its.router.sleeps();
+      await its.time.pass(GAP_MS + 10_000);
+      its.router.wakes();
+      await its.time.pass(1000);
+      expect(its.router.last?.yours).toBe(true);
+    }
+  });
+
   it("is the router's at once when its standby never started, however long that waits to be tried again", async () => {
     const its = await world();
     its.failing.start = 1;

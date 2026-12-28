@@ -240,7 +240,7 @@ export class Starter {
         ...{ heard: now, since: now, round: 0, parcels: [], leftover: false, names: 0 },
         ...{ version: beat.version, stand: beat.stand, repositories: [] },
       };
-      if (now - kept.heard >= (kept.standing?.takes === true ? GAP_MS : SILENT_MS)) kept.since = now;
+      if (now - kept.heard >= (isTheirs(kept) ? GAP_MS : SILENT_MS)) kept.since = now;
       const repositories = beat.standsFor.repositories.map(({ repo }) => String(repo));
       Object.assign(kept, { heard: now, version: beat.version, stand: beat.stand, repositories });
       const said = JSON.stringify(beat.standsFor);
@@ -443,13 +443,14 @@ export class Starter {
   }
 
   /** Asks the standby for what is new, and keeps it. */
-  async #look(kept: Kept, standing: Standing): Promise<void> {
+  async #look(kept: Kept, { has }: Standing): Promise<void> {
     const host = this.#host;
-    const { has } = standing;
     const away = host.now() - kept.heard >= SILENT_MS;
     const ask: Look = {
       ...(has === undefined ? {} : { has }),
-      ...(goesOn(kept, standing, host.now()) ? { take: kept.round } : {}),
+      // Until its router is back, and not only awake for a moment. That one is told that they are its own once this one said that
+      // it takes no more.
+      ...(kept.stand && (away || (isTheirs(kept) && !isBack(kept))) ? { take: kept.round } : {}),
       hand: !kept.stand || (!away && isBack(kept)),
     };
     const looked = lookedOf(await host.run(["standby", "look"], JSON.stringify(ask), LOOK_MS));
@@ -536,14 +537,8 @@ export class Starter {
 /** Whether the router was heard for a minute, which isn't that it was heard a minute ago. */
 const isBack = ({ heard, since }: Kept): boolean => heard - since >= BACK_MS;
 
-/**
- * Whether a standby takes new pushes: its router is away, or woke for a moment and holds none of this round. That one is told
- * that they are its own only once this one said that it takes no more.
- */
-function goesOn(kept: Kept, { takes }: Standing, now: number): boolean {
-  if (!kept.stand || now - kept.heard >= SILENT_MS) return kept.stand;
-  return takes && kept.had !== kept.round && !isBack(kept);
-}
+/** Whether the pushes are the standby's alone: its router holds none of this round, as it may (`ANYWAY_MS`). */
+const isTheirs = ({ standing, had, round }: Kept): boolean => standing?.takes === true && had !== round;
 
 /**
  * The router's repositories but those that the keys aren't enough for, as they were tried last: a standby may watch one of them
