@@ -256,6 +256,10 @@ describe("the keys saved here", () => {
     expect(await keys.test("boat")).toBeUndefined();
     why = "it was revoked";
     expect(await keys.test("boat")).toBe("… was revoked");
+    // Nor is it in what fails.
+    const fails = new Keys({ saved, given: () => given, tries: (_, key) => Promise.reject(new Error(`no ${key}`)) });
+    await expect(fails.test("boat")).rejects.toThrow("no …");
+    await expect(fails.set("boat", NEXT)).rejects.toThrow("no …");
     // One that can't be read is tried with no other in its place.
     vault.wrong = "it is locked";
     const again = new SavedKeys(file(), { vault });

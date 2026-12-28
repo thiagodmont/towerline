@@ -281,8 +281,8 @@ export class Keys {
    */
   set(name: string, key: string, signal?: AbortSignal): Promise<void> {
     return this.#inTurn(async () => {
-      const why = await this.#tries(name, key);
-      if (why !== undefined) throw new Error(unsaid(why, key));
+      const why = await this.#asks(name, key);
+      if (why !== undefined) throw new Error(why);
       if (signal?.aborted) throw new Error("nobody waits for it any more");
       await this.#saved.save(name, key);
     });
@@ -298,8 +298,18 @@ export class Keys {
       // The file is read again when it couldn't be, and may have none for it: the variable's isn't one that is saved here.
       if (its.saved === undefined) throw new Error(noneSaved(name));
       const key = its.value as string;
-      return unsaid((await this.#tries(name, key)) ?? "", key) || undefined;
+      return this.#asks(name, key);
     });
+  }
+
+  /** Why no job could run with a key now, in words that never have it: neither what its provider says, nor what fails. */
+  async #asks(name: string, key: string): Promise<string | undefined> {
+    try {
+      const why = await this.#tries(name, key);
+      return why === undefined ? undefined : unsaid(why, key);
+    } catch (error) {
+      throw new Error(unsaid((error as Error).message, key));
+    }
   }
 
   /** Forgets one: whether there was one. What `may` throws then, once it is its turn, keeps it. */

@@ -32,6 +32,10 @@ to test, replace or remove, the last once asked again. Each machine has its own 
   told is what `towerline keys` says: its last 4 characters.
 - **The field is no password's.** A browser offers to keep what is typed in one of those, whatever the page asks, and the owner
   wants no key kept there. So it is a text whose letters the page's style hides, with no autofill and no spelling looked up (a
-  browser may send that away). What it costs: what is typed there can be copied again until it is saved.
+  browser may send that away). What it costs: until it is saved, what is typed there can be copied
+  again, and a program that reads the screen (assistive technology) is told its letters, not dots.
 - **It is tried, then saved**, by the agent, as the command does (`docs/plan/targets.md` › Keys saved here): not when the page was
-  closed meanwhile.
+  closed, or left for another, meanwhile. What came of a test says when that was, and goes with the key that it was of.
+- **Whoever has the dashboard's key can put a key of their own there**, and so have the cloud's jobs, with their code, run in
+  their account. They already could run a job here again, and add a machine: that key stays in the page's browser alone, and
+  changes when a ticket is used twice.

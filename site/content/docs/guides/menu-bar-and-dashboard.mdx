@@ -151,7 +151,7 @@ State (with how many runs each has) and stretch (24 hours, 7 or 30 days) apply t
 - The agent serves the dashboard on `127.0.0.1` only, on a free port, from the first time it is asked until it stops.
 - It needs a key: 32 random bytes, new each time the agent starts, kept in its memory only. The address `towerline dashboard` prints carries it after `#`, which a browser never sends to a server. The page sends it in a header.
 - The browser is opened with a ticket instead of the key, good once and for a minute, which the page trades for the key. A ticket used twice means someone else had it: the key is replaced, and open pages need to be opened again.
-- The dashboard cancels nothing, and runs no command of anyone's. It only reads, except for what it does with its key and only from its own page: it changes this machine's settings and [its machines](/docs/targets/machine), pauses its standby, and runs again a job that ran here before, for the same commit. It never shows a provider's key: only the name of its variable or, for one [saved here](/docs/targets/keys), its last 4 characters.
+- The dashboard cancels nothing, and runs no command of anyone's. It only reads, except for what it does with its key and only from its own page: it changes this machine's settings and [its machines](/docs/targets/machine), saves, tries and removes [its clouds' keys](/docs/targets/keys), pauses its standby, and runs again a job that ran here before, for the same commit. It never shows a provider's key: only the name of its variable or, for one [saved here](/docs/targets/keys), its last 4 characters.
 
 ## Next
 

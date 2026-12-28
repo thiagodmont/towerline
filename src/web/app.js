@@ -503,9 +503,9 @@ function showCode() {
 
 /**
  * Asks the agent to change its machines, or a cloud's key: what it answered, or why it changed nothing, said in `said`
- * (with `more` to say of that), or `silent`, when it didn't answer.
+ * (with `more` to say of that), or `silent`, when it didn't answer. Aborted by `signal`, the agent hears that nobody waits.
  */
-async function change(path, body, said, { more = "", silent = "The agent didn't answer: try again." } = {}) {
+async function change(path, body, said, { more = "", silent = "The agent didn't answer: try again.", signal } = {}) {
   saves++;
   try {
     const res = await fetch(`/api/${path}`, {
@@ -513,6 +513,7 @@ async function change(path, body, said, { more = "", silent = "The agent didn't 
       headers: { authorization: `Bearer ${localStorage.getItem(KEY) ?? ""}`, "content-type": "application/json" },
       body: JSON.stringify(body),
       cache: "no-store",
+      signal,
     });
     const text = await res.text();
     if (res.ok) return JSON.parse(text);
@@ -688,6 +689,10 @@ function typedKey(form) {
   save.setAttribute("aria-disabled", String(key.value.trim() === ""));
 }
 
+/** The key being tried to be saved, while its page is there: left, no one would hear whether it was, so it isn't. */
+let saving;
+window.addEventListener("hashchange", () => saving?.abort());
+
 /** Sends what a cloud's form asks of its key: to save the one typed, once the cloud takes it, to try the saved one, to remove it. */
 async function changeKey(form, submitter) {
   const { key: field } = form.elements;
@@ -721,7 +726,9 @@ async function changeKey(form, submitter) {
       if (answer !== undefined) {
         const { why } = answer;
         said.replaceChildren(
-          ...quoted(why === null ? "It works: a job could run there now." : `It doesn't work now: ${why}.`),
+          ...quoted(
+            why === null ? `It works: a job could run there at ${clock()}.` : `It didn't work at ${clock()}: ${why}.`,
+          ),
         );
         said.classList.toggle("refused", why !== null);
       }
@@ -731,12 +738,15 @@ async function changeKey(form, submitter) {
     // It is saved if it works, unless this page goes: there is nothing here to cancel.
     cancel.hidden = true;
     field.readOnly = true;
+    saving = new AbortController();
     const otherwise = {
+      signal: saving.signal,
       more: " Nothing was changed.",
       silent: "The agent didn't answer: it may be saved still. Look again in a moment.",
     };
     if ((await change(path, { key: field.value.trim() }, said, otherwise)) === undefined) {
-      field.setAttribute("aria-invalid", "true");
+      if (location.hash === hash) field.setAttribute("aria-invalid", "true");
+      else field.value = "";
       return;
     }
     // Nothing of it stays here.
@@ -752,6 +762,7 @@ async function changeKey(form, submitter) {
       location.hash = saved.slice(1);
     }
   } finally {
+    saving = undefined;
     delete form.dataset.saving;
     button.textContent = words;
     button.setAttribute("aria-disabled", "false");
