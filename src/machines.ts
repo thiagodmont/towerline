@@ -28,6 +28,8 @@ export interface About {
   running: { project: string; name: string }[];
   /** Whether it can make a container for a job now: only when it can. */
   containers?: true;
+  /** Whether it asks its router's standby for jobs too, as its user says there: only when it does. */
+  standby?: true;
   /** What it does about its router having another version, when it upgrades itself. */
   upgrade?: Upgrade;
 }
@@ -39,7 +41,7 @@ export interface Upgrade {
 }
 
 /** What a router keeps of what a machine says. */
-type Known = Pick<About, "version" | "system" | "arch" | "slots" | "containers">;
+type Known = Pick<About, "version" | "system" | "arch" | "slots" | "containers" | "standby">;
 
 /** One machine, as the list says it. What isn't known of one that never connected is null. */
 export interface MachineView {
@@ -56,6 +58,8 @@ export interface MachineView {
   slots: number | null;
   /** Whether it can make a container for a job, as it last said. Null for a router itself, which doesn't look. */
   containers: boolean | null;
+  /** Whether it asks its router's standby for jobs too, as it last said: only when it does. */
+  standby?: true;
   /** Null when it isn't connected: what it runs now isn't known. */
   used: number | null;
   running: { project: string; name: string }[];
@@ -144,7 +148,10 @@ export function runningJobs(jobs: readonly { project: string; name: string }[]):
 /** What another machine says of itself, checked: it is shown here, and goes on to the dashboard. */
 export function parseAbout(value: unknown): About | string {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "a machine says what it is";
-  const { version, system, arch, slots, used, running, containers, upgrade } = value as Record<string, unknown>;
+  const { version, system, arch, slots, used, running, containers, standby, upgrade } = value as Record<
+    string,
+    unknown
+  >;
   if (!isWord(version, A_VERSION) || !isWord(system, A_KIND) || !isWord(arch, A_KIND)) {
     return "a machine says its `version`, `system` and `arch`";
   }
@@ -166,6 +173,7 @@ export function parseAbout(value: unknown): About | string {
     used: most(used),
     running: runningJobs(running),
     ...(containers === true ? { containers } : {}),
+    ...(standby === true ? { standby } : {}),
     ...upgradeSaid(upgrade),
   };
 }
@@ -369,6 +377,12 @@ export class Machines {
     return this.#kept.map((m) => m.key);
   }
 
+  /** What a standby's starter knows a machine by (`machineKey`): another for one that joined again. Nothing of its key is in it. */
+  standbyId(name: string): string | undefined {
+    const key = this.#find(name)?.key;
+    return key === undefined ? undefined : hash(`standby ${key}`).slice(0, 32);
+  }
+
   /** Whether a machine's pushes run here. */
   mayPush(name: string): boolean {
     return this.#find(name)?.mayPush === true;
@@ -528,8 +542,12 @@ export class Machines {
   }
 
   #seen(machine: Kept, about: About, write: boolean): void {
-    const { version, system, arch, slots, containers } = about;
-    const known: Known = { version, system, arch, slots, ...(containers === true ? { containers } : {}) };
+    const { version, system, arch, slots, containers, standby } = about;
+    const known: Known = {
+      ...{ version, system, arch, slots },
+      ...(containers === true ? { containers } : {}),
+      ...(standby === true ? { standby } : {}),
+    };
     const before = { seenAt: machine.seenAt, about: machine.about };
     const changed = JSON.stringify(machine.about) !== JSON.stringify(known);
     machine.seenAt = this.#now();
@@ -607,6 +625,7 @@ export function viewOf(
     slots: about?.slots ?? null,
     // Of the machine asked, only a runner looks: what isn't known isn't said to be no.
     containers: about === null || (here && about.containers === undefined) ? null : about.containers === true,
+    ...(about?.standby === true ? { standby: true as const } : {}),
     used: connected ? (about?.used ?? null) : null,
     running: connected ? (about?.running ?? []) : [],
     ...{ mayPush: null, projects: null, labels: null, paused: false, most: null, ...said },

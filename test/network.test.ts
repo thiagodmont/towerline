@@ -1132,6 +1132,74 @@ describe("a runner's asks", () => {
   });
 });
 
+describe("a runner that asks its router's standby too", () => {
+  it("says what it heard of it last, also what it can't take, and keeps it while its router says nothing else", async () => {
+    const its = { address: "https://standby.example", machine: "a".repeat(32), key: "b".repeat(64), repositories: [] };
+    const one = { id: "1".repeat(32), ...its };
+    const other = { id: "2".repeat(32), ...its };
+    const says = [
+      { standby: one },
+      { lent: true },
+      { standby: { id: "new" } },
+      { standby: other },
+      { standby: null },
+      {},
+    ];
+    const heard: unknown[] = [];
+    let held = Promise.withResolvers<void>();
+    const { cert, key } = makeCertificate();
+    const mac = Bun.serve({
+      ...{ hostname: "127.0.0.1", port: 0, tls: { cert, key } },
+      fetch: async (req) => {
+        const asked = (await req.json()) as { standby?: unknown; lent?: unknown };
+        heard.push([asked.standby, asked.lent]);
+        if (says.length === 0) await held.promise;
+        const answer = { name: "phone", router: { name: "mac", about }, mayPush: false, labels: [] };
+        return Response.json({ ...answer, ...says.shift() });
+      },
+    });
+    const router: RouterFile = { address: `https://127.0.0.1:${mac.port}`, name: "phone", cert, key: "c".repeat(64) };
+    const kept: unknown[] = [];
+    let asks = true;
+    const link = new Link({
+      ...{ router, about: () => about, say: () => {}, work: { ask: () => ({ free: 1, jobs: [] }), take: () => {} } },
+      ...{ retryMs: 10, asksStandby: () => asks, kept: ({ standby }) => void kept.push(standby?.id) },
+    });
+    try {
+      await until("it to have heard them all", () => heard.length === 7);
+      expect(heard).toEqual([
+        ...[
+          ["", false],
+          [one.id, false],
+          [one.id, true],
+          ["new", false],
+          [other.id, false],
+        ],
+        ...[
+          ["", false],
+          ["", false],
+        ],
+      ]);
+      // The first is as it joined (its labels); each other is a change of this.
+      expect(kept).toEqual([one.id, undefined, other.id, undefined]);
+      // With its setting off it says nothing of it, and forgets what it had.
+      says.push({ standby: one }, {}, {});
+      held.resolve();
+      await until("it to have it again", () => router.standby?.id === one.id && says.length === 0);
+      held = Promise.withResolvers();
+      asks = false;
+      says.push({}, {});
+      link.changed();
+      await until("it to forget it", () => router.standby === undefined);
+      expect([kept.at(-1), heard.at(-1)]).toEqual([undefined, [undefined, undefined]]);
+    } finally {
+      held.resolve();
+      await link.stop();
+      await mac.stop(true);
+    }
+  });
+});
+
 describe("a router whose address changed", () => {
   it("says all that changed of one at once under its new name, to what gives it jobs", async () => {
     const p = paths(home("mac"));

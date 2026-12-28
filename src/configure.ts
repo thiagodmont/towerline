@@ -57,6 +57,8 @@ export interface ConfigView {
   router: Setting<string | null>;
   /** `router`: it upgrades itself to its router's version; null: by hand. The agent goes by the file as it is. */
   upgrade: Setting<string | null>;
+  /** Whether it runs jobs for its router's standby too, while that router is away. */
+  standby: Setting<boolean>;
   /** The variable that says the agent's targets over the file, when one does (`TOWERLINE_TARGETS`). */
   targetsOver: string | null;
   /** Whether the agent runs with other settings than these, and takes these once restarted. */
@@ -135,6 +137,7 @@ export function configView(p: Paths, info?: AgentInfo): ConfigView {
     listen,
     router,
     upgrade: { value: config.upgrade ?? null, set: config.upgrade !== undefined, running: null },
+    standby: { value: config.standby === true, set: config.standby !== undefined, running: null },
     targetsOver,
     restart,
   };
@@ -175,6 +178,7 @@ export function configText(view: ConfigView): string {
     none("router", view.router) +
     // An agent from before it doesn't say it.
     (view.upgrade === undefined ? "" : none("upgrade", view.upgrade, "by hand")) +
+    (view.standby === undefined ? "" : line("standby", view.standby, (on) => (on ? "on" : "off"))) +
     `file: ${view.file}\n`
   );
 }
@@ -190,6 +194,7 @@ const SETTINGS = [
   "listen",
   "router",
   "upgrade",
+  "standby",
 ];
 
 /** The change `set <setting> <value>` or `unset <setting>` asks for (`value` undefined), or what is wrong with it. */
@@ -209,6 +214,12 @@ function changeOf(setting: string, value: string | undefined): ConfigChange | st
     return value.trim() === TO_ROUTER
       ? { upgrade: TO_ROUTER }
       : `\`upgrade\` is \`${TO_ROUTER}\`: this machine then goes to its router's version by itself (\`config unset upgrade\`: by hand)`;
+  }
+  if (setting === "standby") {
+    if (value === undefined) return { standby: null };
+    const said = value.trim();
+    if (said === "on" || said === "off") return { standby: said === "on" ? true : null };
+    return "`standby` is `on` (this machine runs jobs for its router's standby too, while that router is away) or `off`";
   }
   if (setting === "listen" || setting === "router") return { [setting]: value?.trim() ?? null };
   const [what, name] = setting.split(".") as [string, string];
@@ -452,6 +463,7 @@ export function aboutNow({
   used = 0,
   running = [],
   containers,
+  standby,
   upgrade,
 }: Pick<About, "slots"> & Partial<About>): About {
   const system = systemsOf(process.platform)[0] ?? process.platform;
@@ -463,6 +475,7 @@ export function aboutNow({
     used,
     running: runningJobs(running),
     ...(containers === true ? { containers } : {}),
+    ...(standby === true ? { standby } : {}),
     ...(upgrade === undefined ? {} : { upgrade }),
   };
 }

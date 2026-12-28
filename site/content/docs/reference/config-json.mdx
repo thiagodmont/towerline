@@ -66,6 +66,10 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
       type: "string",
       description: "router: this machine goes to its router's version by itself, when that is a newer release. Not there by default: you upgrade it. Since 0.30.0.",
     },
+    standby: {
+      type: "boolean",
+      description: "true: this machine runs jobs for its router's standby too, while that router is away. Not there by default: it runs its router's alone. Since 0.33.0.",
+    },
   }}
 />
 
@@ -111,7 +115,7 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 
 - it can't be read, or isn't JSON;
 - it isn't a JSON object;
-- it has a key other than `slots`, `targets`, `keys`, `most`, `size`, `listen`, `router`, `name`, `labels` and `upgrade` (a typo);
+- it has a key other than `slots`, `targets`, `keys`, `most`, `size`, `listen`, `router`, `name`, `labels`, `upgrade` and `standby` (a typo);
 - `slots` isn't a whole number, 0 or more;
 - `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
 - `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name;
@@ -120,7 +124,8 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 - `listen` isn't a host and a port, or several with commas, each once, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots;
 - `name` isn't 1 to 32 letters, digits and `-`;
 - `labels` isn't a list of [labels](/docs/reference/cli#machines);
-- `upgrade` isn't `router`.
+- `upgrade` isn't `router`;
+- `standby` isn't `true`.
 
 ## What's in Towerline's folder
 

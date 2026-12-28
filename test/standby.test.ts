@@ -76,6 +76,10 @@ describe("whom a standby stands in for", () => {
     expect(said({}, new Array(101).fill(phone))).toContain("100 at most");
     expect(said({}, [{ ...phone, name: "" }])).toContain("`machines`: a machine's `name`");
     expect(said({}, [{ ...phone, projects: [1] }])).toContain("`projects`");
+    for (const wrong of [{ asks: "x" }, { asks: 1 }, { paused: false }, { most: 0 }, { most: "2" }])
+      expect(said({}, [{ ...phone, ...wrong }])).toContain(`\`${Object.keys(wrong)[0]}\``);
+    const its = { ...phone, asks: "0123456789abcdef".repeat(2), paused: true, most: 1 };
+    expect(said({}, [its])).toEqual({ ...standsFor, machines: [{ ...its, projects: null }] } as never);
     expect(said({}, [phone])).toEqual(standsFor);
     const all = (its: object) => parseStandsFor({ ...standsFor, ...its });
     const web = {
@@ -117,6 +121,16 @@ describe("whom a standby stands in for", () => {
   it("has its other machines in the list, none of them there", () => {
     expect(machinesAway(standsFor, "1.2.3")).toMatchObject([
       { name: "phone", ...HERE, slots: 1, labels: ["gpu"], connected: false, here: false, version: "1.2.3" },
+    ]);
+    const rests = {
+      ...standsFor,
+      machines: standsFor.machines.map((its) => ({ ...its, paused: true as const, most: 1 })),
+    };
+    expect(
+      [standsFor, rests].flatMap((its) => machinesAway(its, "1").map(({ paused, most }) => [paused, most])),
+    ).toEqual([
+      [false, null],
+      [true, 1],
     ]);
   });
 });

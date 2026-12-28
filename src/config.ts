@@ -34,6 +34,8 @@ export interface Config {
   router?: string;
   /** Whether it upgrades itself: to its router's version (`router`), or never, when the file doesn't say. */
   upgrade?: typeof TO_ROUTER;
+  /** Whether it runs jobs for its router's standby too, while that router is away; not, when the file doesn't say. */
+  standby?: true;
   /** This machine's name among the user's others; when the file doesn't say, one made from its host's (`machineName`). */
   name?: string;
   /** What this machine has, for the jobs that need it (`src/labels.ts`); a runner's are its router's to say. */
@@ -75,7 +77,7 @@ function checked(value: unknown, p: Paths): Config {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new Error(`\`${p.config}\` is a JSON object, such as {"slots": 2}`);
   }
-  const { slots, targets, keys, most, size, listen, router, name, labels, upgrade, ...rest } = value as Record<
+  const { slots, targets, keys, most, size, listen, router, name, labels, upgrade, standby, ...rest } = value as Record<
     string,
     unknown
   >;
@@ -105,12 +107,16 @@ function checked(value: unknown, p: Paths): Config {
       `\`${p.config}\`: \`upgrade\` is \`${TO_ROUTER}\` (to its router's version, by itself), or not there`,
     );
   }
+  if (standby !== undefined && standby !== true) {
+    throw new Error(`\`${p.config}\`: \`standby\` is true (it runs its router's standby's jobs too), or not there`);
+  }
   const named = {
     ...(name === undefined ? {} : { name }),
     ...(labels === undefined ? {} : { labels: labelList(labels as string[]) }),
     ...(listen === undefined ? {} : { listen: listen as string }),
     ...(router === undefined ? {} : { router: router as string }),
     ...(upgrade === undefined ? {} : { upgrade: TO_ROUTER as typeof TO_ROUTER }),
+    ...(standby === undefined ? {} : { standby: true as const }),
     ...(targets === undefined ? {} : { targets: [...(targets as string[])] }),
     ...(keys === undefined ? {} : { keys: { ...(keys as Record<string, string>) } }),
     ...(most === undefined ? {} : { most: { ...(most as Record<string, number>) } }),
@@ -220,6 +226,8 @@ export interface ConfigChange {
   /** The code `towerline machines add` makes on the router (`joining`). */
   router?: string | null;
   upgrade?: string | null;
+  /** Null, or false: not. */
+  standby?: boolean | null;
   /** This machine's name (`machines rename`, which says first when another has it). */
   name?: string;
   /** This machine's labels, all of them (`machines label`). */
@@ -268,7 +276,7 @@ export function changeConfig(p: Paths, change: unknown): { config: Config; write
   checked(before, p);
   const after: Record<string, unknown> = { ...(before as Record<string, unknown>) };
   for (const [name, value] of Object.entries(change)) {
-    if (value === null) delete after[name];
+    if (value === null || (name === "standby" && value === false)) delete after[name];
     else if (BY_CLOUD.includes(name) && isObject(value)) {
       const all = { ...(after[name] as Record<string, unknown> | undefined), ...value };
       const left = Object.entries(all).filter(([, its]) => its !== null);

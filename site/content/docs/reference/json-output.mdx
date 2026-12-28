@@ -1013,6 +1013,7 @@ This machine's settings, as `towerline config` says them; `config set`, `unset`,
 | `most.<target>`, `size.instabox` | object | The same, for how many jobs run at once at most on a cloud target, and the size of its boxes: `value` is `null` when the file doesn't say. Since 0.33.0. |
 | `listen`, `router` | object | The same, for where it listens for other machines and the router it runs jobs for: `value` is `null` for none. Several addresses of `listen` have commas between them (since 0.22.0). Since 0.18.0. |
 | `upgrade` | object | The same, for whether it upgrades itself: `value` is `router` (to its router's version) or `null` (by hand). `running` is always `null`: the agent goes by the file. Since 0.30.0. |
+| `standby` | object | The same, for whether this machine runs jobs for its router's standby too: `value` is `true` or `false`. `running` is always `null`. Since 0.33.0. |
 | `targetsOver` | string or `null` | `TOWERLINE_TARGETS` when the agent was started with it: its targets come from there, over the file. |
 | `restart` | boolean | Whether the agent takes these settings only once restarted. |
 | `goesOn` | array | After a change only, and only when there are some: the jobs (`id`, `project`, `name`) that run on a target it turned off, to their end. Since 0.33.0. |
@@ -1040,6 +1041,7 @@ This machine's settings, as `towerline config` says them; `config set`, `unset`,
   "listen": { "value": "192.168.1.10:7433", "set": true, "running": "192.168.1.10:7433" },
   "router": { "value": null, "set": false, "running": null },
   "upgrade": { "value": null, "set": false, "running": null },
+  "standby": { "value": false, "set": false, "running": null },
   "targetsOver": null,
   "restart": true
 }
@@ -1097,6 +1099,7 @@ Every machine that shares this one's queue, the router first. Since 0.18.0.
 | `machines[].paused` | boolean | Whether its router's user [paused](/docs/reference/cli#machines) it: it gets no job. Since 0.33.0. |
 | `machines[].most` | number or `null` | How many of its slots the router uses at most ([`machines slots`](/docs/reference/cli#machines)); `null` for all of them, and on a runner, which isn't told. Since 0.33.0. |
 | `machines[].upgrade` | object or `null` | On a runner that [upgrades itself](/docs/targets/machine#let-a-runner-upgrade-itself), while it isn't at its router's version: `to`, the version it goes to, and `why`, a string when it couldn't yet, else `null`. Since 0.30.0. |
+| `machines[].standby` | boolean | `true` on a machine that runs jobs for its router's standby too, as it last said; not there on the others. Since 0.33.0. |
 
 ```json title="docs/samples/machines.json"
 {

@@ -8,6 +8,7 @@ import { MACHINE_NAME } from "./routing.ts";
 import { printable } from "./run.ts";
 import { MoveRefused } from "./store.ts";
 import { JOIN_MS, type Strangers, smallBody, sourceOf } from "./strangers.ts";
+import type { ToldStandby } from "./toldstandby.ts";
 
 /*
  * What the router's runners ask it (docs/plan/joining.md › What protects it): a server of its own, on the address the
@@ -68,6 +69,11 @@ export function serveRunners(options: {
   strangers: Strangers;
   /** The machines that ask to join by name, while it waits for one. */
   byName: ByName;
+  /**
+   * What a machine that asks its router's standby too is told of that one, and whether it may ask now though its router is there:
+   * the pushes are lent. Nothing with no standby to ask, and what it has holds while that isn't known.
+   */
+  standby?: (name: string) => Promise<{ told: ToldStandby; lent: boolean } | "unknown" | undefined>;
   /** A code for the machine that joins by name, for the `machines add` of this `id`. */
   codeFor: (id: string) => Promise<string | undefined>;
   holdMs?: number;
@@ -254,10 +260,20 @@ export function serveRunners(options: {
       const ask = parseAsk(body);
       if (typeof ask === "string") return says(400, { error: ask });
       machines.heard(name, about);
+      // What it has of its standby, by its id, as it says itself: only one that asks that one too.
+      const { standby: has, lent = false } = body;
+      const there = typeof has === "string" ? await options.standby?.(name) : "unknown";
+      // Meanwhile too it may have been removed, or named otherwise.
+      name = machines.of(key);
+      if (name === undefined) return refused(401, "no machine has this key");
+      const standby = there === "unknown" ? undefined : there;
+      const isOther = there !== "unknown" && has !== (standby?.told.id ?? "");
       // It heard otherwise last: that changed between two of its asks, or the answer that said so was lost.
       const isNews =
         (body.labels !== undefined && !Bun.deepEquals(body.labels, machines.labels(name))) ||
-        (body.paused !== undefined && body.paused !== machines.isPaused(name));
+        (body.paused !== undefined && body.paused !== machines.isPaused(name)) ||
+        isOther ||
+        (there !== "unknown" && lent !== (standby?.lent ?? false));
       // That is answered at once, and so is its first ask: it learns that it is connected.
       const over =
         body.wait === false || isNews
@@ -276,6 +292,8 @@ export function serveRunners(options: {
         mayPush: machines.mayPush(name),
         labels: machines.labels(name),
         ...(machines.isPaused(name) ? { paused: true } : {}),
+        ...(isOther ? { standby: standby?.told ?? null } : {}),
+        ...(standby?.lent === true ? { lent: true } : {}),
         ...(job === undefined ? {} : { job }),
       });
     },

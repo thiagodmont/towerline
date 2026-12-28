@@ -5,11 +5,13 @@ import { hostOf } from "./codehost.ts";
 import type { Copy } from "./copy.ts";
 import { Holding } from "./holding.ts";
 import type { MachineView } from "./machines.ts";
+import type { ToldRepository } from "./ownjob.ts";
 import { printable } from "./printable.ts";
 import { headsOf, isObject, parseHeard, parseMachine, type StandsFor } from "./standby.ts";
 import { type Answer, BEAT_MS, type Beat } from "./starter.ts";
 import { GONE } from "./starterapi.ts";
 import { type GivenBack, Refused } from "./takeback.ts";
+import type { There } from "./toldstandby.ts";
 import { headsKept, type Listed, Lying, WATCH_MS, type Watched } from "./watch.ts";
 
 /*
@@ -130,15 +132,17 @@ export interface AboutRouter {
   watched: Listed;
   /** The heads it dealt with, as the watcher keeps them. */
   seen: Readonly<Record<string, string>>;
+  /** What the starter knows one of the others by, when it asks a standby for jobs too (`Machines.standbyId`). */
+  asks?: (name: string) => string | undefined;
   /** Hears what no standby can stand in for, and why. */
   left?: (what: string) => void;
 }
 
 /** What a standby would need to know of this router. What it couldn't read is left out, so that the rest goes on. */
 export function standsForOf(about: AboutRouter): StandsFor {
-  const { machines, containers, targets, limits, watched, seen, left = () => {} } = about;
+  const { machines, containers, targets, limits, watched, seen, asks = () => undefined, left = () => {} } = about;
   const [router, ...others] = machines.map((its) => ({
-    projects: its.projects,
+    its,
     machine: parseMachine({
       ...its,
       containers: its.here ? containers : its.containers === true,
@@ -157,9 +161,19 @@ export function standsForOf(about: AboutRouter): StandsFor {
   return {
     router: router.machine,
     // One that never said what it is runs nothing.
-    machines: others.flatMap(({ machine, projects }) =>
-      typeof machine === "string" ? [] : [{ ...machine, projects: projects ?? null }],
-    ),
+    machines: others.flatMap(({ machine, its }) => {
+      if (typeof machine === "string") return [];
+      const id = its.standby === true ? asks(its.name) : undefined;
+      const { projects, paused, most } = its;
+      return [
+        {
+          ...{ ...machine, projects: projects ?? null },
+          ...(id === undefined ? {} : { asks: id }),
+          ...(paused ? { paused: true as const } : {}),
+          ...(most === null ? {} : { most }),
+        },
+      ];
+    }),
     targets: [...targets],
     ...limits,
     repositories,
@@ -366,6 +380,8 @@ export class Beats {
   #holding: Holding | undefined;
   /** What the starter answered last. */
   #last: Answer | undefined;
+  /** The repositories that it was told of last: not known until it answered once. */
+  #told: readonly ToldRepository[] | undefined;
   /** When that was, and why the last beat wasn't answered, when it wasn't. */
   #heard: number | undefined;
   #wrong: string | undefined;
@@ -455,6 +471,18 @@ export class Beats {
     await promise;
   }
 
+  /**
+   * What this router's machines are told of its standby (`src/toldstandby.ts`), once the starter was: none, when none was set up,
+   * or it isn't to stand in now. Until it answered, as after each start of this agent, that isn't known, and a machine keeps what
+   * it heard before: it is for when this router is away.
+   */
+  get there(): There {
+    const [at, told] = [this.#at, this.#told];
+    if (this.#holding === undefined || at?.paused === true || told?.length === 0) return undefined;
+    if (at === undefined || told === undefined) return "unknown";
+    return { address: at.address, key: at.key, repositories: told, lent: !this.takes };
+  }
+
   /** What there is to say of its standby: none, when none was set up. */
   view(): StandbyView | null {
     if (this.#holding === undefined) return null;
@@ -507,6 +535,7 @@ export class Beats {
     }
     if (at?.address !== this.#at?.address || at?.key !== this.#at?.key) {
       this.#holding = at === undefined ? undefined : new Holding();
+      this.#told = undefined;
       this.#took = undefined;
       this.#last = undefined;
       this.#stood = undefined;
@@ -579,6 +608,7 @@ export class Beats {
       const answer = parseAnswer(await this.#ask(at, "beat", asks, JSON.stringify(beat)));
       if (this.#stopped) return 0;
       this.#last = answer;
+      this.#told = beat.standsFor.repositories.map(({ project, repo, watch }) => ({ project, repo, watch }));
       this.#stood = answer.standby?.since ?? this.#stood;
       // By the computer's own clock: it is for a person to read.
       this.#heard = Date.now();

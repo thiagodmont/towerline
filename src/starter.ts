@@ -49,6 +49,8 @@ export const THERE_MS = 2 * BEAT_MS;
 /** How long a look, or filling a folder, may take: a look waits for something new up to `WAIT_MS` (`look.ts`). */
 const LOOK_MS = 60_000;
 const LOAD_MS = 120_000;
+/** The same for what a machine asks, which waits for a job there as long as a look does. */
+const MACHINE_MS = 45_000;
 
 /** How many looks may fail in a row before the container is given up, and what each failure waits for. */
 const MOST_FAILED = 3;
@@ -349,6 +351,19 @@ export class Starter {
   /** The log of one of its jobs, as the standby gave it. */
   log(parcel: string, job: string): Promise<string | undefined> {
     return this.#host.read(logName(parcel, job));
+  }
+
+  /**
+   * What the standby says to one of its router's machines, which asked it this: both go through as they are. Nothing when no
+   * standby works now, or that machine is none of those that its router said may ask. Waits for no step that goes on, and none
+   * waits for it: it takes as long as a job is waited for.
+   */
+  async machine(machine: string, asked: string): Promise<string | undefined> {
+    const host = this.#host;
+    if ((await this.#kept())?.standing?.up !== true) return undefined;
+    const { machines } = JSON.parse((await host.read(ROUTER)) as string) as StandsFor;
+    if (!Array.isArray(machines) || !machines.some((its) => its?.asks === machine)) return undefined;
+    return host.run(["standby", "machine"], JSON.stringify({ machine, asked }), MACHINE_MS);
   }
 
   /** What there is to do now, one step of it, and when the next is. The host calls it (`Host.wake`). */

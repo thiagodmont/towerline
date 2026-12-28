@@ -1,5 +1,5 @@
 import { Starter } from "../starter.ts";
-import { isFor, starterApi } from "../starterapi.ts";
+import { isFor, machineOf, starterApi } from "../starterapi.ts";
 import { CloudflareHost, type Env, type State } from "./host.ts";
 
 /*
@@ -35,9 +35,10 @@ export class StandbyStarter {
 }
 
 export default {
-  /** The object is woken for its router alone: whoever else asks costs nothing. */
+  /** The object is woken for its router and that one's machines alone: whoever else asks costs nothing. */
   async fetch(request: Request, env: Env & { STARTER: Objects }): Promise<Response> {
-    if (!(await isFor(request, env.KEY_HASH))) return new Response("not found\n", { status: 404 });
+    const isKnown = (await isFor(request, env.KEY_HASH)) || (await machineOf(request, env.KEY_HASH)) !== undefined;
+    if (!isKnown) return new Response("not found\n", { status: 404 });
     return env.STARTER.get(env.STARTER.idFromName("starter")).fetch(request);
   },
 };

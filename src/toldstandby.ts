@@ -1,0 +1,73 @@
+import { createHash } from "node:crypto";
+import type { ToldRepository } from "./ownjob.ts";
+import { isObject, parseHeard } from "./standby.ts";
+import { hashOf, machineKey } from "./starterapi.ts";
+
+/*
+ * What a router tells one of its machines of its standby (docs/plan/standby-machines.md › Two routers for a machine), over the
+ * connection that both have checked: all that the machine goes by while its router is away. Nothing of it comes from the standby.
+ */
+
+/** What a router knows of its standby, for its machines. */
+export interface StandbyThere {
+  /** The starter's address, and the key that it knows this router by. */
+  address: string;
+  key: string;
+  repositories: readonly ToldRepository[];
+}
+
+/** The same as it is now: nothing with none. `lent`: whether the pushes are that one's though its router is there. */
+export type There = (StandbyThere & { lent: boolean }) | "unknown" | undefined;
+
+export interface ToldStandby {
+  /** Another for anything else that is said here: the machine says which it has. */
+  id: string;
+  address: string;
+  /** What the starter knows this machine by, and the key that says so. */
+  machine: string;
+  key: string;
+  /** Those whose jobs the machine may be given, and the branches that the router watches there. */
+  repositories: ToldRepository[];
+}
+
+/** What there is to tell a machine, by what the starter knows it by. `may`: whether it may have a repository's jobs. */
+export async function toldTo(
+  { address, key, repositories }: StandbyThere,
+  machine: string,
+  may: (repo: string) => boolean,
+): Promise<ToldStandby> {
+  const its = {
+    ...{ address, machine, key: await machineKey(await hashOf(key), machine) },
+    // In one order always: another would be news to the machine.
+    repositories: repositories.filter(({ repo }) => may(repo)).toSorted((a, b) => (a.repo < b.repo ? -1 : 1)),
+  };
+  return { id: createHash("sha256").update(JSON.stringify(its)).digest("hex").slice(0, 32), ...its };
+}
+
+const HEX = (length: number) => new RegExp(`^[0-9a-f]{${length}}$`);
+
+/** What a router told of its standby, or nothing when it isn't what this Towerline knows. */
+export function parseTold(value: unknown): ToldStandby | undefined {
+  if (!isObject(value) || !Array.isArray(value.repositories)) return undefined;
+  const { id, address, machine, key } = value;
+  if (![id, machine].every((word) => typeof word === "string" && HEX(32).test(word))) return undefined;
+  if (typeof key !== "string" || !HEX(64).test(key) || !isStarter(address)) return undefined;
+  const repositories: ToldRepository[] = [];
+  for (const one of value.repositories) {
+    const heard = parseHeard({ ...Object(one), heads: {} });
+    if (typeof heard === "string") return undefined;
+    const { project, repo, watch } = heard;
+    repositories.push({ project, repo, watch });
+  }
+  return { id: id as string, address, machine: machine as string, key, repositories };
+}
+
+/** Whether this is a starter's address: a key goes there with each request, so over nothing that others can read. */
+export function isStarter(address: unknown): address is string {
+  const url = typeof address === "string" && URL.canParse(address) ? new URL(address) : undefined;
+  if (url === undefined || url.origin !== address) return false;
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+  );
+}

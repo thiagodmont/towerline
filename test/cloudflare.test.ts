@@ -4,7 +4,7 @@ import { CloudflareHost, type Env, installScript, KEYS } from "../src/cloudflare
 import worker, { StandbyStarter } from "../src/cloudflare/worker.ts";
 import { KEY_VARS } from "../src/routing.ts";
 import { SILENT_MS } from "../src/starter.ts";
-import { hashOf } from "../src/starterapi.ts";
+import { hashOf, machineKey } from "../src/starterapi.ts";
 import { Cloudflare } from "./fixtures/cloudflare.ts";
 
 const DAY = 24 * 3600_000;
@@ -425,6 +425,15 @@ describe("what Cloudflare runs", () => {
     const res = await its.fetch(ask("/beat", key, beat));
     expect([res.status, await res.json()]).toEqual([200, { schema: 1, yours: true, round: 0, turn: 0 }]);
     expect(its.asked).toEqual(["starter"]);
+    // One of the router's machines too, with a key that only this router's can have: none stands that it could ask.
+    const phone = "a".repeat(32);
+    const machine = async (key: string) => {
+      const headers = { authorization: `Machine ${phone}.${key}` };
+      const body = { method: "POST", headers, body: "{}" };
+      return (await its.fetch(new Request("https://standby.example/machine", body))).status;
+    };
+    expect([await machine("0".repeat(64)), its.asked.length]).toEqual([404, 1]);
+    expect([await machine(await machineKey(await hashOf(key), phone)), its.asked.length]).toEqual([204, 2]);
   });
 
   it("prepares a container while the router is there, and has a standby once it is silent", async () => {
