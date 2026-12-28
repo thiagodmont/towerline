@@ -456,8 +456,9 @@ export class BoxTarget implements Target {
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #key: ProviderKey | undefined;
   #why: string | undefined = "not checked yet";
-  /** Counts the checks: what one says that began before another counts no more, as the key may have changed since. */
+  /** Counts the checks, and has the last that answered: one that began before it says nothing any more, as the key may have changed since. */
   #checks = 0;
+  #answered = 0;
   /** The jobs whose log is on its way: one copy of it at a time, however often they are asked after. */
   readonly #ending = new Map<string, Ending>();
   readonly #ended = new Map<string, Ended>();
@@ -540,7 +541,8 @@ export class BoxTarget implements Target {
     } catch (error) {
       why = `${this.#provider} couldn't be asked: ${(error as Error).message}`;
     }
-    if (nth !== this.#checks) return;
+    if (nth < this.#answered) return;
+    this.#answered = nth;
     this.#why = why;
     this.#room = room;
   }

@@ -1291,15 +1291,21 @@ function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHe
       return changed(name, "was saved here");
     },
     async remove(name) {
-      // They are asked after, and their machines deleted, with it.
-      const running = queue.list("running").filter((job) => job.target === name).length;
-      if (running > 0) {
+      // They are asked after, and their machines deleted, with it. Looked at as it goes: a change before it may take long.
+      const notInUse = () => {
+        const running = queue.list("running").filter((job) => job.target === name).length;
+        if (running === 0) return;
         const jobs = running === 1 ? "a job runs" : `${running} jobs run`;
         throw new Error(
           `${jobs} on \`${name}\` with it: wait until ${running === 1 ? "it ends" : "they end"}, or cancel ${running === 1 ? "it" : "them"}`,
         );
-      }
-      if (!(await keys.remove(name))) throw new Error(`no key is saved here for \`${name}\``);
+      };
+      const had = await keys.remove(name, notInUse).catch(async (error: Error) => {
+        // It may be used no more all the same: only the Keychain's couldn't be deleted.
+        if (view().some((key) => key.name === name && key.saved === null)) await queue.rekeyed(name);
+        throw error;
+      });
+      if (!had) throw new Error(`no key is saved here for \`${name}\``);
       return changed(name, "that was saved here was removed");
     },
   };

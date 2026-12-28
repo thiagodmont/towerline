@@ -48,7 +48,7 @@ towerline agent status
 ```
 
 ```text
-target celesto: ready, with the key in `CI_CELESTO_KEY`, at most 10 at a time
+target celesto: ready, with the key saved here, which ends in 7f3a, at most 10 at a time
 ```
 
 Anything else, and the line says what to do. See [when it fails](#when-it-fails).
@@ -120,7 +120,7 @@ Prices and limits are Celesto's own, as read on 26 December 2026.
 | `… is a copy of another agent's, whose machines it says, and can't be removed` | You copied Towerline's folder. The agent doesn't start before the copy's `celesto/` can be removed: it would delete the first one's computers |
 | `its commit isn't pushed yet` | Push it, then run the job again. A run with `--detach` waits up to 10 minutes for it |
 
-The agent looks again every 5 minutes. After you add or change a key, run `towerline agent restart`.
+The agent looks again every 5 minutes. A key saved with `towerline keys set celesto` counts at once; after you change one in a variable, run `towerline agent restart` where it is set.
 
 ## How it works
 

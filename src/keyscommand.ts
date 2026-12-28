@@ -17,6 +17,9 @@ const USAGE = `usage: towerline keys [--json] | keys set <${KEY_NAMES.join("|")}
 /** How long the agent has: it asks the provider with a key before it saves it, and its target again after. */
 const TRIES_MS = 180_000;
 
+/** The agent said nothing: what was asked of it may be done, or be done yet. */
+class Unanswered extends Error {}
+
 export async function keys(args: readonly string[], io: Io, sys: System): Promise<number> {
   const [what, name = "", ...rest] = args;
   const list = what === undefined || (what === "--json" && args.length === 1);
@@ -31,7 +34,11 @@ export async function keys(args: readonly string[], io: Io, sys: System): Promis
     await ensureAgent(dir, { self: sys.self, start: starter(sys) });
     const client = new AgentClient(paths(dir).socket);
     const ask = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
-      const res = await client.request(method, path, body, AbortSignal.timeout(TRIES_MS));
+      const res = await client.request(method, path, body, AbortSignal.timeout(TRIES_MS)).catch((error: Error) => {
+        throw new Unanswered(
+          error.name === "TimeoutError" ? `the agent didn't answer in ${TRIES_MS / 60_000} minutes` : error.message,
+        );
+      });
       const said = (await res.json()) as T & { error?: string };
       if (res.ok) return said;
       throw new Error(
@@ -59,7 +66,11 @@ export async function keys(args: readonly string[], io: Io, sys: System): Promis
     if (wrong !== undefined) throw new Error(`nothing was saved: ${wrong}`);
     io.err(`Trying it with ${name}…\n`);
     const its = await ask<KeyView>("POST", `/v1/keys/${name}`, { key }).catch((error: Error) => {
-      throw new Error(`nothing was saved: ${printable(error.message)}`);
+      throw new Error(
+        error instanceof Unanswered
+          ? `${error.message}: it may save it still, and \`towerline keys\` says whether it did`
+          : `nothing was saved: ${printable(error.message)}`,
+      );
     });
     const ends = its.saved?.ends == null ? "" : ` (it ends in ${its.saved.ends})`;
     io.err(`✓ ${name} takes it, and it is saved here${ends}${before == null ? "" : ", in place of the one before"}\n`);

@@ -143,7 +143,7 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   longer given, of `boat` no longer turned on); its own goes when it stops.
 - **Celesto's** goes to its API alone, over https (› Celesto's computers).
 - **A key is never anyone else's**: no job is given one (a job's environment loses every key's variable, the
-  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name.
+  defaults' too), and what a CLI says never repeats one. A key refused is told by its variable's name, or by its end when it is saved here.
 
 ### Keys saved here (TOW-123)
 
