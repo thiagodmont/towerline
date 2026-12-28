@@ -15,13 +15,15 @@ const PAGES = {
   "/queue": "queue",
   "/performance": "performance",
   "/signals": "signals",
-  "/machines": "machines",
+  "/router": "router",
+  // What the page was called until 0.33.0: an address that is kept leads there still.
+  "/machines": "router",
   "/settings": "settings",
 };
 const LOG_MS = 1000;
 /** The most of a log that one answer has (`LOG_CHUNK`). */
 const LOG_PART = 256 * 1024;
-/** How often the Machines page asks while it waits for a machine: the wait by name stays open only while it asks. */
+/** How often the Router page asks while it waits for a machine: the wait by name stays open only while it asks. */
 const JOIN_MS = 1000;
 
 const view = document.getElementById("view");
@@ -207,7 +209,7 @@ async function show(force = false) {
     unanswered();
   }
   follow(run === null ? null : api);
-  refresh = setTimeout(show, page === "machines" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
+  refresh = setTimeout(show, page === "router" && /(^|&)join=/.test(query) ? JOIN_MS : REFRESH_MS);
 }
 
 /** Words alone in the view: there is no page to show. */
@@ -464,7 +466,7 @@ view.addEventListener("keydown", (event) => {
 /** The code of the machine being added: only the page that asked has it, for as long as it is open. */
 let joinCode;
 
-/** Puts the code in its place on the Machines page, when this page has it, and says what the last change left to say. */
+/** Puts the code in its place on the Router page, when this page has it, and says what the last change left to say. */
 function showCode() {
   const said = document.getElementById("machines-said");
   if (said !== null && toSay !== "") {
@@ -513,7 +515,7 @@ async function addMachine() {
   const added = await change("add", {}, document.getElementById("machines-said"));
   if (added === undefined) return;
   joinCode = { id: added.id, code: added.code, listening: added.listening };
-  location.hash = `/machines?join=${added.id}`;
+  location.hash = `/router?join=${added.id}`;
 }
 
 /** What a machine may run, as it is chosen in this form: null for every project, else the repositories ticked. */
@@ -561,7 +563,7 @@ async function limitAdding(form) {
 /** The labels typed in this form, with a space between them, or a comma as the list shows them. */
 const typedLabels = (form) => form.elements.labels.value.split(/[\s,]+/).filter((label) => label !== "");
 
-/** Sends what a form of the Machines page asks: a number typed, or refused; a limit; labels; a name; a machine removed. */
+/** Sends what a form of the Router page asks: a number typed, or refused; a limit; labels; a name; a machine removed. */
 async function changeMachines(form, submitter) {
   if (form.dataset.saving === "1") return;
   form.dataset.saving = "1";
@@ -600,7 +602,7 @@ async function changeMachines(form, submitter) {
     toSay = (done.waiting ?? [])
       .map((job) => `${job.project} › ${job.name} waits, and can run nowhere now: \`towerline cancel ${job.id}\`. `)
       .join("");
-    location.hash = "/machines";
+    location.hash = "/router";
   } finally {
     delete form.dataset.saving;
     // A refresh asked for meanwhile was dropped: the page asks again, or a wait by name would end unseen.

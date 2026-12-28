@@ -119,6 +119,9 @@ export function route(path: string, query: Query = {}): string {
   return `#${path}${q === "" ? "" : `?${q}`}`;
 }
 
+/** The page of the router, its standby, the machines and the clouds: `/machines` until 0.33.0, which leads there still. */
+const ROUTER = "/router";
+
 /** A time of day in the agent's time zone, with its day once it isn't today's; with its seconds when asked. */
 export type Clock = (ms: number, seconds?: boolean) => string;
 
@@ -1291,7 +1294,7 @@ ${
 <form data-setting="targets" data-part="targets" aria-labelledby="targets-title"><ul class="targets">${CLOUD_NAMES.map(row)}</ul>${save}<p class="quiet">Name the variable, never the key: the key itself is not kept or shown here.</p></form>
 <p class="said" id="targets-said" role="status"></p></section>
 <section class="setting" aria-labelledby="among-title"><h2 id="among-title">Other machines</h2>
-<p class="quiet">Your other computers can run this one's jobs, or this one can run another's: not both. <a href="${route("/machines")}">See the machines</a></p>
+<p class="quiet">Your other computers can run this one's jobs, or this one can run another's: not both. <a href="${route(ROUTER)}">See the machines</a></p>
 <p data-part="network">${networkText(network).map((line) => quoted(capital(line)))}</p>
 <form class="address" data-setting="listen" data-part="listen" aria-labelledby="listen-what"><label class="key"><span id="listen-what">Let them connect here, at this machine's address (several with commas)</span><input name="listen" value="${listen.value ?? ""}" placeholder="192.168.1.10:${DEFAULT_PORT}" aria-describedby="listen-said" autocomplete="off" autocapitalize="off" spellcheck="false"></label>${save}</form>
 <p class="said" id="listen-said" role="status"></p>
@@ -1304,7 +1307,7 @@ ${
 export type NeedsLabels = Pick<Job, "project" | "name"> & { labels: readonly string[] };
 
 /**
- * What the Machines page shows beside the list: the machine being added (`join`, its `machines add`), one limited,
+ * What the Router page shows beside the list of machines: the machine being added (`join`, its `machines add`), one limited,
  * labelled, renamed or removed; the repositories to choose from; and the waiting jobs that need the labels of the one
  * labelled.
  */
@@ -1326,7 +1329,7 @@ export interface MachinesAsked {
  * (`data-part`) are each put in place alone, so one being typed in stays. The code that joins is never in it: only the page that
  * asked for it has it (`app.js`).
  */
-export function machinesPage(view: MachinesView, now: number, asked: MachinesAsked = {}): Html {
+export function routerPage(view: MachinesView, now: number, asked: MachinesAsked = {}): Html {
   const router = view.machines.find((m) => m.role.router);
   const here = view.machines.find((m) => m.here);
   // A runner's machines are its router's to change.
@@ -1341,20 +1344,20 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
     !changes
       ? ""
       : m === renamed
-        ? html`<button class="b solid small" name="save">Save</button><a class="b small" href="${route("/machines")}">Cancel</a>`
-        : html`<a class="act" href="${route("/machines", { rename: m.name })}" aria-label="Rename ${m.name}">Rename</a>${
+        ? html`<button class="b solid small" name="save">Save</button><a class="b small" href="${route(ROUTER)}">Cancel</a>`
+        : html`<a class="act" href="${route(ROUTER, { rename: m.name })}" aria-label="Rename ${m.name}">Rename</a>${
             m.here
               ? ""
-              : html`<a class="act" href="${route("/machines", { remove: m.name })}" aria-label="Remove ${m.name}">Remove</a>`
+              : html`<a class="act" href="${route(ROUTER, { remove: m.name })}" aria-label="Remove ${m.name}">Remove</a>`
           }`;
   const may = (m: MachineView) =>
     m.here
       ? html`<td class="may none">-</td>`
-      : html`<td class="may"><a class="act" href="${route("/machines", { limit: m.name })}" aria-label="What ${m.name} may run: ${mayRunWords(m)}">${mayRunWords(m)}</a></td>`;
+      : html`<td class="may"><a class="act" href="${route(ROUTER, { limit: m.name })}" aria-label="What ${m.name} may run: ${mayRunWords(m)}">${mayRunWords(m)}</a></td>`;
   const labels = (m: MachineView) => {
     const words = (m.labels ?? []).join(", ");
     if (!changes) return html`<td class="labels${words === "" ? " none" : ""}">${words || "-"}</td>`;
-    return html`<td class="labels"><a class="act${words === "" ? " none" : ""}" href="${route("/machines", { label: m.name })}" aria-label="Labels of ${m.name}: ${words || "none"}">${words || "None"}</a></td>`;
+    return html`<td class="labels"><a class="act${words === "" ? " none" : ""}" href="${route(ROUTER, { label: m.name })}" aria-label="Labels of ${m.name}: ${words || "none"}">${words || "None"}</a></td>`;
   };
   const row = (m: MachineView) => {
     const [status, does] = machineStatus(m, router, now);
@@ -1380,7 +1383,7 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
           : html`<b>${does}</b>`
     }</td>${changes ? html`<td class="acts">${edit(m)}</td>` : ""}</tr>${
       m === removed && !m.here
-        ? html`<tr class="ask" data-key="${m.name} remove"><td colspan="8"><div><p><b>Remove ${m.name}?</b> It can't connect again until you add it. A job it runs now would be lost.</p><span><button class="b solid small" name="remove">Remove it</button> <a class="b small" href="${route("/machines")}">Keep it</a></span></div></td></tr>`
+        ? html`<tr class="ask" data-key="${m.name} remove"><td colspan="8"><div><p><b>Remove ${m.name}?</b> It can't connect again until you add it. A job it runs now would be lost.</p><span><button class="b solid small" name="remove">Remove it</button> <a class="b small" href="${route(ROUTER)}">Keep it</a></span></div></td></tr>`
         : m === limited
           ? limitRow(m, repositories)
           : m === labelled
@@ -1407,8 +1410,8 @@ export function machinesPage(view: MachinesView, now: number, asked: MachinesAsk
   const top =
     join === undefined
       ? html`<button type="button" class="b solid" data-machines="add">Add a machine</button>`
-      : html`<a class="b" href="${route("/machines")}">Close</a>`;
-  return html`<div class="bar top"><h1 tabindex="-1">Machines</h1>${changes ? html`<span class="right">${top}</span>` : ""}</div>
+      : html`<a class="b" href="${route(ROUTER)}">Close</a>`;
+  return html`<div class="bar top"><h1 tabindex="-1">Router</h1>${changes ? html`<span class="right">${top}</span>` : ""}</div>
 <p class="said" id="machines-said" role="status"></p>
 ${join === undefined ? "" : joinPanel(join.id, join.joining, view, repositories, now)}
 ${list}
@@ -1517,7 +1520,7 @@ ${
     : html`<p class="stays">${runs} ${runs.length === 1 ? "runs there now, and" : "run there now, and"} will finish. What it already received can't be taken back.</p>`
 }
 <p class="said" role="status"></p>
-<p class="do"><button class="b solid small" name="save">Save</button> <a class="b small" href="${route("/machines")}">Cancel</a></p></fieldset></td></tr>`;
+<p class="do"><button class="b solid small" name="save">Save</button> <a class="b small" href="${route(ROUTER)}">Cancel</a></p></fieldset></td></tr>`;
 }
 
 /** Under a machine's row: the labels it has, to be written. */
@@ -1527,7 +1530,7 @@ function labelRow(m: MachineView, needing: readonly NeedsLabels[]): Html {
 <p class="quiet" id="labels-what">Words of yours, with a space between them, for what some of your jobs need: Chrome, a sign-in, a database. A job that says <code>labels: [chrome]</code> in its towerline.yml runs only on a machine that has it.</p>
 ${without(needing)}
 <p class="said" id="labels-said" role="status"></p>
-<p class="do"><button class="b solid small" name="save">Save</button> <a class="b small" href="${route("/machines")}">Cancel</a></p></fieldset></td></tr>`;
+<p class="do"><button class="b solid small" name="save">Save</button> <a class="b small" href="${route(ROUTER)}">Cancel</a></p></fieldset></td></tr>`;
 }
 
 /** The waiting jobs that could run nowhere without labels of the machine being labelled: a line for each set of them. */
@@ -1565,7 +1568,7 @@ function joinPanel(
         ? `${Object.hasOwn(SYSTEM_NAMES, m.system) ? SYSTEM_NAMES[m.system] : m.system} ${m.arch}, ${plural(m.slots ?? 0, "slot")}. ${m.projects?.length === 0 ? "It runs no job until you say what it may run, in the list below." : "It can take jobs now."}`
         : html`Its agent isn't connected yet: run <code>towerline agent install</code> there (on a phone, <code>towerline agent</code>, left open).`;
     return part(
-      html`<p><b>${name} joined.</b> ${is}</p><a class="act" href="${route("/machines", { rename: name })}">Rename</a>`,
+      html`<p><b>${name} joined.</b> ${is}</p><a class="act" href="${route(ROUTER, { rename: name })}">Rename</a>`,
       true,
     );
   }

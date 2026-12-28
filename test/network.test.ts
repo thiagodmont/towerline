@@ -28,7 +28,7 @@ import {
   parseAbout,
 } from "../src/machines.ts";
 import { Network, networkText, type PushedThere } from "../src/network.ts";
-import { machinesPage } from "../src/pages.ts";
+import { routerPage } from "../src/pages.ts";
 import { paths } from "../src/paths.ts";
 import { MACHINE_NAME } from "../src/routing.ts";
 import { realSystem, type System } from "../src/system.ts";
@@ -473,21 +473,21 @@ describe("the list of machines", () => {
   });
 
   it("is a page of the dashboard too, with nothing of a name taken as HTML", () => {
-    const text = machinesPage(sample, now).text;
+    const text = routerPage(sample, now).text;
     expect(text).toContain(
       '<b>mac</b> <span class="sub">this machine</span></td><td><span aria-hidden="true" class="mark on"></span>Router</td><td>macOS arm64',
     );
     expect(text).toContain(
-      '<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/machines?label=phone" aria-label="Labels of phone: none">None</a></td><td>Gets no job: upgrade it to 0.18.0',
+      '<b>Needs upgrade</b></td><td>Linux arm64</td><td>0 of 1</td><td class="may"><a class="act" href="#/router?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/router?label=phone" aria-label="Labels of phone: none">None</a></td><td>Gets no job: upgrade it to 0.18.0',
     );
     expect(text).toContain("Offline for 3 h, may push");
     expect(text).toContain("<b>web › e2e</b>");
     expect(text).toContain("towerline machines add</code>");
     const [one, , other] = sample.machines as MachinesView["machines"];
-    const newer = machinesPage({ schema: 1, machines: [one, { ...other, version: "0.19.0" }] } as never, now).text;
+    const newer = routerPage({ schema: 1, machines: [one, { ...other, version: "0.19.0" }] } as never, now).text;
     expect(newer).toContain("Gets no job: upgrade the router to 0.19.0");
     const [mac, , phone] = sample.machines as MachinesView["machines"];
-    const runner = machinesPage(
+    const runner = routerPage(
       {
         schema: 1,
         machines: [
@@ -511,8 +511,8 @@ describe("the list of machines", () => {
       slots: null,
       used: null,
     } as never;
-    expect(machinesPage({ schema: 1, machines: [unknown] }, now).text).toContain(
-      'Never connected</td><td>-</td><td>-</td><td class="may"><a class="act" href="#/machines?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/machines?label=phone" aria-label="Labels of phone: none">None</a></td><td>-</td>',
+    expect(routerPage({ schema: 1, machines: [unknown] }, now).text).toContain(
+      'Never connected</td><td>-</td><td>-</td><td class="may"><a class="act" href="#/router?limit=phone" aria-label="What phone may run: web">web</a></td><td class="labels"><a class="act none" href="#/router?label=phone" aria-label="Labels of phone: none">None</a></td><td>-</td>',
     );
   });
 });
@@ -1513,7 +1513,7 @@ describe("the dashboard", () => {
     };
     const [at, key] = url.split("/#key=") as [string, string];
     const headers = { authorization: `Bearer ${key}`, origin: at };
-    expect(await (await fetch(`${at}/api/machines`, { headers })).text()).toContain("<b>mac</b>");
+    expect(await (await fetch(`${at}/api/router`, { headers })).text()).toContain("<b>mac</b>");
     const listen = `127.0.0.1:${await freePort()}`;
     const set = await fetch(`${at}/api/settings`, { method: "POST", headers, body: JSON.stringify({ listen }) });
     expect(await set.text()).toContain(`Listening on ${listen} for other machines`);
@@ -1528,7 +1528,7 @@ describe("the dashboard", () => {
     // An add asked for again, on this page or another, waits by name in the place of the one before.
     const before = (await change("add", {})) as { id: string };
     const { code, id } = (await change("add", { mayPush: true })) as { code: string; id: string };
-    const page = async (of = id) => (await fetch(`${at}/api/machines?join=${of}`, { headers })).text();
+    const page = async (of = id) => (await fetch(`${at}/api/router?join=${of}`, { headers })).text();
     expect(await page(before.id)).toContain("No machine may join by name now");
     expect(await page()).toContain(`towerline join mac:${listen.split(":")[1]}</code>`);
     // What it may run is kept as it is chosen, with nothing ticked yet too; and once it joined, for the machine itself.

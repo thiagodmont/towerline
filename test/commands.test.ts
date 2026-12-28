@@ -630,11 +630,14 @@ describe("towerline dashboard", () => {
     expect(await towerline("dashboard", "--no-open", "--no-start")).toEqual({ code: 0, out: first.out, err: "" });
     expect(opened).toHaveLength(1);
     // At one of its pages.
-    const at = await towerline("dashboard", "machines", "--no-start");
-    expect([at.out, opened.pop()?.[1]]).toEqual([
-      `${first.out.trim()}&page=machines\n`,
-      expect.stringMatching(/#ticket=[0-9a-f]{64}&page=machines$/),
-    ]);
+    // `machines` is what the router's was called until 0.33.0: the menu bar opens it so.
+    for (const page of ["router", "machines"]) {
+      const at = await towerline("dashboard", page, "--no-start");
+      expect([at.out, opened.pop()?.[1]]).toEqual([
+        `${first.out.trim()}&page=router\n`,
+        expect.stringMatching(/#ticket=[0-9a-f]{64}&page=router$/),
+      ]);
+    }
     // Elsewhere with xdg-open, and it says when that fails.
     sys = { ...sys, platform: "linux" };
     code = 3;
@@ -653,7 +656,7 @@ describe("towerline dashboard", () => {
   });
 
   it("refuses an option it doesn't know, and says an older agent must restart", async () => {
-    const usage = "towerline dashboard [runs|queue|performance|signals|machines|settings] [--no-open] [--no-start]\n";
+    const usage = "towerline dashboard [runs|queue|performance|signals|router|settings] [--no-open] [--no-start]\n";
     for (const [args, unknown] of [
       [["--port", "1"], "option `--port`"],
       [["nope"], "page `nope`"],

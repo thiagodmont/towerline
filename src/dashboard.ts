@@ -32,7 +32,6 @@ import {
   type Again,
   type Clock,
   type JobTimes,
-  machinesPage,
   type NeedsLabels,
   noPushedPage,
   noRunPage,
@@ -40,6 +39,7 @@ import {
   performancePage,
   pushedPage,
   queuePage,
+  routerPage,
   runPage,
   runsPage,
   STATE_CHOICES,
@@ -104,7 +104,7 @@ export interface DashboardSource {
   timeZone?: string;
 }
 
-/** What the Machines page changes, as `towerline machines` does: never a machine that may push. */
+/** What the Router page changes of the machines, as `towerline machines` does: never a machine that may push. */
 export interface MachineChanges {
   /** A code for a machine to join with, waiting for one that asks by name too: `listening` says where, if only now. */
   add(): Promise<Adding & { listening?: string }>;
@@ -203,8 +203,14 @@ export class Access {
 const ANSWER_S = 90;
 
 /** The pages that it can be opened at. */
-export const PAGES = ["runs", "queue", "performance", "signals", "machines", "settings"];
-const pageOf = (page: string | undefined) => (page !== undefined && PAGES.includes(page) ? `&page=${page}` : "");
+export const PAGES = ["runs", "queue", "performance", "signals", "router", "settings"];
+/** The page of this name, if there is one: `machines` is what the router's was called until 0.33.0. */
+export const pageNamed = (name: string) => (name === "machines" ? "router" : PAGES.find((page) => page === name));
+/** What an address says to open at this page: nothing for one that isn't there. */
+function pageOf(name = ""): string {
+  const page = pageNamed(name);
+  return page === undefined ? "" : `&page=${page}`;
+}
 
 /** Starts the dashboard on 127.0.0.1, on `port` (any free one by default). */
 export function startDashboard(source: DashboardSource, { port = 0, access = new Access() } = {}): Dashboard {
@@ -307,7 +313,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   if (url.pathname === "/api/runs") return page(runs(url.searchParams, source, now, await source.pushed?.()));
   if (url.pathname === "/api/queue") return page(queue(url.searchParams, source, now));
   if (url.pathname === "/api/performance") return page(performance(url.searchParams, source, now));
-  if (url.pathname === "/api/machines") return page(machinesOf(url.searchParams, source, now, await source.router?.()));
+  if (url.pathname === "/api/router") return page(routerOf(url.searchParams, source, now, await source.router?.()));
   if (url.pathname === "/api/signals") return page(signals(url.searchParams, source, now));
   const log = LOG.exec(url.pathname);
   if (log !== null) return logPart(source, decoded(log[1] as string), url.searchParams.get("from"));
@@ -562,8 +568,8 @@ function settingsOf(source: DashboardSource, now: number): string {
   }
 }
 
-/** The Machines page, with what its query asks for: the machine being added, one limited, labelled, renamed or removed. */
-function machinesOf(query: URLSearchParams, source: DashboardSource, now: number, router?: RouterView): string {
+/** The Router page, with what its query asks for: the machine being added, one limited, labelled, renamed or removed. */
+function routerOf(query: URLSearchParams, source: DashboardSource, now: number, router?: RouterView): string {
   const [id, limit, label, rename, remove] = ["join", "limit", "label", "rename", "remove"].map(
     (name) => query.get(name) ?? undefined,
   );
@@ -572,7 +578,7 @@ function machinesOf(query: URLSearchParams, source: DashboardSource, now: number
   const labelled = label === undefined ? undefined : view.machines.find((m) => m.name === label);
   // Asked for again and again while the page waits: the wait by name stays open while it is.
   const joining = changes !== undefined && id !== undefined && UUID.test(id) ? changes.joining(id) : undefined;
-  return machinesPage(view, now, {
+  return routerPage(view, now, {
     ...(router === undefined ? {} : { router, pauses: changes !== undefined }),
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
     ...(changes === undefined || limit === undefined ? {} : { limit }),

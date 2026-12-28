@@ -8,7 +8,6 @@ import {
   escape,
   html,
   type JobTimes,
-  machinesPage,
   noPushedPage,
   noRunPage,
   type PushedView,
@@ -18,6 +17,7 @@ import {
   type RunsFilter,
   type RunsView,
   route,
+  routerPage,
   runPage,
   runsPage,
   settingsPage,
@@ -881,7 +881,7 @@ describe("the standby's part of the machines' page", () => {
   type Its = NonNullable<typeof routed.standby>;
   const part = (more: Partial<Its> = {}, router: Partial<typeof routed> = {}, pauses = true) => {
     const its = { ...routed, standby: { ...(routed.standby as Its), ...more }, ...router };
-    const page = machinesPage({ schema: 1, machines: [] }, lsAt, { router: its, pauses }).text;
+    const page = routerPage({ schema: 1, machines: [] }, lsAt, { router: its, pauses }).text;
     const from = page.indexOf('<section class="standby">');
     return from < 0 ? "" : page.slice(from);
   };
