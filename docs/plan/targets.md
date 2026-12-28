@@ -16,8 +16,8 @@ orchestrates and Towerline only provides the machine, was set aside for that rea
 
 The workflow is the job's recipe, wherever it runs (› Workflow jobs).
 
-The cloud targets Towerline has are one table, by name (`src/targets.ts`): the agent makes those
-`TOWERLINE_TARGETS` names from it, and `towerline jobs` reads their systems there, so a new provider is one more row
+The cloud targets Towerline has are one table, by name (`src/targets.ts`): the agent makes one of each
+from it, on or off (› A cloud's settings), and `towerline jobs` reads their systems there, so a new provider is one more row
 (and its class). Only `github` is named elsewhere: it is the default, and pull requests run on its machines.
 
 How the agent runs a job on such a target (any one, behind the `Target` interface; tested with a fake one):
@@ -169,6 +169,25 @@ A machine with no browser (a server, a CI runner) can't sign a provider's CLI in
   password, which stays there after `security` is stopped: so whether it is locked is asked first, of `SecKeychainGetStatus` through
   `osascript`, which opens none.
 - **Removed only while no job runs there**: they are asked after, and their machines deleted, with it.
+
+### A cloud's settings (TOW-125)
+
+Which clouds are on (`targets`), how many jobs run at once on each (`most`) and the size of its machines (`size`) are this
+machine's, in `config.json`. Until 0.33.0 the agent read the first as it started, and there was no other.
+
+- **They count at once** (`src/clouds.ts`). The agent has a target for every cloud, and each asks for its settings at each use: one
+  that is off is as if it weren't there (`Target.off`), and nothing is asked of its provider. One turned on is looked at before
+  the answer says that it is, for 5 seconds at most. `TOWERLINE_TARGETS` still says which are on, over the file.
+- **One that is turned off runs what it has to its end**: it is followed there, by the next agent too, and what it made is deleted.
+  The command says which jobs those are, and which wait that can run nowhere now: they aren't refused, as a limit on a
+  machine isn't. The dashboard asks whether to end them.
+- **At most**: the lower of the user's number and the plan's. A project's `max_jobs` is a third, for its own jobs.
+- **A size** is written as processors and GB (`8x16`), one of those that the account says it may have (Instabox's
+  `allowedSpecs`). Another is refused as it is set, and a plan that loses it makes the cloud say so before any job is sent there.
+  Instabox alone has it: Celesto has one size, and Boat's sizes couldn't be tried without a paid plan.
+- **A standby goes by the same**: its router says which are on with each beat, and how it limits them, as such a limit is often there
+  to spend less. A standby leaves out what its own version can't go by.
+- **Not chosen: a size per job.** A project's `runs-on` says a system, and the same file has to run on every target.
 
 ### What a user is told
 

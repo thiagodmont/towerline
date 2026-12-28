@@ -137,6 +137,9 @@ export const HERE = "here";
 /** GitHub's machines (TOW-10). */
 export const GITHUB = "github";
 
+/** How many jobs run at once on GitHub's machines, unless their user says: what a GitHub Free account has. */
+export const GITHUB_ROOM = 20;
+
 /** Instabox's boxes (TOW-27). */
 export const INSTABOX = "instabox";
 

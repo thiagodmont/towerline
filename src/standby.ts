@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { repoUrl } from "./codehost.ts";
+import { type Config, limitsOf } from "./config.ts";
 import { labelList, labelsProblem } from "./labels.ts";
 import type { MachineView } from "./machines.ts";
 import { isRemote } from "./pushes.ts";
@@ -39,10 +40,10 @@ export interface Heard {
 }
 
 /** What a standby knows of the router it stands in for: `standby.json` in its folder makes its agent one. */
-export interface StandsFor {
+export interface StandsFor extends Pick<Config, "most" | "size"> {
   router: Machine;
   machines: OtherMachine[];
-  /** The router's cloud targets. */
+  /** The router's cloud targets: `most` and `size` are how it limits them, when it does. */
   targets: string[];
   repositories: Heard[];
 }
@@ -159,7 +160,7 @@ export function parseStandsFor(value: unknown): StandsFor | string {
   const isTarget = (name: unknown) => typeof name === "string" && /^[a-z0-9-]{1,32}$/.test(name);
   if (!Array.isArray(targets) || targets.length > MOST_TARGETS || !targets.every(isTarget))
     return "`targets` is a list of cloud targets' names";
-  return { router, machines, targets: [...new Set(targets as string[])], repositories };
+  return { router, machines, targets: [...new Set(targets as string[])], ...limitsOf(value), repositories };
 }
 
 /** Whom the agent of this folder stands in for (`Paths.standby`): no one, unless the file is there. Throws when it can't be read. */

@@ -56,7 +56,9 @@ const GITCONFIG = `[credential "https://github.com"]
 export function load(p: Paths, { standsFor, copy }: Load): void {
   ownFolder(p);
   if (existsSync(p.state)) throw new Error(`\`${p.dir}\` has a queue already: a standby's folder starts empty`);
-  writeSecret(p.config, `${JSON.stringify({ slots: 0, targets: standsFor.targets })}\n`);
+  // The router's clouds, limited as they are there: such a limit is often there to spend less.
+  const { targets, most, size } = standsFor;
+  writeSecret(p.config, `${JSON.stringify({ slots: 0, targets, most, size })}\n`);
   writeSecret(p.gitconfig, GITCONFIG);
   if (copy !== undefined) putBack(p, copy);
   // What the router dealt with, but where the standby before went on from there.

@@ -93,8 +93,9 @@ export interface AboutRouter {
   machines: readonly MachineView[];
   /** Whether this one makes containers. */
   containers: boolean;
-  /** Its cloud targets. */
+  /** Its cloud targets, and how it limits them. */
   targets: readonly string[];
+  limits?: Pick<StandsFor, "most" | "size">;
   watched: Listed;
   /** The heads it dealt with, as the watcher keeps them. */
   seen: Readonly<Record<string, string>>;
@@ -103,7 +104,8 @@ export interface AboutRouter {
 }
 
 /** What a standby would need to know of this router. What it couldn't read is left out, so that the rest goes on. */
-export function standsForOf({ machines, containers, targets, watched, seen, left = () => {} }: AboutRouter): StandsFor {
+export function standsForOf(about: AboutRouter): StandsFor {
+  const { machines, containers, targets, limits, watched, seen, left = () => {} } = about;
   const [router, ...others] = machines.map((its) => ({
     projects: its.projects,
     machine: parseMachine({
@@ -128,6 +130,7 @@ export function standsForOf({ machines, containers, targets, watched, seen, left
       typeof machine === "string" ? [] : [{ ...machine, projects: projects ?? null }],
     ),
     targets: [...targets],
+    ...limits,
     repositories,
   };
 }

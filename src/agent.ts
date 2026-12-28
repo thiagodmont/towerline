@@ -820,14 +820,13 @@ export function startAgent({
         throw new BadChange(`the agent was started with ${TARGETS_VAR}, which names the clouds that are on`);
       }
       const names = cloudTargetNames({}, readConfig(p).targets).filter((other) => other !== name);
-      const its = queue.list("running").filter((job) => job.target === name);
       const after = await configure({
         ...(on === undefined ? {} : { targets: on ? [...names, name] : names }),
         ...(most === undefined ? {} : { most: { [name]: most } }),
         ...(size === undefined ? {} : { size: { [name]: size } }),
       });
       if (on === false && end) {
-        for (const { id } of its) {
+        for (const { id } of queue.list("running").filter((job) => job.target === name)) {
           queue.cancel(id).catch((error: Error) => say(`couldn't stop \`${id}\` on \`${name}\`: ${error.message}`));
         }
       }
@@ -880,6 +879,7 @@ export function startAgent({
           commit: (commit) => commitHere(commit, false),
           again: runsAgain({ self, dir, env: withoutKeys(dir, env) }),
           ...(theirKeys === undefined ? {} : { keys: theirKeys }),
+          ...(clouds === undefined ? {} : { changeCloud }),
           settings: () => ({ config: configView(p, info()), targets: queue.targets(), network: network.status() }),
           machines: () => network.view(),
           changeMachines: {
@@ -1130,7 +1130,8 @@ export function startAgent({
             const said = standsForOf({
               ...{ containers, watched: await its.list(), seen: readSeen(p.watched) },
               machines: network.view().machines,
-              targets: (targets ?? []).map(({ name }) => name),
+              targets: (targets ?? []).filter((its) => its.off?.() !== true).map(({ name }) => name),
+              limits: clouds?.limits ?? {},
               left: (what) => {
                 if (!unsaid.has(what)) say(`its standby can't stand in for all: ${what}`);
                 unsaid.add(what);

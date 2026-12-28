@@ -67,6 +67,9 @@ describe("a standby's folder", () => {
     const p = paths(join(root, "home"));
     load(p, { standsFor });
     expect(readConfig(p)).toMatchObject({ slots: 0, targets: ["instabox"] });
+    const limited = paths(join(root, "limited"));
+    load(limited, { standsFor: { ...standsFor, most: { instabox: 2 }, size: { instabox: "8x16" } } });
+    expect(readConfig(limited)).toMatchObject({ most: { instabox: 2 }, size: { instabox: "8x16" } });
     expect(readSeen(p.watched)).toEqual({ [`${cloneOf(p.pushed, REPO)}\nmain`]: COMMIT });
     const url = Bun.spawnSync(
       ["git", "ls-remote", "--get-url", "git@github.com:acme/web.git"],

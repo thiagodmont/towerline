@@ -188,6 +188,20 @@ function sizeProblem(size: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * How a machine limits its clouds, as another says it: `most` and `size`, each cloud's when this Towerline can go by it. What it
+ * can't is left out, as of a cloud that it doesn't have yet.
+ */
+export function limitsOf({ most, size }: Record<string, unknown>): Pick<Config, "most" | "size"> {
+  const good = (its: unknown, wrong: (one: unknown) => string | undefined) =>
+    Object.entries(isObject(its) ? its : {}).filter(([name, one]) => wrong({ [name]: one }) === undefined);
+  const [atMost, sizes] = [good(most, mostProblem), good(size, sizeProblem)];
+  return {
+    ...(atMost.length === 0 ? {} : { most: Object.fromEntries(atMost) as Record<string, number> }),
+    ...(sizes.length === 0 ? {} : { size: Object.fromEntries(sizes) as Record<string, string> }),
+  };
+}
+
 /** The settings that are by cloud: a change to one names those that it changes, and the others stay. */
 const BY_CLOUD: readonly string[] = ["keys", "most", "size"];
 

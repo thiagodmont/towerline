@@ -128,8 +128,8 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   runs it counts, by branch and time, each leading to its page, and the `towerline history` command), then those that
   didn't.
 - **Router**: who says where each job goes, and all that it can go to, changed there (`docs/plan/router-page.md`).
-- **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
-  the variable each provider's key is in (its name: the key itself is saved on the Router page). Each part is saved on its
+- **Settings**: `towerline config` as a page: this machine's role, the slots, and the variable each
+  provider's key is in (its name: the key itself is saved on the Router page, where the clouds are). Each part is saved on its
   own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
   is the agent's, and would go with it; it says the command.
 - **Later**, with cloud targets: what they cost, by target and project, and what a job would cost there.

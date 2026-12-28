@@ -15,6 +15,11 @@ Each release's notes are its section here; the release workflow publishes them.
   shows its last 4 characters, never more, `keys test` tries one again, and `keys remove` forgets it. The dashboard does the same: **Edit** beside a
   cloud on its Router page has a field to paste the key in, and the page keeps nothing of it. A saved key comes before the variable (`CI_INSTABOX_KEY`…) and the
   CLI's own sign-in, which both work as before. [API keys](https://towerline.dev/docs/targets/keys)
+- **Clouds are turned on and off at once**, with no restart: `towerline config add targets instabox`, which says whether it can run jobs,
+  or **Turn on** beside it on the dashboard's Router page. What runs on one you turn off goes on to its end, or is ended if you say so.
+- **You say how many jobs a cloud runs at once**, to spend less (`towerline config set most.instabox 5`), and the size of an Instabox box
+  (`towerline config set size.instabox 8x16`). Both are in the cloud's **Edit** panel on the dashboard. On GitHub the number can go over
+  20, for a paid plan. [Which cloud targets a machine has](https://towerline.dev/docs/targets#which-cloud-targets-a-machine-has)
 
 ## 0.32.1
 

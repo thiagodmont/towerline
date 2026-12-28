@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { CloudSettings } from "../src/clouds.ts";
 import { GITHUB_SYSTEMS } from "../src/github.ts";
 import { keysOf } from "../src/keys.ts";
 import { TARGET_NAMES } from "../src/routing.ts";
@@ -59,5 +60,24 @@ describe("the cloud targets", () => {
     expect(celesto?.key).toEqual({ variable: "CI_CELESTO_KEY", set: false });
     expect(celesto?.unavailable?.()).toBe("not checked yet");
     expect(cloudTargetKind("celesto")?.systems).toEqual(["linux"]);
+  });
+
+  it("go by what the settings say of each, as they are at each moment", () => {
+    const clouds = new CloudSettings({}, {}, "/nowhere/config.json");
+    const targets = Object.entries(CLOUD_TARGETS).map(([name, kind]) => {
+      const agent = { env: { GH_TOKEN: "test" }, version: "1.2.3", dir: "/nowhere", keyOf: keysOf({}, "/nowhere") };
+      return [name, kind.make({ ...agent, clouds })] as const;
+    });
+    const limits = () => Object.fromEntries(targets.map(([name, target]) => [name, target.most]));
+    const none = Object.fromEntries(targets.map(([name]) => [name, undefined]));
+    expect(limits()).toEqual(none);
+    const most = Object.fromEntries(targets.map(([name], at) => [name, at + 2]));
+    clouds.take({ most, size: { instabox: "8x16" } });
+    expect(limits()).toEqual(most);
+    expect(targets.flatMap(([name, target]) => (target.size === undefined ? [] : [[name, target.size]]))).toEqual([
+      ["instabox", "8x16"],
+    ]);
+    clouds.take({});
+    expect(limits()).toEqual(none);
   });
 });

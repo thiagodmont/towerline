@@ -11,7 +11,7 @@ import {
   type Target,
 } from "./model.ts";
 import { resultIn } from "./remote.ts";
-import { GITHUB } from "./routing.ts";
+import { GITHUB, GITHUB_ROOM } from "./routing.ts";
 
 /** What the GitHub target is given: its API, the Towerline version GitHub's machines install, and its limits. */
 export interface GitHubOptions {
@@ -48,9 +48,6 @@ const hasMachine = ({ runner_id }: RunJob) => typeof runner_id === "number" && r
 /** Whether GitHub ended a job without giving it a machine: none of its steps began. Never one that was canceled. */
 const neverStarted = ({ conclusion, runner_id, steps }: RunJob) =>
   conclusion === "failure" && (runner_id === 0 || runner_id === null) && Array.isArray(steps) && steps.length === 0;
-
-/** How many of its jobs run at once, unless its user says: what a GitHub Free account may have. */
-const ROOM = 20;
 
 /** Towerline's own repository: where its releases are, which GitHub's machines install. */
 const RELEASES = "thiagodmont/towerline";
@@ -134,7 +131,7 @@ export class GitHubTarget implements Target {
 
   /** How many of its jobs run at once. */
   get room(): number {
-    return this.most ?? ROOM;
+    return this.most ?? GITHUB_ROOM;
   }
 
   get most(): number | undefined {

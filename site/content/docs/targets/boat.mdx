@@ -32,7 +32,7 @@ No browser on that machine, such as a server? [Save a key instead](/docs/targets
 
 ```sh
 towerline config add targets boat
-towerline agent restart
+towerline agent restart # only before 0.33.0
 ```
 
 The places you turned on before stay on. Since 0.30.0.
@@ -95,7 +95,7 @@ Teammates without Boat aren't affected: their machines skip it.
 
 | What | On Boat |
 | --- | --- |
-| **Jobs at once** | What your plan allows: 2 in the trial, 100 on the $20 plan. `max_jobs` can lower it. |
+| **Jobs at once** | What your plan allows: 2 in the trial, 100 on the $20 plan. `max_jobs` can lower it for a project. So can you, for all your projects (`towerline config set most.boat 5`), since 0.33.0. |
 | **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
 | **Cost** | Boat bills each second a box runs. Its default size is $0.036 an hour, taken from what your plan includes. |
 | **System** | Linux on x64 (Ubuntu). A `macos-*` job never goes there. |

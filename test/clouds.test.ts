@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Agent, startAgent } from "../src/agent.ts";
+import { type Agent, type AgentOptions, startAgent } from "../src/agent.ts";
 import { cli, cloudTargets, EXIT } from "../src/cli.ts";
 import { AgentClient } from "../src/client.ts";
 import { CloudSettings, sizeText } from "../src/clouds.ts";
 import type { Job, JobRequest, Target } from "../src/model.ts";
 import { paths } from "../src/paths.ts";
 import { Queue } from "../src/queue.ts";
+import type { Beat } from "../src/starter.ts";
 import { Store } from "../src/store.ts";
 import { realSystem } from "../src/system.ts";
 import type { CloudTargetKind } from "../src/targets.ts";
@@ -123,7 +124,7 @@ describe("a cloud that is turned on and off as the agent runs", () => {
   const running = () => agent?.queue.list("running").map((its) => its.name);
 
   /** An agent with these two clouds, as `towerline agent` makes them. */
-  async function start(config: Record<string, unknown> = {}, env: Record<string, string> = {}) {
+  async function start(config: object = {}, env: Record<string, string> = {}, more: Partial<AgentOptions> = {}) {
     writeFileSync(paths(dir).config, JSON.stringify(config));
     let said = "";
     const io = { out: () => {}, err: (text: string) => (said += text) };
@@ -142,7 +143,7 @@ describe("a cloud that is turned on and off as the agent runs", () => {
       },
     };
     const targets = await cloudTargets(env, io, dir, { kinds, clouds });
-    agent = startAgent({ dir, targets, clouds, followMs: 5, checkTargetsMs: 60_000 });
+    agent = startAgent({ dir, targets, clouds, followMs: 5, checkTargetsMs: 60_000, ...more });
     return said;
   }
   async function config(...args: string[]) {
@@ -242,6 +243,78 @@ describe("a cloud that is turned on and off as the agent runs", () => {
     // Its limit is the file's all the same.
     expect((await config("set", "most.boat", "1")).err).toBe("");
     expect(boat.room).toBe(1);
+  });
+
+  it("is changed on the dashboard as by the command, and what runs there is ended when that is asked", async () => {
+    await start({ targets: ["boat", "github"] });
+    const res = await new AgentClient(paths(dir).socket).request("POST", "/v1/dashboard");
+    const [base, key] = ((await res.json()) as { url: string }).url.split("/#key=") as [string, string];
+    const change = async (name: string, asked: object) => {
+      const headers = { authorization: `Bearer ${key}`, origin: base };
+      const its = await fetch(`${base}/api/clouds/${name}`, { method: "POST", headers, body: JSON.stringify(asked) });
+      return [its.status, its.status === 200 ? await its.json() : await its.text()];
+    };
+    expect(await change("boat", { most: 1 })).toEqual([200, { why: null, waiting: [] }]);
+    expect([boat.room, file()]).toEqual([1, { targets: ["boat", "github"], most: { boat: 1 } }]);
+    // The file says no order: one turned on is the last, and only once.
+    expect(await change("instabox", { on: true, size: "8x16" })).toEqual([200, { why: null, waiting: [] }]);
+    expect(await change("instabox", { on: true, size: null, most: 2 })).toEqual([200, { why: null, waiting: [] }]);
+    expect(file()).toEqual({ targets: ["boat", "github", "instabox"], most: { boat: 1, instabox: 2 } });
+
+    const [one, two] = ["one", "two"].map((name) => agent?.queue.submit(job(name, ["boat"]), () => {}));
+    await until(started("one"));
+    const waiting = [{ id: two?.id, project: "web", name: "two" }];
+    expect(await change("boat", { on: false })).toEqual([200, { why: null, waiting }]);
+    expect([running(), [...boat.ended]]).toEqual([["one"], []]);
+    // Off already, and what still runs there can be ended.
+    expect(await change("boat", { on: false, end: true })).toEqual([200, { why: null, waiting: [] }]);
+    await until(() => running()?.length === 0);
+    expect(agent?.queue.get(one?.id as string)?.state).toBe("canceled");
+    expect(file().targets).toEqual(["github", "instabox"]);
+  });
+
+  it("isn't turned on or off on the dashboard, where the agent was started with the variable", async () => {
+    await start({}, { TOWERLINE_TARGETS: "boat" });
+    const res = await new AgentClient(paths(dir).socket).request("POST", "/v1/dashboard");
+    const [base, key] = ((await res.json()) as { url: string }).url.split("/#key=") as [string, string];
+    const init = { method: "POST", headers: { authorization: `Bearer ${key}`, origin: base } };
+    const off = await fetch(`${base}/api/clouds/boat`, { ...init, body: '{"on": false}' });
+    expect([off.status, await off.text()]).toEqual([
+      400,
+      "the agent was started with TOWERLINE_TARGETS, which names the clouds that are on",
+    ]);
+    expect((await fetch(`${base}/api/clouds/boat`, { ...init, body: '{"most": 2}' })).status).toBe(200);
+    expect(boat.room).toBe(2);
+  });
+
+  it("is told to its standby as it is: which are on, how many jobs each runs at most, and the size of its machines", async () => {
+    let told: Partial<Beat["standsFor"]> = {};
+    const starter = Bun.serve({
+      ...{ hostname: "127.0.0.1", port: 0 },
+      fetch: async (req) => {
+        told = ((await req.json()) as Beat).standsFor;
+        return Response.json({ schema: 1, yours: true, round: 0 });
+      },
+    });
+    try {
+      const at = { address: `http://127.0.0.1:${starter.port}`, key: "k".repeat(43) };
+      writeFileSync(paths(dir).starter, JSON.stringify(at), { mode: 0o600 });
+      await start(
+        { targets: ["boat"], most: { boat: 2 } },
+        {},
+        { branches: { self: ["true"] }, starterTimes: { pace: 1000 } },
+      );
+      await until(() => told.targets !== undefined);
+      expect(told).toMatchObject({ targets: ["boat"], most: { boat: 2 } });
+      expect(told).not.toHaveProperty("size");
+      await config("add", "targets", "instabox");
+      await config("set", "size.instabox", "8x16");
+      await config("unset", "most.boat");
+      await until(() => told.size !== undefined && told.most === undefined);
+      expect(told).toMatchObject({ targets: ["boat", "instabox"], size: { instabox: "8x16" } });
+    } finally {
+      await starter.stop(true);
+    }
   });
 });
 

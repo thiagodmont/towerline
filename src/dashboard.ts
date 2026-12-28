@@ -5,8 +5,9 @@ import { byClick } from "./again.ts";
 import type { Labelled, Limited } from "./agent.ts";
 import type { CommitHere } from "./api.ts";
 import type { RouterView } from "./beats.ts";
+import { type CloudChange, MOST, SIZE } from "./clouds.ts";
 import { changeStatus } from "./config.ts";
-import type { ConfigView } from "./configure.ts";
+import type { ConfigChanged, ConfigView } from "./configure.ts";
 import { asks, choicesOf, type Made, pushOf, withPulls } from "./filter.ts";
 import {
   ended,
@@ -50,7 +51,7 @@ import {
 } from "./pages.ts";
 import { asJob, type PushedJob } from "./pushed.ts";
 import type { Queue } from "./queue.ts";
-import { type KnownTarget, LOCAL } from "./routing.ts";
+import { CLOUD_NAMES, type KnownTarget, LOCAL } from "./routing.ts";
 import { KEY_NAMES, type KeysHere, keyProblem } from "./savedkeys.ts";
 import { signalsView } from "./signals.ts";
 import { type BackJobs, LOG_GONE, type LsView, NO_LOG, pushedShown, statusView } from "./views.ts";
@@ -99,6 +100,8 @@ export interface DashboardSource {
   commit?(commit: string): Pick<CommitHere, "runs">;
   /** Runs a job again, by its id, or throws why it can't (`towerline rerun`). */
   again?(id: string): Promise<void>;
+  /** Turns a cloud on or off, or changes its limit or its machines' size, or throws why it can't. */
+  changeCloud?(name: string, change: CloudChange): Promise<Pick<ConfigChanged, "waiting">>;
   /** Changes `config.json` (`changeConfig`), or throws why it can't be. */
   configure(change: unknown): ConfigView | Promise<ConfigView>;
   /** The logs folder: a job's log is served only from there. */
@@ -272,6 +275,7 @@ const FONTS: Record<string, string> = {
 const RUN = /^\/api\/runs\/([^/]+)$/;
 const MACHINE_CHANGE = /^\/api\/machines\/(add|limit|label|rename|remove|standby|joins\/[0-9a-f-]{36}(?:\/limit)?)$/;
 const KEY_CHANGE = new RegExp(`^/api/keys/(${KEY_NAMES.join("|")})(?:/(test|remove))?$`);
+const CLOUD_CHANGE = new RegExp(`^/api/clouds/(${CLOUD_NAMES.join("|")})$`);
 const LOG = /^\/api\/runs\/([^/]+)\/log$/;
 const AGAIN = /^\/api\/runs\/([^/]+)\/again$/;
 const PUSHED = /^\/api\/pushed\/([A-Za-z0-9-]{1,64})(?:\/(log))?$/;
@@ -286,13 +290,14 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
   const machines = MACHINE_CHANGE.test(url.pathname);
   const again = AGAIN.exec(url.pathname)?.[1];
   const keys = KEY_CHANGE.test(url.pathname);
+  const cloud = CLOUD_CHANGE.exec(url.pathname)?.[1];
   // A change that is never a page: only a settings' address is both.
-  const only = machines || keys || again !== undefined;
+  const only = machines || keys || cloud !== undefined || again !== undefined;
   const changes = (settings || only) && req.method === "POST";
   if (req.method !== "GET" && req.method !== "HEAD" && !changes)
     return text(
       405,
-      "the dashboard only reads, but for its settings, its machines, its keys and a job run again",
+      "the dashboard only reads, but for its settings, its machines, its clouds and a job run again",
       undefined,
       {
         allow: settings ? "GET, POST" : only ? "POST" : "GET",
@@ -320,6 +325,7 @@ export async function serve(req: Request, source: DashboardSource, access: Acces
     if (req.headers.get("origin") !== `http://${host}`) return text(403, "not from this page");
     if (again !== undefined) return runAgain(decoded(again), source);
     if (keys) return changeKey(url.pathname, await req.text(), source, req.signal);
+    if (cloud !== undefined) return changeCloud(cloud, await req.text(), source);
     return machines ? changeMachines(url.pathname, await req.text(), source) : change(await req.text(), source, now);
   }
   if (settings) return page(settingsOf(source, now));
@@ -573,9 +579,9 @@ function signals(query: URLSearchParams, source: DashboardSource, now: number): 
 /** This machine's settings, or why `config.json` can't be followed. */
 function settingsOf(source: DashboardSource, now: number): string {
   try {
-    const { config, targets, network } = source.settings();
+    const { config, network } = source.settings();
     const local = source.ls(now).targets.find((t) => t.name === LOCAL);
-    return settingsPage(config, targets, local?.used ?? 0, network).text;
+    return settingsPage(config, local?.used ?? 0, network).text;
   } catch (error) {
     return wrongSettingsPage((error as Error).message).text;
   }
@@ -584,7 +590,7 @@ function settingsOf(source: DashboardSource, now: number): string {
 /** The Router page, with what its query asks for: the machine being added, one limited, labelled, renamed or removed. */
 function routerOf(query: URLSearchParams, source: DashboardSource, now: number, router?: RouterView): string {
   const [id, limit, label, rename, remove, cloud, change] = [
-    ...["join", "limit", "label", "rename", "remove", "cloud", "key"],
+    ...["join", "limit", "label", "rename", "remove", "cloud", "do"],
   ].map((name) => query.get(name) ?? undefined);
   const changes = source.changeMachines;
   const view = source.machines();
@@ -596,9 +602,9 @@ function routerOf(query: URLSearchParams, source: DashboardSource, now: number, 
     ...(router === undefined ? {} : { router, pauses: changes !== undefined }),
     ...(back === undefined ? {} : { back }),
     clouds: cloudsOf(source),
-    ...(source.keys === undefined
-      ? {}
-      : { keys: source.keys.view(), ...(cloud === undefined ? {} : { cloud, change }) }),
+    edits: source.changeCloud !== undefined,
+    ...(source.keys === undefined ? {} : { keys: source.keys.view() }),
+    ...(cloud === undefined ? {} : { cloud, change }),
     ...(joining === undefined ? {} : { join: { id: id as string, joining } }),
     ...(changes === undefined || limit === undefined ? {} : { limit }),
     ...(changes === undefined || (joining === undefined && limit === undefined)
@@ -652,6 +658,39 @@ async function changeKey(
     return said({});
   } catch (error) {
     return text(409, (error as Error).message);
+  }
+}
+
+/**
+ * Changes a cloud as the page asks: JSON with why it can't run jobs now, when it can't, and the jobs that wait for nothing
+ * after it; or why nothing changed, in words.
+ */
+async function changeCloud(name: string, body: string, source: DashboardSource): Promise<Response> {
+  if (source.changeCloud === undefined) return text(404, "no such page");
+  let asked: Record<string, unknown>;
+  try {
+    asked = Object(JSON.parse(body)) as Record<string, unknown>;
+  } catch {
+    return text(400, "a change is JSON");
+  }
+  const { on, end, most, size } = asked;
+  const flag = (value: unknown) => value === undefined || typeof value === "boolean";
+  if (!flag(on) || !flag(end)) return text(400, "`on` and `end` are true or false");
+  if (most != null && !(Number.isInteger(most) && Number(most) >= 1 && Number(most) <= MOST)) {
+    return text(400, `how many run at once at most is a whole number, 1 to ${MOST}`);
+  }
+  if (size != null && !SIZE.test(String(size))) return text(400, "a size is its processors and its GB, such as `4x8`");
+  try {
+    const { waiting = [] } = await source.changeCloud(name, {
+      ...(on === undefined ? {} : { on: on as boolean }),
+      ...(end === undefined ? {} : { end: end as boolean }),
+      ...(most === undefined ? {} : { most: most as number | null }),
+      ...(size === undefined ? {} : { size: size as string | null }),
+    });
+    const why = source.settings().targets.find((target) => target.name === name)?.unavailable;
+    return text(200, JSON.stringify({ why: why ?? null, waiting }), "application/json");
+  } catch (error) {
+    return text(changeStatus(error), (error as Error).message);
   }
 }
 

@@ -1,6 +1,6 @@
 ---
 title: config.json
-description: The machine's own Towerline settings in config.json, slots, cloud targets and key variables, and the files in Towerline's folder.
+description: The machine's own Towerline settings in config.json, slots, cloud targets, their limits and key variables, and the files in Towerline's folder.
 ---
 
 `config.json` holds this machine's settings: how many slots it has, which cloud targets its agent turns on, and where provider keys come from. It is never in a repository. Use this page to look up a key, its default, and what else lives in Towerline's folder.
@@ -36,6 +36,16 @@ description: The machine's own Towerline settings in config.json, slots, cloud t
       description: "Per provider (instabox, boat, celesto), the name of the environment variable its API key is in. The value is a variable's name (capitals, digits and _), never the key itself. github can't be set here: its token is in GH_TOKEN or GITHUB_TOKEN. Since 0.13.0.",
       default: '{"instabox": "CI_INSTABOX_KEY", "boat": "CI_BOAT_KEY", "celesto": "CI_CELESTO_KEY"}',
     },
+    most: {
+      type: "object",
+      description: "Per cloud target (github, instabox, boat, celesto), how many jobs run there at once at most, 1 to 1000: never more than its plan runs. Since 0.33.0.",
+      default: "as many as its plan runs; 20 for github",
+    },
+    size: {
+      type: "object",
+      description: "The size of the boxes made on instabox, as processors and GB (8x16): one of those your plan has. Since 0.33.0.",
+      default: "4x8, Instabox's own",
+    },
     listen: {
       type: "string",
       description: "Where this machine listens for your other machines, which run its jobs: its address as they reach it, and a port (192.168.1.10:7433), or several with commas, its network's and Tailscale's (since 0.22.0). Nowhere by default. 0.0.0.0 is every network the machine is on. Since 0.18.0.",
@@ -65,7 +75,8 @@ These are the only keys. Anything else is refused.
 {
   "slots": 2,
   "targets": ["github", "instabox", "boat"],
-  "keys": { "boat": "MY_BOAT_KEY" }
+  "keys": { "boat": "MY_BOAT_KEY" },
+  "most": { "instabox": 5 }
 }
 ```
 
@@ -73,14 +84,14 @@ See [Slots and locks](/docs/guides/slots-and-locks) for choosing a slot count, [
 
 ## After a change
 
-The easiest way to change a setting is [`towerline config`](/docs/reference/cli#config), or the dashboard's Settings page: both check the change, and the agent that runs takes new slots at once.
+The easiest way to change a setting is [`towerline config`](/docs/reference/cli#config), or the dashboard's Settings page: both check the change, and the agent that runs takes it at once, all but `keys`. Before 0.33.0, it took `targets` once restarted, too.
 
 ```sh
 towerline config set slots 3
 towerline config add targets boat # since 0.30.0: leaves the other targets as they are
 ```
 
-The agent reads the file itself only when it starts (`upgrade` counts at once). After you edit it by hand, or change `targets` or `keys`, restart the agent:
+The agent reads the file itself only when it starts (`upgrade` counts at once). After you edit it by hand, or change `keys`, restart the agent:
 
 ```sh
 towerline agent restart
@@ -100,10 +111,12 @@ The agent doesn't start on a configuration it can't follow. It says why, and `to
 
 - it can't be read, or isn't JSON;
 - it isn't a JSON object;
-- it has a key other than `slots`, `targets`, `keys`, `listen`, `router`, `name`, `labels` and `upgrade` (a typo);
+- it has a key other than `slots`, `targets`, `keys`, `most`, `size`, `listen`, `router`, `name`, `labels` and `upgrade` (a typo);
 - `slots` isn't a whole number, 0 or more;
 - `targets` isn't a list of names (lowercase letters, digits and `-`), each once;
 - `keys` isn't an object, names a provider without a key (`github`, or an unknown one), or gives a value that isn't a variable's name;
+- `most` isn't an object, names a target that isn't there, or gives a value that isn't a whole number from 1 to 1000;
+- `size` isn't an object, names a target other than `instabox`, or gives a value that isn't like `8x16`;
 - `listen` isn't a host and a port, or several with commas, each once, `router` isn't an `https://` address with a port, both are set, or `router` is set with 0 slots;
 - `name` isn't 1 to 32 letters, digits and `-`;
 - `labels` isn't a list of [labels](/docs/reference/cli#machines);

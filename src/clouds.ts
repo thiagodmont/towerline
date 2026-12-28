@@ -50,6 +50,12 @@ export class CloudSettings {
   size(name: string): string | undefined {
     return this.#config.size?.[name];
   }
+
+  /** Every cloud's limit and size that they say: a standby goes by the same. */
+  get limits(): Pick<Config, "most" | "size"> {
+    const { most, size } = this.#config;
+    return { ...(most === undefined ? {} : { most }), ...(size === undefined ? {} : { size }) };
+  }
 }
 
 /** The variable that names the clouds that are on, in the agent's environment: over its `config.json`. */

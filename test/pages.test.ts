@@ -830,57 +830,34 @@ describe("the settings page", () => {
     restart: false,
     ...over,
   });
-  const row = (page: string, name: string) => page.split("<li>").find((li) => li.includes(`value="${name}"`)) as string;
 
   it("says what this machine is, and with 0 slots that nothing runs here, or goes on to its end", () => {
-    expect(settingsPage(view(), [], 0).text).toContain("Now: router and runner");
-    expect(settingsPage(view(), [], 0, { listen: { address: "mac:1", why: "no" } }).text).toContain(
+    expect(settingsPage(view(), 0).text).toContain("Now: router and runner");
+    expect(settingsPage(view(), 0, { listen: { address: "mac:1", why: "no" } }).text).toContain(
       "Can&#39;t listen on mac:1 now: no",
     );
     const router = view({ role: { router: true, runner: false }, slots: setting(0, 0) });
-    const page = settingsPage(router, [], 0).text;
+    const page = settingsPage(router, 0).text;
     expect(page).toContain("Now: router only: it decides where jobs go, and runs none itself");
     expect(page).toContain("Nothing runs here");
-    expect(settingsPage(router, [], 1).text).toContain("What ran here goes on to its end");
+    expect(settingsPage(router, 1).text).toContain("What ran here goes on to its end");
   });
 
-  it("shows the slots, each cloud target and the variable its key is in", () => {
-    const page = settingsPage(view(), [{ name: "github", room: 20 }], 1).text;
+  it("shows the slots, and the variable each cloud's key is in: the rest of a cloud is the Router page's", () => {
+    const page = settingsPage(view(), 1).text;
     expect(page).toContain("<code>/t/&lt;config&gt;.json</code>");
     expect(page).toContain("1 of 3 slots in use now");
     expect(page).not.toContain('class="note"');
-    expect(row(page, "github")).toContain("checked");
-    expect(row(page, "github")).toContain("Ready, at most 20 jobs at a time</p>");
-    expect(row(page, "github")).toContain("GH_TOKEN");
-    expect(row(page, "instabox")).not.toContain("checked");
-    expect(row(page, "instabox")).toContain("Not turned on</p>");
-    expect(row(page, "boat")).toContain('name="keys.boat" value="MY_BOAT_KEY" data-usual="CI_BOAT_KEY"');
-    expect(page).not.toContain('value="local"');
+    expect(page).toContain("GH_TOKEN");
+    expect(page).toContain('name="keys.instabox" value="CI_INSTABOX_KEY" data-usual="CI_INSTABOX_KEY"');
+    expect(page).toContain('name="keys.boat" value="MY_BOAT_KEY" data-usual="CI_BOAT_KEY"');
+    expect(page).toContain('save their keys in <a href="#/router">Your clouds</a>');
+    expect(page).not.toContain('type="checkbox"');
   });
 
-  it("says what the agent runs with until it restarts", () => {
-    const known = [
-      { name: "instabox", room: 1, key: { variable: "CI_INSTABOX_KEY", set: false } },
-      { name: "github", unavailable: "it isn't signed in: run `gh auth login`" },
-    ];
-    const page = settingsPage(view({ restart: true, slots: setting(3, null) }), known, 0).text;
+  it("says that the agent takes a variable once it restarts", () => {
+    const page = settingsPage(view({ restart: true, slots: setting(3, null) }), 0).text;
     expect(page).toContain("Run <code>towerline agent restart</code>");
-    expect(row(page, "boat")).toContain("On once the agent restarts");
-    expect(row(page, "instabox")).toContain(
-      "Ready, with its CLI&#39;s own sign-in, at most 1 job at a time. Off once the agent restarts",
-    );
-    expect(row(page, "github")).toContain("t run jobs now: it isn&#39;t signed in: run <code>gh auth login</code>");
-  });
-
-  it("says when the agent's environment says its targets, over the file", () => {
-    const page = settingsPage(
-      view({ targetsOver: "TOWERLINE_TARGETS" }),
-      [{ name: "instabox", key: { variable: "K", set: true } }],
-      0,
-    ).text;
-    expect(page).toContain("<code>TOWERLINE_TARGETS</code>, which says its targets over these");
-    expect(row(page, "boat")).toContain("Not turned on</p>");
-    expect(row(page, "instabox")).toContain("Ready, with the key in <code>K</code></p>");
   });
 });
 
@@ -901,7 +878,7 @@ describe("the Router page", () => {
     { name: "github", room: 20 },
   ];
   const cloudsOf = (value: string[], its: KnownTarget[] = known, targetsOver: string | null = null): Clouds => ({
-    ...{ config: { targets: { value, set: true, running: null }, targetsOver }, known: its },
+    ...{ config: { targets: { value, set: true, running: null }, targetsOver, most: {}, size: {} }, known: its },
   });
   const at = (ms: number) => `[${(ms - now) / 60_000} min]`;
   const page = (machines: MachineView[], asked: Asked = {}, targets: LsTarget[] = [own], queued = 0) =>
@@ -1028,7 +1005,7 @@ describe("the Router page", () => {
       "It isn't connected now: what you push here goes to the queue of this machine meanwhile.",
     ]);
     expect(page([router, its])).not.toContain("It isn't connected now");
-    expect(page([router, its])).toContain("For the queue of this machine: the router has its own. Turn one on");
+    expect(page([router, its])).toContain("For the queue of this machine: the router has its own. The variable");
   });
 
   it("says who has the queue, and lets the standby take over or not", () => {
@@ -1188,9 +1165,81 @@ describe("the Router page", () => {
         ["Ready", "0"],
         ["Off", "-"],
         ["Off", "-"],
-        ["Off", "1"],
+        ["Off. What runs there goes on to its end", "1"],
       ],
     ]);
+  });
+
+  it("has a cloud turned on and off, and its limit and size changed, by its row", () => {
+    const setting = <V>(value: V) => ({ value, set: true, running: null });
+    const instabox: KnownTarget = { name: "instabox", room: 12, plan: 100, sizes: ["4x8", "2x4", "8x16"] };
+    const clouds = (most: number | null = null, size: string | null = null, its = [...known, instabox]): Clouds => {
+      const { config } = cloudsOf(["github", "instabox"]);
+      return {
+        config: { ...config, most: { instabox: setting(most) }, size: { instabox: setting(size) } },
+        known: its,
+      };
+    };
+    const part = (asked: Asked, targets: LsTarget[] = [own]) =>
+      page([mac], { clouds: clouds(), edits: true, ...asked }, targets).split(' data-part="clouds"')[1] as string;
+    const under = (asked: Asked, targets?: LsTarget[]) => read(part(asked, targets), "<fieldset>", "</fieldset>");
+    // Each has what its row does; none on a page that only shows, and no turning where the variable says which are on.
+    const acts = (html: string) => [...html.matchAll(/aria-label="((?:Edit|Turn) [^"]+)"/g)].map(([, name]) => name);
+    expect(acts(part({}))).toEqual([
+      ...["Edit GitHub", "Turn off GitHub", "Edit Instabox", "Turn off Instabox"],
+      ...["Edit Boat", "Turn on Boat", "Edit Celesto", "Turn on Celesto"],
+    ]);
+    expect(acts(part({ edits: false }))).toEqual([]);
+    const over = { clouds: cloudsOf(["boat"], known, "TOWERLINE_TARGETS") };
+    expect(acts(part(over))).toEqual(["Edit GitHub", "Edit Instabox", "Edit Boat", "Edit Celesto"]);
+    expect(page([mac], { ...over, edits: true })).toContain(
+      "The agent was started with <code>TOWERLINE_TARGETS</code>, which says which ones are on.",
+    );
+    expect(under({ ...over, cloud: "boat", change: "off" })[0]).toBe("Edit Boat");
+    // Its limit, and the sizes its plan has: its own when none is chosen, or that one is.
+    expect(under({ cloud: "instabox" })).toEqual([
+      ...["Edit Instabox", "At most, at once", "Size of a box"],
+      ...["4 processors, 8 GB", "2 processors, 4 GB", "8 processors, 16 GB"],
+      ...["With no number: as many as its plan runs, 100 now.", "Save", "Cancel"],
+    ]);
+    const fields = (most: number | null, size: string | null, its?: KnownTarget[]) => {
+      const html = part({ cloud: "instabox", clouds: clouds(most, size, its) });
+      const [, value, placeholder] = /name="most"[^>]* value="([^"]*)" placeholder="([^"]*)"/.exec(html) ?? [];
+      return [value, placeholder, /<option value="([^"]*)" selected>([^<]*)/.exec(html)?.slice(1).join(": ")];
+    };
+    expect(fields(null, null)).toEqual(["", "100", ": 4 processors, 8 GB"]);
+    expect(fields(12, "4x8")).toEqual(["12", "100", ": 4 processors, 8 GB"]);
+    expect(fields(12, "8x16")).toEqual(["12", "100", "8x16: 8 processors, 16 GB"]);
+    // One that its plan hasn't, or whose plan isn't known, as it is off; and none to choose from.
+    expect(fields(null, "16x32")).toEqual(["", "100", "16x32: 16 processors, 32 GB, which its plan hasn&#39;t"]);
+    expect(fields(null, "8x16", known)).toEqual(["", "", "8x16: 8 processors, 16 GB"]);
+    expect(fields(null, null, known)).toEqual(["", "", undefined]);
+    expect(under({ cloud: "instabox", clouds: clouds(null, null, known) })).toContain(
+      "With no number: as many as its plan runs.",
+    );
+    expect(under({ cloud: "github" }).slice(0, 4)).toEqual([
+      ...["Edit GitHub", "At most, at once", "With no number: 20, as many as GitHub Free runs.", "Its token is in"],
+    ]);
+    // Turned off once asked, with what becomes of what runs there.
+    const off = (n: number, more: Asked = {}) =>
+      under({ cloud: "instabox", change: "off", ...more }, [own, target("instabox", n, 12)]);
+    expect(off(0)).toEqual(["Turn Instabox off?", "No new job goes there.", "Turn off", "Cancel"]);
+    expect(off(1)).toEqual([
+      ...["Turn Instabox off?", "No new job goes there. 1 job runs there now."],
+      ...["Turn off, let it end", "Turn off, end it now", "Cancel"],
+    ]);
+    const saved = { at: 1, ends: "7f3a" };
+    const keys: KeysView = {
+      ...{ schema: 1, kept: "file" },
+      keys: [{ name: "instabox", variable: "K", set: false, saved, on: true }],
+    };
+    expect(off(2, { keys }).slice(1, 4)).toEqual([
+      "No new job goes there. 2 jobs run there now. The key stays saved, for when you turn it on again.",
+      ...["Turn off, let them end", "Turn off, end them now"],
+    ]);
+    // One that is off has nothing to turn off, and no other name is a cloud.
+    expect(under({ cloud: "boat", change: "off" })[0]).toBe("Edit Boat");
+    for (const cloud of ["mars", "local"]) expect(part({ cloud })).not.toContain("<fieldset>");
   });
 
   it("has a cloud's key saved, replaced and removed under its row, and shows its end alone", () => {
@@ -1203,34 +1252,40 @@ describe("the Router page", () => {
     });
     const saved = { at: now, ends: "7f3a" };
     const part = (asked: Asked, targets: LsTarget[] = [own]) =>
-      page([mac], { clouds: cloudsOf(["boat"], [{ name: "boat" }]), keys: keysOf(), ...asked }, targets).split(
-        ' data-part="clouds"',
-      )[1] as string;
+      page(
+        [mac],
+        { clouds: cloudsOf(["boat"], [{ name: "boat" }]), edits: true, keys: keysOf(), ...asked },
+        targets,
+      ).split(' data-part="clouds"')[1] as string;
     /** What is under Boat's row, as it is read. */
     const under = (its: Partial<KeyView>, more: Asked = {}, targets?: LsTarget[]) => {
       const html = part({ cloud: "boat", keys: keysOf(its), ...more }, targets);
       return read(html, "<fieldset>", "</fieldset>").join(" ");
     };
-    // Each that has a key has it to edit, on or off, but GitHub; none is a form until then.
+    // None is a form until it is edited.
     const list = part({});
-    expect(list.match(/aria-label="Edit [^"]+"/g)).toEqual(['aria-label="Edit Instabox"', 'aria-label="Edit Boat"']);
     expect(list).toContain('<span aria-hidden="true">•••• </span>9e1c</td>');
     expect(list).not.toContain("<fieldset>");
     // None saved: the field, whatever is asked of it. A browser is told to keep nothing of it, and that it isn't a password.
+    const limit = "At most, at once With no number: as many as its plan runs.";
     for (const change of [undefined, "replace", "remove"]) {
       expect(under({}, { change })).toBe(
-        "Edit Boat Boat key Save Cancel A job must be able to run with it, or it isn't saved. It is kept in this Mac's Keychain, and this page never shows more than its last 4 characters.",
+        `Edit Boat ${limit} Boat key A job must be able to run with it, or it isn't saved. It is kept in this Mac's Keychain, and this page never shows more than its last 4 characters. Save Cancel`,
       );
     }
+    // It is what is asked for first, where jobs can't run without it.
+    const first = (html: string) => /name="([a-z]+)"[^>]* data-first>/.exec(html)?.[1];
+    const without = cloudsOf(["boat"], [{ name: "boat", unavailable: "it isn't signed in" }]);
+    expect([first(part({ cloud: "boat" })), first(part({ cloud: "boat", clouds: without }))]).toEqual(["most", "key"]);
     expect(part({ cloud: "boat" })).toContain('type="text" placeholder="Paste it here" autocomplete="off"');
     expect(under({ set: true }, { keys: keysOf({ set: true }, "file") })).toContain(
       "It is used instead of the one in CI_BOAT_KEY . It is kept in a file of this Mac that only you can read,",
     );
     // Saved: how it is, with what is done with it.
     expect(under({ saved })).toBe(
-      "Edit Boat Key ends in •••• 7f3a ✓ Works. Saved [0 min], in this Mac's Keychain. Test Replace Remove Close",
+      `Edit Boat ${limit} Key ends in •••• 7f3a ✓ Works. Saved [0 min], in this Mac's Keychain. Test Replace Remove Save Cancel`,
     );
-    expect(under({ saved: { at: now, ends: null } })).toStartWith("Edit Boat Key ✓ Works. Saved");
+    expect(under({ saved: { at: now, ends: null } })).toStartWith(`Edit Boat ${limit} Key ✓ Works. Saved`);
     expect(under({ saved, unavailable: "no" })).toContain("7f3a Saved [0 min], in this Mac's Keychain. Test");
     expect(under({ saved, on: false })).toContain("Keychain. It is used once Boat is on. Test");
     expect(under({ saved: { at: null, ends: null, why: "`keys.json` is <odd>" } })).toContain(

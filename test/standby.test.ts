@@ -101,6 +101,14 @@ describe("whom a standby stands in for", () => {
     });
     expect(all({ repositories: {} })).toContain("`repositories` is a list");
     expect(all({ targets: ["instabox", "instabox"] })).toMatchObject({ targets: ["instabox"] });
+    const limits = { most: { instabox: 2 }, size: { instabox: "8x16" } };
+    expect(all(limits)).toEqual({ ...standsFor, ...limits });
+    // What this version can't go by is left out, as from a router with a cloud that it doesn't have.
+    expect(all({ most: { instabox: 2, moon: 3, boat: 0 }, size: { boat: "8x16" } })).toEqual({
+      ...standsFor,
+      most: { instabox: 2 },
+    });
+    expect(all({ most: 2, size: [] })).toEqual(standsFor);
     for (const targets of ["instabox", ["a b"], [1], new Array(21).fill("a")]) {
       expect(all({ targets })).toContain("`targets` is a list");
     }

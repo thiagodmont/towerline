@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { changeConfig, Stranded } from "../src/config.ts";
+import { BadChange, changeConfig, Stranded } from "../src/config.ts";
 import { type ConfigView, configView } from "../src/configure.ts";
 import {
   Access,
@@ -343,21 +343,101 @@ describe("the dashboard's server", () => {
     });
 
     it("are edited under their cloud, where the agent keeps them", async () => {
-      const settings = { targets: { value: ["boat"], set: true, running: null }, targetsOver: null };
+      const settings = {
+        targets: { value: ["boat"], set: true, running: null },
+        targetsOver: null,
+        most: {},
+        size: {},
+      };
       const its = {
         ...source(),
         settings: () => ({ config: settings, targets: [{ name: "boat" }], network: {} }) as never,
       };
-      const page = async (query: string, of: DashboardSource = { ...its, keys: keys() }) =>
-        (await serve(ask(`/api/router?${query}`), of, ACCESS, PORT)).text();
+      const page = async (
+        query: string,
+        of: DashboardSource = { ...its, keys: keys(), changeCloud: async () => ({}) },
+      ) => (await serve(ask(`/api/router?${query}`), of, ACCESS, PORT)).text();
       expect(await page("cloud=boat")).toContain('<form data-part="clouds" data-cloud="boat" data-from="boat  1">');
-      expect(await page("cloud=boat&key=replace")).toContain('<input id="cloud-key" name="key"');
-      expect(await page("cloud=boat&key=remove")).toContain("Remove the Boat key that ends in 7f3a?");
-      for (const query of ["", "cloud=github", "cloud=nobody", "key=remove"])
+      expect(await page("cloud=boat&do=replace")).toContain('<input id="cloud-key" name="key"');
+      expect(await page("cloud=boat&do=remove")).toContain("Remove the Boat key that ends in 7f3a?");
+      for (const query of ["", "cloud=nobody", "do=remove"])
         expect(await page(query)).toContain('<div data-part="clouds">');
       expect(await page("")).toContain('href="#/router?cloud=boat" aria-label="Edit Boat">Edit</a>');
       expect(await page("cloud=boat", its)).not.toContain("Edit");
       expect(calls).toEqual([]);
+    });
+  });
+
+  describe("its clouds", () => {
+    const at = `http://127.0.0.1:${PORT}`;
+    let calls: unknown[][];
+    let wrong: Error | undefined;
+    const failing = (error: Error) => {
+      wrong = error;
+      return error.message;
+    };
+    const its = (): DashboardSource => ({
+      ...source(),
+      settings: () => ({ config: {}, targets: [{ name: "boat", unavailable: "no key" }, { name: "github" }] }) as never,
+      changeCloud: async (...call) => {
+        calls.push(call);
+        if (wrong !== undefined) throw wrong;
+        return call[1].on === false ? { waiting: [{ id: "j1", project: "web", name: "e2e" }] } : {};
+      },
+    });
+    const post = async (name: string, body: unknown, init: Parameters<typeof ask>[1] = {}, of = its()) => {
+      const text = typeof body === "string" ? body : JSON.stringify(body);
+      const asked = ask(`/api/clouds/${name}`, { method: "POST", body: text, headers: { origin: at }, ...init });
+      const res = await serve(asked, of, ACCESS, PORT);
+      return [res.status, await res.text()];
+    };
+    beforeEach(() => {
+      calls = [];
+      wrong = undefined;
+    });
+
+    it("are changed with its key, from its own page alone", async () => {
+      expect((await post("boat", { on: true }, { key: null }))[0]).toBe(401);
+      for (const origin of ["https://evil.example", `http://localhost:${PORT}`, "null"])
+        expect((await post("boat", { on: true }, { headers: { origin } }))[0]).toBe(403);
+      expect((await post("boat", { on: true }, { headers: {} }))[0]).toBe(403);
+      expect((await post("boat", { on: true }, {}, source()))[0]).toBe(404);
+      for (const name of ["local", "mars", "__proto__", "boat/", "Boat"]) expect((await post(name, {}))[0]).toBe(405);
+      expect((await serve(ask("/api/clouds/boat"), its(), ACCESS, PORT)).status).toBe(405);
+      expect(calls).toEqual([]);
+    });
+
+    it("are turned on and off, limited and sized: each says whether it can run jobs, and what waits for nothing", async () => {
+      expect(await post("boat", { on: true })).toEqual([200, '{"why":"no key","waiting":[]}']);
+      expect(await post("github", { on: false, end: true })).toEqual([
+        200,
+        '{"why":null,"waiting":[{"id":"j1","project":"web","name":"e2e"}]}',
+      ]);
+      await post("instabox", { most: 5, size: "8x16", other: 1 });
+      await post("instabox", { most: null, size: null });
+      expect(calls).toEqual([
+        ["boat", { on: true }],
+        ["github", { on: false, end: true }],
+        ["instabox", { most: 5, size: "8x16" }],
+        ["instabox", { most: null, size: null }],
+      ]);
+      calls = [];
+      for (const [body, why] of [
+        ["{", "a change is JSON"],
+        [{ on: "yes" }, "`on` and `end` are true or false"],
+        [{ on: false, end: 1 }, "`on` and `end` are true or false"],
+        ...[0, 1001, 1.5, "2", []].map((most) => [
+          { most },
+          "how many run at once at most is a whole number, 1 to 1000",
+        ]),
+        [{ size: "big" }, "a size is its processors and its GB, such as `4x8`"],
+      ] as [unknown, string][])
+        expect(await post("boat", body)).toEqual([400, why]);
+      expect(calls).toEqual([]);
+      const no = failing(new BadChange("its plan has no box of 32 processors, 64 GB: it has 4x8"));
+      expect(await post("instabox", { size: "32x64" })).toEqual([400, no]);
+      const full = failing(new Error("can't write `config.json`: ENOSPC"));
+      expect(await post("boat", { on: true })).toEqual([500, full]);
     });
   });
 

@@ -33,7 +33,7 @@ It is tried first, and kept on this machine only. Towerline needs no CLI of Cele
 
 ```sh
 towerline config add targets celesto
-towerline agent restart
+towerline agent restart # only before 0.33.0
 ```
 
 The places you turned on before stay on.
@@ -93,7 +93,7 @@ Teammates without Celesto aren't affected: their machines skip it.
 
 | What | On Celesto |
 | --- | --- |
-| **Jobs at once** | 10 in the trial. After it, what Celesto says your account may run. `max_jobs` can lower it. |
+| **Jobs at once** | 10 in the trial. After it, what Celesto says your account may run. `max_jobs` can lower it for a project. So can you, for all your projects (`towerline config set most.celesto 5`), since 0.33.0. |
 | **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
 | **Cost** | Celesto bills the time a computer runs: $0.04 an hour for the size Towerline uses. |
 | **Size** | 2 vCPU and 8 GB of memory, the largest that the trial has. A job that keeps more processors busy runs faster on a box of [Instabox](/docs/targets/instabox) or [Boat](/docs/targets/boat), which has 4. |
