@@ -1503,7 +1503,7 @@ function whoPart(view: MachinesView, { router: its, pauses }: RouterAsked): Html
   const runs = here?.slots === 0 ? "It has no slots, so it runs none itself." : "It runs jobs too.";
   const who = html`<p><b>${capital(me)}</b> ${does}. ${runs}</p>`;
   if (its?.standby == null) {
-    return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away: jobs wait for it. In a terminal, <code>towerline router add cloudflare</code> sets up a standby in your Cloudflare account that does. <a href="https://towerline.dev/docs/guides/standby">How a standby works</a></p></div>`;
+    return html`<div data-part="who">${who}<p class="quiet">Nothing takes over while it is away: jobs wait for it. In a terminal, <code>towerline router add cloudflare</code> sets up a standby in your Cloudflare account that does. <a href="https://towerline.dev/docs/guides/standby" target="_blank" rel="noreferrer">How a standby works</a></p></div>`;
   }
   const { paused, address } = its.standby;
   const on = placeOf(address) ?? "The standby";

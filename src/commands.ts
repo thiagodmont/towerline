@@ -606,7 +606,9 @@ export async function dashboard(args: readonly string[], io: Io, sys: System): P
         return EXIT.error;
       }
     }
-    const res = await client.request("POST", "/v1/dashboard", { page }, AbortSignal.timeout(10_000));
+    // By the name that an agent from before 0.33.0 has for it too: that one opens at the runs for a name it doesn't know.
+    const at = page === "router" ? "machines" : page;
+    const res = await client.request("POST", "/v1/dashboard", { page: at }, AbortSignal.timeout(10_000));
     if (res.status === 404) {
       const version = (await client.info())?.version ?? "an older one";
       io.err(

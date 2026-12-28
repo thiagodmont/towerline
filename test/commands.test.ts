@@ -673,12 +673,15 @@ describe("towerline dashboard", () => {
       err: "towerline dashboard: no agent runs: the dashboard is the agent's (`towerline agent` starts one)\n",
     });
     let status = 404;
+    const asked: unknown[] = [];
     const server = Bun.serve({
       unix: paths(dir).socket,
-      fetch: (req) =>
-        new URL(req.url).pathname === "/v1/agent"
-          ? Response.json({ api: 1, version: "0.6.0", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 })
-          : Response.json(status === 200 ? { url: "http://127.0.0.1:1/#key=k" } : { error: "no" }, { status }),
+      fetch: async (req) => {
+        if (new URL(req.url).pathname === "/v1/agent")
+          return Response.json({ api: 1, version: "0.6.0", pid: 1, startedAt: 0, slots: 1, running: 0, queued: 0 });
+        asked.push(await req.json());
+        return Response.json(status === 200 ? { url: "http://127.0.0.1:1/#key=k" } : { error: "no" }, { status });
+      },
     });
     try {
       expect(await towerline("dashboard", "--no-open")).toEqual({
@@ -698,6 +701,9 @@ describe("towerline dashboard", () => {
         err: "towerline dashboard: the agent gave no address to open it at: open the address above\n",
       });
       expect(opened).toEqual([]);
+      // The Router page by the name that it has for it.
+      await towerline("dashboard", "router", "--no-open");
+      expect(asked.at(-1)).toEqual({ page: "machines" });
     } finally {
       await server.stop(true);
     }

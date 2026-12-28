@@ -1749,57 +1749,57 @@ details ul {
   font-weight: 700;
 }
 
-/* A part of the page: who routes, the standby, the machines, the clouds. */
+/* A part of the page: who routes, the standby, the machines, the clouds. Its own words: not the forms of the machines. */
 .routing {
   margin: 0 0 40px;
   padding-top: 16px;
   border-top: 3px solid var(--ink);
 }
 
-.routing p,
-.routing dl {
-  margin-top: 8px;
-}
-
-.routing .scroll {
-  margin-top: 8px;
-}
-
-.routing p {
+.routing > p:not(.said),
+.standby > dl,
+[data-part="who"] > p,
+[data-part="clouds"] > p {
   max-width: 90ch;
+  margin-top: 8px;
 }
 
-.routing .in-terminal {
+.routing > .in-terminal {
   margin-top: 16px;
 }
 
-.routing .turn {
+[data-part="list"] > .scroll,
+[data-part="clouds"] > .scroll {
+  margin-top: 8px;
+}
+
+[data-part="who"] .turn {
   margin-top: 6px;
 }
 
-.routing .turn .quiet {
+[data-part="who"] .quiet {
   font-weight: 400;
 }
 
-.routing .turn input {
+[data-part="who"] input {
   flex: none;
 }
 
-.routing .turn [aria-disabled="true"] {
+[data-part="who"] input[aria-disabled="true"] {
   opacity: 0.5;
 }
 
-.routing dl {
+.standby > dl {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   gap: 6px 18px;
 }
 
-.routing dt {
+.standby > dl > dt {
   color: var(--quiet);
 }
 
-.routing dd {
+.standby > dl > dd {
   grid-column: 2;
   overflow-wrap: anywhere;
 }
@@ -2120,13 +2120,13 @@ fieldset {
     justify-self: start;
   }
   .away li,
-  .routing dl {
+  .standby > dl {
     grid-template-columns: minmax(0, 1fr);
   }
-  .routing dl {
+  .standby > dl {
     gap: 2px;
   }
-  .routing dd {
+  .standby > dl > dd {
     grid-column: 1;
     margin-bottom: 8px;
   }

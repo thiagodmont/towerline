@@ -83,7 +83,7 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   sideways but a table of numbers. The policy allows no inline style, so a share is an SVG's, and a colour a class.
 - **Tested in a browser** (TOW-84): its script is run by no other test, and one of its pages lets a machine in. A check of its
   own (`pnpm check:dashboard`, `checks/dashboard`) uses it as a person does, against agents of its own: once with the
-  pointer and once with the keyboard alone. It is apart from `pnpm check`, which runs on machines without a browser, and
+  pointer and once with the keyboard alone. What a page's scripts throw, or its policy keeps out, fails it. It is apart from `pnpm check`, which runs on machines without a browser, and
   one without Chrome fails it, saying that it didn't run. The browser is driven by Bun itself (`Bun.WebView`), so no
   package is added, as Playwright or Puppeteer would be. It is the Chrome that is installed, always one started for the tests, with
   a profile that goes with it. WebKit, which a Mac has without installing anything, runs all of it but the keyboard: Tab
@@ -141,7 +141,7 @@ be the cloud's later, and the menu bar stays the Mac's quick look (Open dashboar
   - **It renames and removes them** in their row, removing once asked again, and has what each may run and its labels chosen
     under it (`docs/plan/labels.md`). A runner's page changes nothing.
   - **Each part is put in place alone** at a refresh, so what is being typed in one stays: every part is there whatever it has
-    to say. No style is in the HTML (the page's policy keeps it out): `checks/dashboard` fails when one is.
+    to say. Its one link to another site, the standby's guide, opens a tab of its own: a join's code is in this one's memory.
 - **Settings**: `towerline config` as a page: this machine's role, the slots, the cloud targets with how each is, and
   the variable each provider's key is in (its name: a key is never shown, kept or repeated). Each part is saved on its
   own, and says under it how that went. A refresh leaves a part being changed as it is. It has no button to restart the agent: the dashboard
