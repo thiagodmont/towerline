@@ -1095,6 +1095,13 @@ describe("the Router page", () => {
     expect(who(joined, standby()).slice(2)).toEqual(said);
     expect(page(joined, standby({ paused: true }))).toContain('<input type="checkbox" data-machines="standby">');
     expect(who(joined, { router: { ...routed, standby: null } })).toHaveLength(2);
+    // It may have been made the router before that: it is one no more, and the pushes can be taken back.
+    const lent = { lent: now, works: true, stands: { since: now, why: null, jobs: null } };
+    const there = page(joined, standby(lent, { takes: false }));
+    expect([there.includes('data-machines="take-back"'), there.includes("your standby")]).toEqual([true, true]);
+    const drawn = map(joined, standby(lent, { takes: false }));
+    expect(drawn.slice(drawn.indexOf("desk")).slice(0, 2)).toEqual(["desk", "Routes now"]);
+    expect(drawn).not.toContain("Cloudflare");
     // Only shown, by a dashboard that changes nothing.
     expect(who([mac], standby({}, {}, { pauses: false }))[2]).toBe(`${said.join(", ")}.`);
     expect(who([mac], standby({ paused: true }, {}, { pauses: false }))[2]).toBe(

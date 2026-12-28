@@ -33,9 +33,15 @@ export const TO_HERE = "route-here";
 
 const GUIDE = html`<a href="https://towerline.dev/docs/guides/standby" target="_blank" rel="noreferrer">How a standby works</a>`;
 
-/** Whether its user has the standby route for good, with this machine as one of those that it gives jobs to. */
-export const routesThere = (its: RouterView | undefined): boolean =>
-  its?.standby != null && its.standby.lent !== null && its.standby.works;
+/**
+ * Whether its user has the standby route for good, with this machine as one of those that it gives jobs to. Not on a machine that has
+ * joined another's queue since: that one routes there, whatever this one's own standby still does for it.
+ */
+export const routesThere = (its: RouterView | undefined, { machines }: MachinesView): boolean =>
+  its?.standby != null &&
+  its.standby.lent !== null &&
+  its.standby.works &&
+  machines.every((m) => m.here || !m.role.router);
 
 /** What the standby is called: as nothing says what it is on, `YOURS`, whose first letter is large where a sentence starts. */
 const YOURS = "your standby";
@@ -69,7 +75,7 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
   const name = here?.name ?? THIS;
   const does = "has the queue, and says where each job goes";
   const standby = its?.standby ?? null;
-  const isThere = routesThere(its);
+  const isThere = routesThere(its, view);
   const turn = isThere ? "" : takesOver(standby, pauses, name);
   if (router !== undefined && !router.here) {
     // One that had a standby before it joined another machine's queue has it still, for its own.
@@ -174,7 +180,10 @@ function therePanel(
   const here = machines.find((m) => m.here);
   const name = here?.name ?? THIS;
   const others = machines.filter((m) => !m.here);
-  const [asks, not] = [others.filter((m) => m.standby === true), others.filter((m) => m.standby !== true)];
+  const [all, not] = [others.filter((m) => m.standby === true), others.filter((m) => m.standby !== true)];
+  // The standby is told what is set here of each.
+  const [paused, none] = [all.filter((m) => m.paused), all.filter((m) => !m.paused && m.projects?.length === 0)];
+  const asks = all.filter((m) => !m.paused && m.projects?.length !== 0);
   const names = (those: readonly { name: string }[]) => listed(those.map((one) => one.name));
   const there = cloudsThere(its, cloudflare);
   // By their usual order, whatever order the settings have.
@@ -204,6 +213,8 @@ function therePanel(
       } What you start in a terminal, or a pre-push hook starts, runs here as before.`,
     ],
     asks.length === 0 ? undefined : [names(asks), `${asks.length === 1 ? "Gets" : "Get"} jobs from it too.`],
+    paused.length === 0 ? undefined : [names(paused), "Paused, so no job goes there either."],
+    none.length === 0 ? undefined : [names(none), "May run no project yet, so no job goes there."],
     not.length === 0
       ? undefined
       : [

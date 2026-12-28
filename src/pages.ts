@@ -1291,7 +1291,7 @@ ${mapPart(view, ls, now, asked)}
 <section class="routing" aria-labelledby="who-title"><h2 id="who-title">Who routes</h2>
 ${whoPart(view, ls, whoAsked(asked))}
 <p class="said" id="standby-said" role="status"></p></section>
-${standbyPart(asked, now, clock, view.machines.find((m) => m.here)?.name)}
+${standbyPart(view, asked, now, clock)}
 ${
   asked.cloudflare === undefined || asked.router === undefined
     ? ""
@@ -1426,7 +1426,9 @@ function mapPart(
       : [];
   const named = projects.length > PROJECTS_NAMED ? projects.slice(0, PROJECTS_NAMED - 1) : projects;
   const more = projects.length - named.length;
-  const standby = its?.standby == null ? undefined : lsStandby(its.standby, its.takes, 0, here?.name);
+  // On a machine that joined another's queue its own standby is none of that one's.
+  const standby =
+    its?.standby == null || router?.here === false ? undefined : lsStandby(its.standby, its.takes, 0, here?.name);
   const away = standby?.is === "there" && !standby.takes;
   const isLent = standby?.takes === false && standby.lent !== null && standby.is !== "silent";
   // One that had the pushes, and doesn't answer now, has them until it is sure to have stopped.
@@ -1445,7 +1447,7 @@ function mapPart(
   const its_ = { name: standby?.on ?? "Its standby", is: beside, on: away };
   const mine = { name, is, on };
   // The one that its user has chosen comes first, whoever has the pushes for the moment.
-  const isTheirs = routesThere(its);
+  const isTheirs = routesThere(its, view);
   const [first, second] = isTheirs
     ? [
         { ...its_, is: away && standby?.why === null ? "Routes now" : beside },
@@ -1620,8 +1622,7 @@ ${
 
 /** To have the standby take the new pushes now, or to take them back. */
 function lendButton(router: RouterView, asked: RouterAsked, isAsked: boolean): Html | "" {
-  // Where that one routes for good, who does is chosen above.
-  if (asked.pauses !== true || isAsked || routesThere(router)) return "";
+  if (asked.pauses !== true || isAsked) return "";
   if (router.standby?.lent !== null)
     return html`<button type="button" class="b solid" data-machines="take-back">Take them back</button>`;
   if (whyNotLent(router) !== undefined) return "";
@@ -1648,8 +1649,9 @@ function lendPanel({ missing }: RouterView, on: string, name: string): Html {
 const HAND_OVER = "hand-over";
 
 /** This router's standby: how it is, whose pushes it hears and whose it doesn't, and what it did last. Nothing, with none. */
-function standbyPart(asked: RouterAsked, now: number, clock: Clock, name = THIS): Html {
+function standbyPart(view: MachinesView, asked: RouterAsked, now: number, clock: Clock): Html {
   const { router, back } = asked;
+  const name = view.machines.find((m) => m.here)?.name ?? THIS;
   if (router?.standby == null) return html`<section data-part="standby" hidden></section>`;
   const { standby, hears, missing } = router;
   const { address, heard, tokenEnds, prepared, brings } = standby;
@@ -1680,12 +1682,14 @@ function standbyPart(asked: RouterAsked, now: number, clock: Clock, name = THIS)
   const isAsked = asksToLend(router, asked);
   const whyNot = isAsked ? whyNotLent(router) : undefined;
   const theirs = asked.cloudflare;
+  const isRouter = routesThere(router, view);
   const buttons = [
-    lendButton(router, asked, isAsked),
+    // Where that one routes for good, who does is chosen above.
+    isRouter ? "" : lendButton(router, asked, isAsked),
     ...(theirs === undefined ? [] : buttonsThere(theirs, isOfMachine(asked) ? {} : asked)),
   ].filter((one) => one !== "");
   return html`<section class="routing standby" data-part="standby" aria-labelledby="standby-title"><div class="bar"><h2 id="standby-title">${its.on ?? "Standby"} <span>${[
-    routesThere(router) ? "your router" : its.on === null ? "" : "your standby",
+    isRouter ? "your router" : its.on === null ? "" : "your standby",
     isFine ? `ready with Towerline ${prepared?.version}` : "",
   ]
     .filter((text) => text !== "")

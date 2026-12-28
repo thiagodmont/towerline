@@ -57,7 +57,10 @@ describe("who routes, on the page", () => {
       "While Cloudflare can't be reached, mac takes the new pushes. When it can't run for 10 minutes, mac is the router again by itself.",
     ]);
     expect(html(chosen)).toContain('<a href="#/router?do=route-here">mac</a>');
-    expect([its(), its(there), its({ lent: 1 }), undefined].map(routesThere)).toEqual([false, true, false, false]);
+    const mine = { schema: 1 as const, machines: [mac] };
+    expect([its(), its(there), its({ lent: 1 }), undefined].map((one) => routesThere(one, mine))).toEqual([
+      ...[false, true, false, false],
+    ]);
     // Handed over for now, this machine is the router still, and nothing here says otherwise.
     expect(read({ router: its({ lent: 1 }) })[2]).toEndWith(
       "It runs jobs too. Its new pushes are handed over for now.",
@@ -144,6 +147,17 @@ describe("who routes, on the page", () => {
     const many = [mac, asks, { ...asks, name: "desk" }, { ...phone, name: "mini" }, { ...phone, name: "pi" }];
     expect(says({ router: its() }, many)).toMatchObject({
       ...{ "phone and desk": "Get jobs from it too.", "mini and pi": `Get no job from it ${off}` },
+    });
+
+    // What is set here of each counts there too.
+    const rest = [
+      { ...asks, paused: true },
+      { ...asks, name: "mini", projects: [] },
+      { ...asks, name: "pi", projects: ["https://github.com/acme/web.git"] },
+    ];
+    expect(says({ router: its() }, [mac, ...rest])).toMatchObject({
+      phone: "Paused, so no job goes there either.",
+      ...{ mini: "May run no project yet, so no job goes there.", pi: "Gets jobs from it too." },
     });
 
     const sent = (...clouds: string[]) => its({}, { keys: clouds.map((cloud) => ({ cloud, ends: null, at: null })) });
