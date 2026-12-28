@@ -150,6 +150,15 @@ export class Refusals {
     its.timer.unref?.();
   }
 
+  /** Its provider knows it as another now (a new key): what it refused before says nothing of that one. */
+  forget(target: string): void {
+    for (const [place, { timer }] of [...this.#refusing]) {
+      if (partsOf(place)[0] !== target) continue;
+      clearTimeout(timer);
+      this.#refusing.delete(place);
+    }
+  }
+
   /** A job that ran on a target ended: the room it leaves may be what was missing. */
   left(target: string): void {
     const its = this.#refusing.get(target);

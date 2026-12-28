@@ -5,6 +5,7 @@
  * machine.
  */
 
+import type { KeyPlace } from "./keys.ts";
 import { type HasLabels, labelList, labelsProblem, MOST_LABELS } from "./labels.ts";
 import { badLock, type Job, lockList, locksByTarget, MAX_LOCKS } from "./model.ts";
 import type { Machine } from "./standby.ts";
@@ -579,8 +580,8 @@ export interface KnownTarget {
   full?: { why: string; again: number; repo?: string }[];
   /** How many jobs a target that runs them itself runs at once (its provider's limit, or its own). */
   room?: number;
-  /** The variable its provider's key comes from, and whether the agent has it (else it uses its CLI's own sign-in). */
-  key?: { variable: string; set: boolean };
+  /** Where its provider's key is, and whether the agent has it (else it uses its CLI's own sign-in). */
+  key?: KeyPlace;
 }
 
 /** Why a target takes no job now, in words, and when it is asked again: "takes no job now: …; asked again in 30 s" ("now", as it is). */

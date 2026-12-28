@@ -52,6 +52,7 @@ import { Reporter } from "./report.ts";
 import { eachOnce, repositoriesOf } from "./repositories.ts";
 import { roleOf } from "./role.ts";
 import { CELESTO, LOCAL, MACHINE } from "./routing.ts";
+import { KEY_NAMES, type Keys, type KeysView, type KeyView, keyProblem } from "./savedkeys.ts";
 import { Saving } from "./saving.ts";
 import { Upgrader, type UpgraderOptions } from "./selfupgrade.ts";
 import { commitFiles, readSettings, watchedBy } from "./settings.ts";
@@ -133,6 +134,8 @@ export interface AgentOptions {
   targets?: readonly Target[];
   /** Where those targets' names came from (`AgentInfo.targetsFrom`). */
   targetsFrom?: string;
+  /** The providers' keys saved here (`towerline keys`): it keeps none without it, as a standby, whose folder is lost. */
+  keys?: Keys | undefined;
   /** What waits for a copy to be kept elsewhere (`Saving`), when its targets wait for it too: only a standby has one. */
   saving?: Saving | undefined;
   /** How long a standby's look waits for something new, in milliseconds. */
@@ -290,6 +293,7 @@ export function startAgent({
   dashboardPort = 0,
   targets,
   targetsFrom,
+  keys,
   saving: given,
   lookMs,
   followMs,
@@ -928,6 +932,7 @@ export function startAgent({
           pushed: (push, router) => opened.pushed(push, router),
           commit: commitHere,
           standing,
+          keys: keys === undefined ? undefined : keysHere(keys, queue, say),
         }),
       error: (error) => json(500, { error: error.message }),
     });
@@ -1257,6 +1262,49 @@ function watchProgram(watch: Watch, upgrade: (version: string | undefined, seen?
   return { stop: () => clearInterval(timer) };
 }
 
+/** The providers' keys as `/v1/keys` has them: what is changed counts at once, for the target that is on. */
+interface KeysHere {
+  view: () => KeysView;
+  /** Each throws, with nothing changed, when it can't. */
+  set: (name: string, key: string) => Promise<KeyView>;
+  remove: (name: string) => Promise<KeyView>;
+}
+
+function keysHere(keys: Keys, queue: Queue, say: (line: string) => void): KeysHere {
+  const view = () => {
+    const targets = queue.targets();
+    return keys.view().map((key): KeyView => {
+      const its = targets.find((target) => target.name === key.name);
+      const why = its?.unavailable;
+      return { ...key, on: its !== undefined, ...(why === undefined ? {} : { unavailable: why }) };
+    });
+  };
+  const changed = async (name: string, what: string): Promise<KeyView> => {
+    say(`the key of \`${name}\` ${what}`);
+    await queue.rekeyed(name);
+    return view().find((key) => key.name === name) as KeyView;
+  };
+  return {
+    view: () => ({ schema: 1, keys: view() }),
+    async set(name, key) {
+      await keys.set(name, key);
+      return changed(name, "was saved here");
+    },
+    async remove(name) {
+      // They are asked after, and their machines deleted, with it.
+      const running = queue.list("running").filter((job) => job.target === name).length;
+      if (running > 0) {
+        const jobs = running === 1 ? "a job runs" : `${running} jobs run`;
+        throw new Error(
+          `${jobs} on \`${name}\` with it: wait until ${running === 1 ? "it ends" : "they end"}, or cancel ${running === 1 ? "it" : "them"}`,
+        );
+      }
+      if (!(await keys.remove(name))) throw new Error(`no key is saved here for \`${name}\``);
+      return changed(name, "that was saved here was removed");
+    },
+  };
+}
+
 interface Context {
   queue: Queue;
   info: (repo?: string) => AgentInfo;
@@ -1272,6 +1320,8 @@ interface Context {
   run: (id: string) => RunBefore | undefined;
   /** Keeps that a router took a push of this machine's. */
   pushed: (push: Push, router: string) => void;
+  /** The providers' keys that are saved here (`/v1/keys`): only an agent that keeps some has them. */
+  keys: KeysHere | undefined;
   /** On a standby, what its looks are asked of (`POST /v1/standby/look`). */
   standing: Standing | undefined;
   /** What there is of a commit here (`GET /v1/commits/{sha}`), with what its jobs gave when `results`. */
@@ -1344,6 +1394,7 @@ const REMOVE = /^\/v1\/machines\/([^/]+)\/remove$/;
 const RENAME = /^\/v1\/machines\/([^/]+)\/rename$/;
 const LIMIT = /^\/v1\/machines\/([^/]+)\/limit$/;
 const LABEL = /^\/v1\/machines\/([^/]+)\/label$/;
+const KEY = /^\/v1\/keys\/([^/]+?)(\/remove)?$/;
 const JOB = /^\/v1\/jobs\/([^/]+)$/;
 const END = /^\/v1\/jobs\/([^/]+)\/end$/;
 const CANCEL = /^\/v1\/jobs\/([^/]+)\/cancel$/;
@@ -1384,6 +1435,22 @@ async function route(req: Request, ctx: Context): Promise<Response> {
   if (path === "/v1/router") {
     if (method !== "GET" && method !== "POST") return notAllowed("GET, POST");
     return json(200, await ctx.router(method === "POST"));
+  }
+  if (path === "/v1/keys" && ctx.keys !== undefined)
+    return method === "GET" ? json(200, ctx.keys.view()) : notAllowed("GET");
+  const its = KEY.exec(path);
+  if (its !== null && ctx.keys !== undefined) {
+    if (method !== "POST") return notAllowed("POST");
+    const [, name, removed] = its as unknown as [string, string, string | undefined];
+    if (!KEY_NAMES.includes(name)) return json(404, { error: `no key is kept for that: ${KEY_NAMES.join(", ")}` });
+    try {
+      if (removed !== undefined) return json(200, await ctx.keys.remove(name));
+      const { key } = Object(await body(req)) as { key?: unknown };
+      const wrong = keyProblem(key);
+      return wrong === undefined ? json(200, await ctx.keys.set(name, key as string)) : json(400, { error: wrong });
+    } catch (error) {
+      return json(409, { error: (error as Error).message });
+    }
   }
   if (path === "/v1/machines") {
     if (method === "GET") return json(200, ctx.network.view());

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { GITHUB_SYSTEMS } from "../src/github.ts";
-import { keyVars } from "../src/keys.ts";
+import { keysOf } from "../src/keys.ts";
 import { TARGET_NAMES } from "../src/routing.ts";
 import { CLOUD_TARGETS, cloudTargetKind } from "../src/targets.ts";
 
@@ -22,7 +22,7 @@ describe("the cloud targets", () => {
       env: { GH_TOKEN: "test" },
       version: "1.2.3",
       dir: "/nowhere",
-      keys: keyVars(),
+      keyOf: keysOf({}, "/nowhere"),
     });
     expect(github?.name).toBe("github");
     expect(github?.systems).toEqual(GITHUB_SYSTEMS);
@@ -31,7 +31,7 @@ describe("the cloud targets", () => {
       env: { PATH: "/nowhere" },
       version: "1.2.3",
       dir: "/nowhere",
-      keys: keyVars(),
+      keyOf: keysOf({}, "/nowhere"),
     });
     expect(instabox?.name).toBe("instabox");
     expect(instabox?.systems).toEqual(["linux"]);
@@ -42,7 +42,7 @@ describe("the cloud targets", () => {
       env: { PATH: "/nowhere" },
       version: "1.2.3",
       dir: "/nowhere",
-      keys: keyVars(),
+      keyOf: keysOf({}, "/nowhere"),
     });
     expect(boat?.name).toBe("boat");
     expect(boat?.key).toEqual({ variable: "CI_BOAT_KEY", set: false });
@@ -53,7 +53,7 @@ describe("the cloud targets", () => {
       env: { PATH: "/nowhere" },
       version: "1.2.3",
       dir: "/nowhere",
-      keys: keyVars(),
+      keyOf: keysOf({}, "/nowhere"),
     });
     expect(celesto?.name).toBe("celesto");
     expect(celesto?.key).toEqual({ variable: "CI_CELESTO_KEY", set: false });

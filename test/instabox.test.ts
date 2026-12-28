@@ -93,7 +93,7 @@ describe("the instabox CLI", () => {
       "its CLI, `instabox`, isn't installed (https://instabox.sh)",
     );
     expect(await fake({ whoami: { code: 3 } }).boxes.ready()).toBe(
-      "it isn't signed in: set `CI_INSTABOX_KEY` to its API key where the agent starts, or run `instabox login`",
+      "it isn't signed in: save its API key with `towerline keys set instabox`, set `CI_INSTABOX_KEY` to it where the agent starts, or run `instabox login`",
     );
     const key = { variable: "CI_INSTABOX_KEY", value: "k3y" };
     const keyed = instaboxCli(async () => ({ code: 3, out: JSON.stringify(error("unauthorized", "no k3y")) }), key);
@@ -154,7 +154,7 @@ describe("the instabox CLI", () => {
     ).rejects.toThrow("`instabox create` failed: one box at a time");
     await expect(
       fake({ create: { code: 3, out: error("unauthorized", "expired") } }).boxes.create("a", "j", "1h"),
-    ).rejects.toThrow("it isn't signed in: set `CI_INSTABOX_KEY`");
+    ).rejects.toThrow("it isn't signed in: save its API key with `towerline keys set instabox`");
     await expect(fake({ create: { code: 127 } }).boxes.create("a", "j", "1h")).rejects.toThrow("isn't installed");
     await expect(fake({ create: { code: 1, out: "not json" } }).boxes.create("a", "j", "1h")).rejects.toThrow(
       "failed: exit 1",
@@ -650,6 +650,20 @@ describe("the Instabox target", () => {
     expect((await at(5, 2)).room).toBe(2);
     expect((await at(undefined)).room).toBe(1);
     expect((await at(1)).room).toBe(1);
+  });
+
+  it("believes the check that began last, as its key may have changed since the others did", async () => {
+    const answers: ((why: string | undefined) => void)[] = [];
+    const { api } = fakeBoxes();
+    api.ready = () => new Promise((resolve) => answers.push(resolve));
+    const instabox = new InstaboxTarget({ boxes: api, commits: { bundle: async () => true }, version: "1" });
+    const [before, after] = [instabox.check(), instabox.check()];
+    await Bun.sleep(0);
+    answers[1]?.(undefined);
+    await after;
+    answers[0]?.("the key was refused");
+    await before;
+    expect(instabox.unavailable()).toBeUndefined();
   });
 
   it("says whether it can make boxes, from what it checked last", async () => {

@@ -21,6 +21,17 @@ describe("running a program that asks a provider", () => {
     expect(await execWith(dir)(["gh", "pr"])).toEqual({ code: 3, out: "pr 1" });
   });
 
+  it("has what is to be in its environment as it starts", async () => {
+    const says = join(dir, "says");
+    writeFileSync(says, '#!/bin/sh\nprintf "%s" "$ITS"\n');
+    chmodSync(says, 0o755);
+    let its = "one";
+    const exec = execWith(dir, undefined, () => ({ ITS: its }));
+    expect((await exec(["says"])).out).toBe("one");
+    its = "two";
+    expect((await exec(["says"])).out).toBe("two");
+  });
+
   it("ends with 127 for a program that isn't there", async () => {
     expect(await execWith(dir)(["towerline-no-such-program"])).toEqual({ code: 127, out: "" });
     expect(await execWith(undefined)(["towerline-no-such-program"])).toEqual({ code: 127, out: "" });

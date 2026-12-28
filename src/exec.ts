@@ -27,23 +27,24 @@ const READ_MS = 1000;
 
 /**
  * Runs programs with `path` and the usual folders as `PATH`, never asking anything (no terminal), and stops one that
- * takes longer than `timeoutMs`, or once its `signal` says so, with `more` in its environment and `input`, when given, on
- * its stdin (a key, never an argument that `ps` shows). A program that isn't there ends with 127, as a shell says. One
+ * takes longer than `timeoutMs`, or once its `signal` says so, with `more` in its environment (or what that gives as each
+ * starts) and `input`, when given, on its stdin (a key, never an argument that `ps` shows). A program that isn't there ends with 127, as a shell says. One
  * that writes over `most` bytes is stopped, and throws: what a box says goes through its provider's program, and is kept
  * in memory.
  */
 export function execWith(
   path: string | undefined = process.env.PATH,
   timeoutMs = EXEC_MS,
-  more: Readonly<Record<string, string>> = {},
+  more: Readonly<Record<string, string>> | (() => Readonly<Record<string, string>>) = {},
   most?: number,
 ): Exec {
   const PATH = morePath(path);
   return async (command, input, signal) => {
     const program = Bun.which(command[0] as string, { PATH });
     if (program === null) return { code: 127, out: "" };
+    const its = typeof more === "function" ? more() : more;
     const proc = Bun.spawn([program, ...command.slice(1)], {
-      env: { ...process.env, PATH, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", ...more },
+      env: { ...process.env, PATH, GH_PROMPT_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", NO_COLOR: "1", ...its },
       stdin: input === undefined ? "ignore" : new Blob([input]),
       stdout: "pipe",
       stderr: "ignore",

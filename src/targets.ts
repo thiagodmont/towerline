@@ -1,20 +1,23 @@
+import { rmSync } from "node:fs";
 import { BOAT_SYSTEMS, boatTarget, signInHome } from "./boat.ts";
 import { CELESTO_SYSTEMS, celestoTarget } from "./celesto.ts";
 import { GITHUB_SYSTEMS, GitHubTarget } from "./github.ts";
 import { githubApi } from "./githubapi.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
-import { providerKey } from "./keys.ts";
+import type { ProviderKey } from "./keys.ts";
 import type { Target } from "./model.ts";
 import { paths } from "./paths.ts";
-import { BOAT, CELESTO, GITHUB, INSTABOX, type KeyVars } from "./routing.ts";
+import { BOAT, CELESTO, GITHUB, INSTABOX } from "./routing.ts";
 
 /** What an agent makes its targets for: its environment, its version, and Towerline's folder. */
 export interface ForAgent {
   env: Readonly<Record<string, string | undefined>>;
   version: string;
   dir: string;
-  /** The variable each provider's key is in (`keyVars`). */
-  keys: KeyVars;
+  /** Each provider's key, by name. */
+  keyOf: (name: string) => ProviderKey;
+  /** Where `boat` keeps its sign-in with a key (`signInHome`, by default). */
+  home?: string;
   /** Waits until what is written down here is saved elsewhere too (`Saving`), for a standby. */
   saved?: (() => Promise<void>) | undefined;
 }
@@ -38,25 +41,23 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
   },
   [INSTABOX]: {
     systems: INSTABOX_SYSTEMS,
-    make: ({ env, version, dir, keys }) => {
+    make: ({ env, version, dir, keyOf }) => {
       const { mirrors, files } = paths(dir);
-      return instaboxTarget({ env, version, mirrors, files, key: providerKey(keys[INSTABOX] as string, env) });
+      return instaboxTarget({ env, version, mirrors, files, key: keyOf(INSTABOX) });
     },
   },
   [BOAT]: {
     systems: BOAT_SYSTEMS,
-    make: ({ env, version, dir, keys }) => {
-      const { mirrors, files, boat } = paths(dir);
-      const key = providerKey(keys[BOAT] as string, env);
-      return boatTarget({ env, version, mirrors, files, home: signInHome(boat), key });
+    make: ({ env, version, dir, keyOf, home = signInHome(paths(dir).boat) }) => {
+      const { mirrors, files } = paths(dir);
+      return boatTarget({ env, version, mirrors, files, home, key: keyOf(BOAT) });
     },
   },
   [CELESTO]: {
     systems: CELESTO_SYSTEMS,
-    make: ({ env, version, dir, keys, saved }) => {
+    make: ({ env, version, dir, keyOf, saved }) => {
       const { mirrors, files, celesto } = paths(dir);
-      const key = providerKey(keys[CELESTO] as string, env);
-      return celestoTarget({ env, version, mirrors, files, folder: celesto, key, saved });
+      return celestoTarget({ env, version, mirrors, files, folder: celesto, key: keyOf(CELESTO), saved });
     },
   },
 });
@@ -67,4 +68,25 @@ export function cloudTargetKind(
   kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
 ): CloudTargetKind | undefined {
   return Object.hasOwn(kinds, name) ? kinds[name] : undefined;
+}
+
+/**
+ * Why no job could run on a cloud with this key now, as its provider says; nothing when one could. It is asked beside the
+ * target that runs, which keeps the key and the sign-in it has.
+ */
+export async function tryKey(
+  name: string,
+  key: string,
+  agent: Pick<ForAgent, "env" | "version" | "dir">,
+  kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
+): Promise<string | undefined> {
+  const home = `${signInHome(paths(agent.dir).boat)}-${crypto.randomUUID()}`;
+  const its: ProviderKey = { variable: "", value: key, called: "this key" };
+  try {
+    const target = (kinds[name] as CloudTargetKind).make({ ...agent, keyOf: () => its, home });
+    await target.check?.();
+    return target.unavailable?.();
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 }

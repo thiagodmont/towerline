@@ -96,7 +96,8 @@ export type SignIn = () => { value: string; variable?: string } | undefined;
  */
 export function celestoSignIn(key: ProviderKey, home: string | undefined, origin = ORIGIN): SignIn {
   return () => {
-    if (key.value !== undefined) return { value: key.value, variable: key.variable };
+    const { value } = key;
+    if (value !== undefined) return { value, variable: key.variable };
     if (!home) return undefined;
     try {
       const kept = JSON.parse(readFileSync(join(home, ".celesto", "credentials"), "utf8")) as Record<string, unknown>;
@@ -115,7 +116,6 @@ export function celestoApi(signIn: SignIn, ask: typeof fetch = fetch, origin = O
   return async (method, path, { body, key } = {}) => {
     const login = signIn();
     if (login === undefined) return { status: 401, body: undefined };
-    const its: ProviderKey = { variable: login.variable ?? "", value: login.value };
     try {
       const res = await ask(`${origin}/v1${path}`, {
         method,
@@ -128,11 +128,11 @@ export function celestoApi(signIn: SignIn, ask: typeof fetch = fetch, origin = O
         redirect: "error",
         signal: AbortSignal.timeout(ASK_MS + SCRIPT_S * 1000),
       });
-      const text = unsaid(await limited(res), its);
+      const text = unsaid(await limited(res), login.value);
       const after = Number(res.headers.get("retry-after") ?? Number.NaN);
       return { status: res.status, body: parse(text), ...(Number.isFinite(after) ? { retryAfter: after } : {}) };
     } catch (error) {
-      throw new Error(unsaid((error as Error).message, its));
+      throw new Error(unsaid((error as Error).message, login.value));
     }
   };
 }
@@ -256,7 +256,12 @@ export function celestoBoxes({ api, signIn, key, made, saved, dir = CELESTO_DIR,
         for (const asked of made.all()) if (asked.box === box) made.forget(asked);
         return;
       }
-      if ([200, 202, 204].includes(answer.status)) return;
+      if ([200, 202, 204].includes(answer.status)) {
+        // A key that may delete it is its account's, whichever it was made with: once it is gone, it is so for that one.
+        const asked = recorded(box);
+        if (asked !== undefined && notOurs(asked)) made.is({ ...asked, by: by() }, box);
+        return;
+      }
       if (answer.status !== 409 || now() >= end) throw failure("delete its computer", answer);
     }
   };

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LogCopy, PackCopy } from "./boxfiles.ts";
 import type { Git } from "./checkout.ts";
-import type { ProviderKey } from "./keys.ts";
+import { type KeyPlace, type ProviderKey, placeOfKey } from "./keys.ts";
 import { cutText, keptOf, LOG_CAP } from "./logs.ts";
 import {
   type Job,
@@ -434,7 +434,6 @@ export class BoxTarget implements Target {
   readonly name: string;
   readonly runsJobs = true;
   readonly systems: readonly string[];
-  readonly key?: { variable: string; set: boolean };
   readonly #provider: string;
   readonly #dir: string;
   readonly #powerOff: string | undefined;
@@ -455,7 +454,10 @@ export class BoxTarget implements Target {
   readonly #pushPollMs: number;
   readonly #now: () => number;
   readonly #sleep: (ms: number) => Promise<void>;
+  readonly #key: ProviderKey | undefined;
   #why: string | undefined = "not checked yet";
+  /** Counts the checks: what one says that began before another counts no more, as the key may have changed since. */
+  #checks = 0;
   /** The jobs whose log is on its way: one copy of it at a time, however often they are asked after. */
   readonly #ending = new Map<string, Ending>();
   readonly #ended = new Map<string, Ended>();
@@ -504,7 +506,7 @@ export class BoxTarget implements Target {
     this.systems = [...systems];
     this.#dir = dir;
     this.#powerOff = powerOff;
-    if (key !== undefined) this.key = { variable: key.variable, set: key.value !== undefined };
+    this.#key = key;
     this.#boxes = boxes;
     this.#commits = commits;
     this.#version = version;
@@ -528,13 +530,24 @@ export class BoxTarget implements Target {
   }
 
   async check(): Promise<void> {
+    const nth = ++this.#checks;
+    let room = this.#room;
+    let why: string | undefined;
     try {
-      this.#why = await this.#boxes.ready();
+      why = (await this.#key?.look?.()) ?? (await this.#boxes.ready());
       // Its plan says how many boxes run at once: a plan that changes is seen at the next check.
-      if (this.#why === undefined) this.#room = Math.min(this.#most, (await this.#boxes.plan()) ?? 1);
+      if (why === undefined) room = Math.min(this.#most, (await this.#boxes.plan()) ?? 1);
     } catch (error) {
-      this.#why = `${this.#provider} couldn't be asked: ${(error as Error).message}`;
+      why = `${this.#provider} couldn't be asked: ${(error as Error).message}`;
     }
+    if (nth !== this.#checks) return;
+    this.#why = why;
+    this.#room = room;
+  }
+
+  /** Where its provider's key is now, when it can have one. */
+  get key(): KeyPlace | undefined {
+    return this.#key === undefined ? undefined : placeOfKey(this.#key);
   }
 
   async tidy(all = false): Promise<void> {

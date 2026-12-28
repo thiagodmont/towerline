@@ -1,3 +1,4 @@
+import type { KeyPlace } from "../../src/keys.ts";
 import type { Ended, Job, Started, StartRefused, StartTurn, Status, Target } from "../../src/model.ts";
 
 /**
@@ -36,7 +37,7 @@ export class FakeTarget implements Target {
   /** Whether its provider takes a job before it has a machine for it (`machine`, `refuse`). */
   waits = false;
   /** The variable its provider's key comes from, and whether it is set. */
-  key?: { variable: string; set: boolean };
+  key?: KeyPlace;
   readonly #statuses = new Map<string, Status>();
 
   /** The systems it runs: any when it doesn't say. */

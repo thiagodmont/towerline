@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from "bun:test";
 import { StartRefused } from "../src/model.ts";
-import { REFUSAL_TIMES, Refusals } from "../src/refusals.ts";
+import { placeOf, REFUSAL_TIMES, Refusals } from "../src/refusals.ts";
 import { until } from "./until.ts";
 
 const T0 = 1_800_000_000_000;
@@ -128,6 +128,20 @@ describe("the targets that refuse a start", () => {
     refusals.left("late");
     refuse("late");
     expect(refusals.full("late")?.again).toBe(T0 + 90 * MIN + 15 * S);
+  });
+
+  it("are asked at once when their provider has another key, for whichever jobs they refused", () => {
+    const its = placeOf("box", "acme/web");
+    refuse("box", { ends: false });
+    refuse(its);
+    refuse("boxes");
+    refusals.forget("box");
+    expect([refusals.shut("box"), refusals.shut(its), refusals.allFull("box")]).toEqual([false, false, []]);
+    expect(refusals.shut("boxes")).toBe(true);
+    refusals.forget("nothing");
+    // One that was asked with the key before, and says no now, is a refusal as any.
+    refuse("box");
+    expect(refusals.full("box")?.again).toBe(T0 + 15 * S);
   });
 
   it("leave a job no hope once each refused for 2 hours, or for what doesn't end by itself", () => {

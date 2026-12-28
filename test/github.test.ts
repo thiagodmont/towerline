@@ -542,7 +542,7 @@ describe("the agent's targets", () => {
         make: () => new GitHubTarget({ api: fakeApi({}, "`gh` isn't installed").api, version: "1" }),
       },
     };
-    const [github] = await cloudTargets({}, io, "/nowhere", kinds);
+    const [github] = await cloudTargets({}, io, "/nowhere", { kinds });
     expect(github?.name).toBe("github");
     expect(said).toContain("towerline agent: `github` can't run jobs now: `gh` isn't installed");
   });

@@ -61,8 +61,9 @@ export function instaboxPath(env: Readonly<Record<string, string | undefined>>):
 /** The boxes through the `instabox` CLI: its answers read as JSON (`--json`), its exit codes as it documents them. */
 export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS.instabox as string, {})): Boxes {
   const exec: Exec = async (command, input, signal) => {
+    const { value } = key;
     const said = await given(command, input, signal);
-    return { ...said, out: unsaid(said.out, key) };
+    return { ...said, out: unsaid(said.out, value) };
   };
   const cli = async (args: string[], signal?: AbortSignal) => {
     const said = await exec(["instabox", ...args], undefined, signal);
@@ -203,11 +204,14 @@ export function instaboxTarget({
   files: string;
   key: ProviderKey;
 }): InstaboxTarget {
-  const more = {
-    INSTABOX_NO_UPDATE_CHECK: "1",
-    INSTABOX_QUIET: "1",
-    // The CLI's own variable for a key, which comes before its sign-in.
-    ...(key.value === undefined ? {} : { INSTABOX_API_KEY: key.value }),
+  const more = () => {
+    const { value } = key;
+    return {
+      INSTABOX_NO_UPDATE_CHECK: "1",
+      INSTABOX_QUIET: "1",
+      // The CLI's own variable for a key, which comes before its sign-in.
+      ...(value === undefined ? {} : { INSTABOX_API_KEY: value }),
+    };
   };
   const exec = execWith(instaboxPath(env), CLI_MS, more, CLI_MOST);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });

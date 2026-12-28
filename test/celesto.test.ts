@@ -181,7 +181,7 @@ describe("Celesto's computers", () => {
     const ready = (answer: Answer, key = KEY) => celesto({ "GET /computers?limit=1": answer }, key).boxes.ready();
     expect(await ready({ status: 200, body: [] })).toBeUndefined();
     expect(await ready(no(401), { variable: "CI_CELESTO_KEY" })).toBe(
-      "it isn't signed in: set `CI_CELESTO_KEY` to its API key where the agent starts, or run `celesto auth login`",
+      "it isn't signed in: save its API key with `towerline keys set celesto`, set `CI_CELESTO_KEY` to it where the agent starts, or run `celesto auth login`",
     );
     expect(await ready(no(401))).toBe(
       "Celesto refused the key in `CI_CELESTO_KEY`: it is mistyped, revoked or expired",
@@ -467,6 +467,13 @@ describe("Celesto's computers", () => {
     await same.boxes.remove(one);
     same.later();
     await same.boxes.remove(one);
+    expect(same.left()).toEqual([]);
+    // Gone altogether by the time it is asked again: it was that key's too, as it could delete it.
+    const two = await same.boxes.create("a", "j2", "1m");
+    same.as("newest");
+    await same.boxes.remove(two);
+    same.computers.clear();
+    await same.boxes.tidy?.(() => false);
     expect(same.left()).toEqual([]);
   });
 

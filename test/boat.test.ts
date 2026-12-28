@@ -41,7 +41,7 @@ describe("the boat CLI", () => {
       "its CLI, `boat`, isn't installed (https://boat.dev)",
     );
     expect(await fake({ limits: { code: 1, out: unauthorized } }).boxes.ready()).toBe(
-      "it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`",
+      "it isn't signed in: save its API key with `towerline keys set boat`, set `CI_BOAT_KEY` to it where the agent starts, or run `boat login`",
     );
     expect(await fake({ limits: { code: 1 } }).boxes.ready()).toBe("`boat limits` failed: exit 1");
   });

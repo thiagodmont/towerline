@@ -1114,14 +1114,19 @@ sets:
     const instabox = new FakeTarget("instabox", 1);
     instabox.key = { variable: "CI_INSTABOX_KEY", set: false };
     const cloud = new FakeTarget("cloud", 3);
-    agent = startAgent({ dir: home, targets: [boat, instabox, cloud] });
+    const celesto = new FakeTarget("celesto", 10);
+    celesto.key = { variable: "CI_CELESTO_KEY", set: true, saved: { at: 1, ends: "7f3a" } };
+    agent = startAgent({ dir: home, targets: [boat, instabox, cloud, celesto] });
     const { sys } = machine();
     const said = (await towerline(sys, "agent", "status")).out;
     expect(said).toContain("target boat: ready, with the key in `CI_BOAT_KEY`, at most 2 at a time\n");
     expect(said).toContain("target instabox: ready, with its CLI's own sign-in, at most 1 at a time\n");
     expect(said).toContain("target cloud: ready, at most 3 at a time\n");
     expect(said).toContain(
-      "not turned on: github, celesto (`towerline config add targets <name>` turns one on, then restart the agent)\n",
+      "target celesto: ready, with the key saved here, which ends in 7f3a, at most 10 at a time\n",
+    );
+    expect(said).toContain(
+      "not turned on: github (`towerline config add targets github` turns it on, then restart the agent)\n",
     );
     boat.away = "Boat refused the key in `CI_BOAT_KEY`";
     expect((await towerline(sys, "agent", "status")).out).toContain(

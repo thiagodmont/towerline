@@ -11,9 +11,18 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { boatTarget, forgetSignIns, signInHome } from "../src/boat.ts";
+import { boatCli, boatTarget, forgetSignIns, signInHome } from "../src/boat.ts";
 import { instaboxTarget } from "../src/instabox.ts";
-import { keysIn, keyVars, keyVarsOf, providerKey, signedOut, unsaid, withoutKeys } from "../src/keys.ts";
+import {
+  keysIn,
+  keyVars,
+  keyVarsOf,
+  type ProviderKey,
+  providerKey,
+  signedOut,
+  unsaid,
+  withoutKeys,
+} from "../src/keys.ts";
 import { paths } from "../src/paths.ts";
 import { awayNotes, type KnownTarget, keysHere } from "../src/routing.ts";
 
@@ -67,13 +76,17 @@ describe("the providers' keys", () => {
 
   it("say what to do without one, name the variable of one refused, and are never repeated", () => {
     expect(signedOut("Boat", "boat login", { variable: "CI_BOAT_KEY" })).toBe(
-      "it isn't signed in: set `CI_BOAT_KEY` to its API key where the agent starts, or run `boat login`",
+      "it isn't signed in: save its API key with `towerline keys set boat`, set `CI_BOAT_KEY` to it where the agent starts, or run `boat login`",
     );
     expect(signedOut("Boat", "boat login", { variable: "CI_BOAT_KEY", value: "k3y" })).toBe(
       "Boat refused the key in `CI_BOAT_KEY`: it is mistyped, revoked or expired",
     );
-    expect(unsaid("bad token k3y (k3y)", { variable: "K", value: "k3y" })).toBe("bad token … (…)");
-    expect(unsaid("bad token", { variable: "K" })).toBe("bad token");
+    const saved = { at: 1, ends: null };
+    expect(signedOut("Boat", "boat login", { variable: "CI_BOAT_KEY", value: "k3y", saved })).toBe(
+      "Boat refused the key saved here: it is mistyped, revoked or expired",
+    );
+    expect(unsaid("bad token k3y (k3y)", "k3y")).toBe("bad token … (…)");
+    expect(unsaid("bad token", undefined)).toBe("bad token");
   });
 });
 
@@ -172,6 +185,50 @@ describe("a provider's CLI", () => {
     // The one serving: all but its own.
     forgetSignIns(root, mine);
     expect(readdirSync(root)).toEqual(["7"]);
+  });
+
+  it("signs in to Boat once, however much is asked of it at once, and never again with a key it was refused", async () => {
+    const asked: string[] = [];
+    let key: { variable: string; value?: string } = { variable: "K", value: "one" };
+    const its: ProviderKey = {
+      variable: "K",
+      get value() {
+        return key.value;
+      },
+    };
+    const cli = boatCli(
+      async (command, input) => {
+        asked.push(command[1] === "login" ? `login ${input?.trim()}` : (command[1] as string));
+        await Bun.sleep(1);
+        const no = { code: 1, out: '{"code":"unauthorized","error":"no"}' };
+        if (command[1] === "login") return input === "bad\n" ? no : { code: 0, out: "{}" };
+        return key.value === "bad" ? no : { code: 0, out: '{"sandboxes":[]}' };
+      },
+      its,
+      () => asked.push("forget"),
+    );
+    await Promise.all([cli.tagged("a"), cli.tagged("b"), cli.tagged("c")]);
+    expect(asked.filter((what) => what.startsWith("login"))).toEqual(["login one"]);
+    key = { variable: "K", value: "two" };
+    asked.length = 0;
+    await Promise.all([cli.tagged("a"), cli.tagged("b")]);
+    // Before anything else is asked, and with nothing left of the one before.
+    expect(asked.slice(0, 2)).toEqual(["forget", "login two"]);
+    expect(asked.filter((what) => what.startsWith("login"))).toHaveLength(1);
+    // Refused: what looks after the jobs doesn't try it at each of its asks, only a check of the target does.
+    key = { variable: "K", value: "bad" };
+    asked.length = 0;
+    const why = "Boat refused the key in `K`: it is mistyped, revoked or expired";
+    for (let i = 0; i < 3; i++) await expect(cli.tagged("a")).rejects.toThrow(why);
+    expect(asked.filter((what) => what.startsWith("login"))).toHaveLength(1);
+    expect(await cli.ready()).toBe(why);
+    expect(asked.filter((what) => what.startsWith("login"))).toHaveLength(2);
+    // None any more: its sign-in goes, once, before the user's own is used.
+    key = { variable: "K" };
+    asked.length = 0;
+    await cli.tagged("a");
+    await cli.ready();
+    expect(asked).toEqual(["forget", "list", "limits"]);
   });
 
   it("gets Instabox's key in the variable its CLI reads", async () => {

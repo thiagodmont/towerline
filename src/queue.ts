@@ -221,6 +221,13 @@ export class Queue {
     }
   }
 
+  /** Its provider's key changed: whether a target can run jobs is looked at now, and those that wait for it are given to it. */
+  async rekeyed(name: string): Promise<void> {
+    this.#refusals.forget(name);
+    await this.#targets.find((target) => target.name === name)?.check?.();
+    this.#schedule();
+  }
+
   #checks: ReturnType<typeof setInterval> | undefined;
   /** Whether this is the queue of the agent that serves its folder (`recover`): another may only look. */
   #serves = false;

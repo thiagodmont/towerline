@@ -11,7 +11,9 @@ import { type Unopened, unopenedText } from "./folders.ts";
 import { importWorkflow } from "./import.ts";
 import { jobs } from "./jobs.ts";
 import { joinRouter } from "./join.ts";
-import { keyVars } from "./keys.ts";
+import { keychain } from "./keychain.ts";
+import { keysOf, type ProviderKey, savedText } from "./keys.ts";
+import { keys } from "./keyscommand.ts";
 import { standby } from "./load.ts";
 import { menu } from "./menu.ts";
 import type { Target } from "./model.ts";
@@ -23,6 +25,7 @@ import { roleOf, roleText } from "./role.ts";
 import { router } from "./router.ts";
 import { CLOUD_NAMES, cloudTargetNames, fullText, keysHere, LOCAL } from "./routing.ts";
 import { printable, run } from "./run.ts";
+import { Keys, SavedKeys } from "./savedkeys.ts";
 import { Saving } from "./saving.ts";
 import {
   asksAgain,
@@ -40,7 +43,7 @@ import {
 } from "./service.ts";
 import { steps } from "./steps.ts";
 import { realSystem, type System } from "./system.ts";
-import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind } from "./targets.ts";
+import { CLOUD_TARGETS, type CloudTargetKind, cloudTargetKind, tryKey } from "./targets.ts";
 import { VERSION } from "./version.ts";
 import { wait } from "./wait.ts";
 
@@ -111,6 +114,12 @@ Usage:
                                                         name); targets and keys need an agent restart
   towerline config add targets boat                     turn a cloud target on, leaving the others as they are
                                                         (\`remove\`: off)
+  towerline keys [--json]                               each provider's API key that this machine has: where it
+                                                        is, and how it ends
+  towerline keys set <provider>                         save one here, and use it at once: it is typed, never
+                                                        an argument, and tried first (instabox, boat, celesto)
+  towerline keys remove <provider>                      forget it: its variable's is used again, or its CLI's
+                                                        own sign-in
   towerline config set listen [192.168.1.10]            let other machines of yours connect here, to run this
                                                         one's jobs: at its address on this network and on
                                                         Tailscale, or at those you give, with commas
@@ -187,6 +196,7 @@ export async function cli(args: readonly string[], io: Io, sys: System = realSys
   if (first === "machines") return machines(args.slice(1), io, sys);
   if (first === "join") return joinRouter(args.slice(1), io, sys);
   if (first === "router") return router(args.slice(1), io, sys);
+  if (first === "keys") return keys(args.slice(1), io, sys);
   if (first === "config") return configure(args.slice(1), io, sys);
   if (first === "agent") return agent(args.slice(1), io, sys);
   if (first === "menu") return menu(args.slice(1), io, sys);
@@ -240,8 +250,15 @@ export async function cloudTargets(
   env: System["env"],
   io: Io,
   dir: string,
-  kinds: Readonly<Record<string, CloudTargetKind>> = CLOUD_TARGETS,
-  saving?: Saving,
+  {
+    kinds = CLOUD_TARGETS,
+    saving,
+    keyOf = keysOf(env, dir),
+  }: {
+    kinds?: Readonly<Record<string, CloudTargetKind>>;
+    saving?: Saving | undefined;
+    keyOf?: ((name: string) => ProviderKey) | undefined;
+  } = {},
 ): Promise<Target[]> {
   const targets: Target[] = [];
   const config = readConfig(paths(dir));
@@ -254,7 +271,7 @@ export async function cloudTargets(
       continue;
     }
     const saved = saving === undefined ? {} : { saved: () => saving.saved() };
-    targets.push(kind.make({ env, version: VERSION, dir, keys: keyVars(config.keys), ...saved }));
+    targets.push(kind.make({ env, version: VERSION, dir, keyOf, ...saved }));
   }
   await Promise.race([Promise.all(targets.map((target) => target.check?.())), Bun.sleep(CHECK_MS)]);
   for (const target of targets) {
@@ -289,10 +306,19 @@ async function serve(dir: string, io: Io, caller: System): Promise<number> {
   // Boat's sign-in with a key, this process's alone: kept while it serves, deleted when it leaves.
   const signIn = signInHome(paths(dir).boat);
   try {
-    const targets = await cloudTargets(sys.env, io, dir, CLOUD_TARGETS, saving);
+    const given = keysOf(sys.env, dir);
+    // A standby has what its Worker gives it, and a folder that is lost whenever it stops.
+    const saved = stands
+      ? undefined
+      : new SavedKeys(paths(dir).keys, { vault: sys.platform === "darwin" ? keychain(dir) : undefined });
+    await saved?.load();
+    const keyOf = saved === undefined ? given : (name: string) => saved.of(name, given(name));
+    const targets = await cloudTargets(sys.env, io, dir, { saving, keyOf });
+    const agentOf = { env: sys.env, version: VERSION, dir };
     running = startAgent({
       dir,
       targets,
+      keys: saved && new Keys({ saved, given, tries: (name, key) => tryKey(name, key, agentOf) }),
       targetsFrom: targetsFrom(sys.env, dir),
       saving,
       self: sys.self,
@@ -363,8 +389,15 @@ function targetsText(info: AgentInfo, env: System["env"]): string {
   const cloud = keysHere(info.targets, env, serviceOf(info)).filter((t) => t.name !== LOCAL);
   const lines = cloud.map((t) => {
     if (t.unavailable !== undefined) return `target ${t.name}: can't run jobs now: ${printable(t.unavailable)}\n`;
+    const { saved, set, variable } = t.key ?? {};
     const by =
-      t.key === undefined ? "" : t.key.set ? `, with the key in \`${t.key.variable}\`` : ", with its CLI's own sign-in";
+      saved !== undefined
+        ? `, with ${savedText(saved)}`
+        : set === undefined
+          ? ""
+          : set
+            ? `, with the key in \`${variable}\``
+            : ", with its CLI's own sign-in";
     const most = t.room === undefined ? "" : `, at most ${t.room} at a time`;
     const full = (t.full ?? []).map((one) => printable(fullText(one, Date.now())));
     // For all its jobs, or for those of some repositories, which it says beside.

@@ -54,6 +54,8 @@ export interface Paths {
   mirrors: string;
   /** The homes `boat` runs in when the agent has its key: its sign-in, apart from the user's own (`signInHome`). */
   boat: string;
+  /** The providers' keys that are saved here, or which there are when a Mac's Keychain has them (`SavedKeys`). */
+  keys: string;
   /** The computers asked of Celesto that aren't gone yet, a file each: what says whose each is (`src/made.ts`). */
   celesto: string;
   /** What the background runs of `run --detach` say. */
@@ -114,6 +116,7 @@ export function paths(dir: string): Paths {
     checkouts: join(dir, "checkouts"),
     mirrors: join(dir, "mirrors"),
     boat: join(dir, "boat"),
+    keys: join(dir, "keys.json"),
     celesto: join(dir, "celesto"),
     detachedLog: join(dir, "detached.log"),
     going: join(dir, "going"),

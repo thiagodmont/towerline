@@ -1,4 +1,5 @@
 import type { PullRequest } from "./codehost.ts";
+import type { KeyPlace } from "./keys.ts";
 import { type HasLabels, labelsNamed, labelsProblem, lacking } from "./labels.ts";
 import { NO_SLOTS } from "./role.ts";
 import type { Container } from "./routing.ts";
@@ -318,8 +319,8 @@ export interface Target {
   readonly systems?: readonly string[] | undefined;
   /** How many jobs it runs at once, when it runs them itself (its provider's limit, or its own): said, not obeyed. */
   readonly room?: number;
-  /** The variable its provider's key comes from, and whether it is set (else its CLI's own sign-in is used). */
-  readonly key?: { variable: string; set: boolean };
+  /** Where its provider's key is (else its CLI's own sign-in is used). */
+  readonly key?: KeyPlace | undefined;
   /**
    * Whose jobs a refusal of its provider holds for, when not for all of them: a repository's, where the account that owns
    * it pays for its jobs.
