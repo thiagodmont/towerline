@@ -205,6 +205,52 @@ describe("a machine that its router leaves to the standby", () => {
     expect(heard[0]?.body).toMatchObject({ free: 0, reads: [WEB] });
   });
 
+  it("asks no more, or by what it is told now, when that changed while it looked what it can read", async () => {
+    let read = Promise.withResolvers<string[]>();
+    let looks = 0;
+    const of = async () => {
+      looks++;
+      return read.promise;
+    };
+    starts({ reads: { of, by: (repo) => repo } });
+    await until("it to look", () => looks === 1);
+    left = false;
+    read.resolve([WEB]);
+    await Bun.sleep(100);
+    expect(heard).toEqual([]);
+    read = Promise.withResolvers();
+    left = true;
+    await until("it to look again", () => looks === 2);
+    told = { ...(told as ToldStandby), key: "c".repeat(64) };
+    read.resolve([WEB]);
+    await until("it to ask", () => heard.length > 0);
+    expect(heard[0]?.authorization).toBe(`Machine ${PHONE}.${"c".repeat(64)}`);
+  });
+
+  it("begins a job only once the standby said that it is this machine's", async () => {
+    says = ({ ask }) => (ask === "next" ? gives() : new Response(null, { status: 204 }));
+    starts();
+    await until("the job", () => work.took.length > 0);
+    let began = "";
+    const bundle = side.bundle("j1", "/nowhere/job.bundle", new AbortController().signal);
+    void bundle.catch((error: Error) => {
+      began = error.message;
+    });
+    const nothing = { at: 0, log: "" };
+    await expect(side.report("j1", nothing)).rejects.toThrow("no standby answers");
+    says = ({ ask }) => (ask === "next" ? gives() : Response.json({ received: 0, stop: true, ended: true }));
+    // It is another's: its worker stops it, and the wait with it.
+    await side.report("j1", nothing);
+    await Bun.sleep(50);
+    expect(began).toBe("");
+    for (const signal of [AbortSignal.abort(), AbortSignal.timeout(20)])
+      await expect(side.bundle("j1", "/nowhere/job.bundle", signal)).rejects.toThrow("it was stopped");
+    says = ({ ask }) => (ask === "next" ? gives() : Response.json({ received: 0, stop: false, ended: false }));
+    await side.report("j1", nothing);
+    // There is no git here: it is asked.
+    await until("its commit to be asked for", () => began !== "");
+  });
+
   it("has a job by what its own router calls its project, and says how it goes to whoever gave it", async () => {
     says = () => gives();
     const its = starts();
@@ -244,10 +290,11 @@ describe("a machine that its router leaves to the standby", () => {
 
   it("has one that its router told it nothing of be refused where its commit would be asked for", async () => {
     const other = { ...asked, repo: "https://git.example/evil/web.git" };
-    says = () => gives(other);
+    says = ({ ask }) => (ask === "next" ? gives(other) : Response.json({ received: 0, stop: false, ended: false }));
     starts();
     await until("the job", () => work.took.length > 0);
     expect(work.took[0]?.project).toBe("unknown");
+    await side.report("j1", { at: 0, log: "" });
     const signal = new AbortController().signal;
     await expect(side.bundle("j1", "/nowhere/job.bundle", signal)).rejects.toThrow("told it of");
     await expect(side.bundle("j2", "/nowhere/job.bundle", signal)).rejects.toThrow("nothing is known of it here");
@@ -256,7 +303,10 @@ describe("a machine that its router leaves to the standby", () => {
   it("takes no more than it has room for, whatever it is given, and begins none once its user has it run none", async () => {
     let [free, on] = [2, true];
     let count = 0;
-    says = () => gives({ ...asked, id: `j${++count}`, weight: count === 1 ? 3 : count === 4 ? 0 : 1 });
+    says = ({ ask }) =>
+      ask === "next"
+        ? gives({ ...asked, id: `j${++count}`, weight: count === 1 ? 3 : count === 4 ? 0 : 1 })
+        : Response.json({ received: 0, stop: false, ended: false });
     const took = work.take;
     work.take = (job) => {
       took(job);
@@ -268,6 +318,7 @@ describe("a machine that its router leaves to the standby", () => {
     expect(work.took.map(({ id }) => id)).toEqual(["j2", "j3"]);
     expect(free).toBe(0);
     on = false;
+    await side.report("j2", { at: 0, log: "" });
     const signal = new AbortController().signal;
     const why = await side.bundle("j2", "/nowhere/job.bundle", signal).catch((error: Refusal) => error);
     expect([why instanceof Refusal, (why as Refusal).message, (why as Refusal).state]).toEqual([

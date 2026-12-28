@@ -150,7 +150,7 @@ export class StandbyLink {
   readonly #o: Required<StandbyLinkOptions>;
   readonly work: RunnerWork;
   /** The jobs that it gave, each with what this machine knew it by then: how one goes is said there, whatever is told since. */
-  readonly #jobs = new Map<string, { job: AskedJob; from: ToldStandby }>();
+  readonly #jobs = new Map<string, { job: AskedJob; from: ToldStandby; heard: PromiseWithResolvers<void> }>();
   readonly #left = new AbortController();
   /** A while after that: a report that has no answer isn't waited for any more. */
   readonly #late = new AbortController();
@@ -170,7 +170,13 @@ export class StandbyLink {
       return its && { job: its.job, told: (told() ?? its.from).repositories };
     };
     const side = ownSide((id, body) => this.#report(id, body), asked, { ...own, by: (repo) => reads.by(repo) });
-    this.work = this.#o.worker(side);
+    this.work = this.#o.worker({
+      ...side,
+      bundle: async (id, to, signal) => {
+        await this.#isIts(id, signal);
+        return side.bundle(id, to, signal);
+      },
+    });
     this.#ended = this.#run();
   }
 
@@ -260,7 +266,8 @@ export class StandbyLink {
     try {
       const repositories = told.repositories.map(({ repo }) => repo);
       const reads = await this.#o.reads.of(repositories, this.#left.signal);
-      // The code hosts may have taken a while: what is free here is said as it is now.
+      // The code hosts may have taken a while: it may ask no more, or another. What is free here is said as it is now.
+      if (!this.#asks() || !Bun.deepEquals(this.#o.told(), told)) return ENDED;
       held.said = this.#says();
       this.#held = held;
       const said = await askStandby(told, { ask: "next", ...JSON.parse(held.said), reads }, signal);
@@ -284,19 +291,36 @@ export class StandbyLink {
     for (const id of this.#jobs.keys()) if (!this.work.jobs.includes(id)) this.#jobs.delete(id);
     // No more than it has room for: it said how much that is, and one that is given all the same goes elsewhere, or waits there.
     if (this.#jobs.has(job.id) || this.#o.free() < Math.max(1, job.weight)) return;
-    this.#jobs.set(job.id, { job, from });
+    this.#jobs.set(job.id, { job, from, heard: Promise.withResolvers() });
     // Its project is what this machine's own router calls it. One that this is no job of isn't run, and its log there says so.
     const project = from.repositories.find(({ repo }) => repo === job.repo)?.project ?? "unknown";
     this.work.take({ ...job, project, spec: {} });
   }
 
+  /**
+   * Waits until the standby said that this job is this machine's: what it gave may have come late, and be another's by now, which no
+   * code host knows. One that never says so has the job stopped (`Worker`).
+   */
+  async #isIts(id: string, signal: AbortSignal): Promise<void> {
+    const over = Promise.withResolvers<void>();
+    const end = () => over.reject(new Error("it was stopped"));
+    if (signal.aborted) end();
+    signal.addEventListener("abort", end, { once: true });
+    try {
+      await Promise.race([this.#jobs.get(id)?.heard.promise, over.promise]);
+    } finally {
+      signal.removeEventListener("abort", end);
+    }
+  }
+
   async #report(id: string, body: Parameters<RouterSide["report"]>[1]): Promise<Answer> {
-    const from = this.#jobs.get(id)?.from;
+    const { from, heard } = this.#jobs.get(id) ?? {};
     const said = from && (await askStandby(from, { ask: "report", id, ...body }, this.#late.signal, REPORTED_MS));
     const { received, stop, ended } = Object(said) as Partial<Answer>;
     // None works, for now or for good: the job goes on for a while, as with a router that doesn't answer.
     if (!Number.isSafeInteger(received) || typeof stop !== "boolean" || typeof ended !== "boolean")
       throw new Error("no standby answers");
+    if (!ended) heard?.resolve();
     return { received: received as number, stop, ended };
   }
 }

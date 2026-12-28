@@ -190,12 +190,12 @@ Which jobs it runs:
 
 - **Those it could run for your computer**, with the same [labels, limits](/docs/targets/machine#limit-a-machine-to-some-projects) and [pauses](/docs/targets/machine#pause-a-machine-or-use-less-of-it). A job with `targets: [here]` waits.
 - **Only what your branch has now.** It takes from the standby the name of a job and nothing else, looks up the newest commit of that watched branch on GitHub, and runs what that commit's own settings say. When the branch has moved on, the job is canceled, and the newer push has its own.
-- **A job that uses another job's output only when that is one plain word**: a version, a name, a path in the job's folder, some of these with commas between them, or a JSON list of such words with no space in it (`["18","20"]`). With any other text, the job waits for your computer.
+- **A job that needs others only when each output of those is one plain word**, also one that it doesn't use: a version, a name, a path in the job's folder, some of these with commas between them, or a JSON list of such words with no space in it (`["18","20"]`). With any other text, the job waits for your computer.
 
 When your computer is back, the machine works for it again. What it runs for the standby goes on to its end first, and your computer gets it with the rest.
 
 <Callout type="warn">
-Whoever may change what runs in your Cloudflare account can then have that machine run a job of your watched branches again, at any time. They can also choose the words that jobs give each other, and say that a job passed when it failed, so that those that need it run. They can't have it run a command of their own, unless one of your scripts lets another job's output say what to run or fetch: a command, a package, a host, an image, a branch to check out. The same goes for an output inside another language's code, such as `sed` or `node -e`. Leave this off on a machine whose jobs do that, or deploy with nobody watching.
+Whoever may change what runs in your Cloudflare account can then have that machine run a job of your watched branches again, at any time. They can also choose the words that jobs give each other, and say that a job passed when it failed, so that those that need it run. They can't have it run a command of their own, unless one of your scripts lets another job's output say what to run or fetch: a command, a package, a host, an image, a branch to check out. The same goes for an output inside another language's code, such as `sed` or `node -e`. An output can also be empty: `rm -rf $OUT/build` then deletes `/build`. Leave this off on a machine whose jobs do any of that, or deploy with nobody watching.
 </Callout>
 
 ## Pause it, or remove it

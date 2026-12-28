@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Commits, commitInto, notACommit } from "./boxes.ts";
@@ -138,6 +138,8 @@ interface Handed {
   sent: boolean;
   /** The folder of its commit's bundle: none on a standby. */
   folder?: string;
+  /** Another here had it before (`follow`): what is left of its log makes room for the machine's, from the start. */
+  anew?: true;
   received: number;
   stop: boolean;
   ended?: Exclude<Status, { state: "running" }>;
@@ -205,7 +207,7 @@ export class MachineTarget implements Target, RunnersWork {
 
   /**
    * On a standby alone: its container may be another in the middle of a job, and the machine goes on with it all the same. It says
-   * the log from the start again, as the one here has none.
+   * the log from the start again: another container has none, and what is left of it in this one makes room for that.
    */
   readonly follow?: (job: Job) => void;
 
@@ -215,7 +217,7 @@ export class MachineTarget implements Target, RunnersWork {
     if (options.away !== undefined)
       this.follow = (job) => {
         const runner = (job.remote as Remote).id;
-        this.#handed.set(job.id, { ...this.#hands(job), runner, offered: new Set([runner]), taken: true });
+        this.#handed.set(job.id, { ...this.#hands(job), runner, offered: new Set([runner]), taken: true, anew: true });
       };
   }
 
@@ -508,8 +510,10 @@ export class MachineTarget implements Target, RunnersWork {
     const { received, job } = handed;
     // From elsewhere than where the last ended (an answer was lost): told where to go on from.
     if (at !== received) return { received, stop: handed.stop, ended: false };
-    if (job.log !== null && received < LOG_CAP && log.length > 0)
-      this.#write(job.log, log.subarray(0, LOG_CAP - received));
+    if (job.log !== null && received < LOG_CAP && log.length > 0) {
+      this.#write(job.log, log.subarray(0, LOG_CAP - received), handed.anew);
+      delete handed.anew;
+    }
     handed.received += log.length;
     if (ended !== undefined) this.#endAs(handed, ended);
     return { received: handed.received, stop: handed.stop, ended: handed.ended !== undefined };
@@ -655,9 +659,9 @@ export class MachineTarget implements Target, RunnersWork {
     if (tell) this.#options.onEnd?.(id);
   }
 
-  #write(path: string, text: string | Uint8Array): void {
+  #write(path: string, text: string | Uint8Array, anew = false): void {
     try {
-      appendFileSync(path, text, { mode: 0o600 });
+      writeFileSync(path, text, { mode: 0o600, flag: anew ? "w" : "a" });
     } catch (error) {
       this.#options.say?.(`couldn't keep a job's log: ${(error as Error).message}`);
     }

@@ -405,7 +405,14 @@ export class Worker {
   /** Reports on a job until the router has its end, or hasn't answered for `aloneMs`. */
   async #report(run: Run): Promise<void> {
     const { reportMs, aloneMs, router, giver } = this.#o;
-    let [alone, asked] = [0, Date.now()];
+    let [alone, asked, vain] = [0, Date.now(), 0];
+    const giveUp = () => {
+      if (run.ended === undefined) {
+        this.#say(run, `${giver} didn't answer for ${Math.round(aloneMs / 60_000)} minutes: stopped`);
+        this.#stop(run);
+      }
+      this.#o.say(`${giver} never heard how job \`${run.job.id}\` ended: it didn't answer`);
+    };
     for (;;) {
       const { bytes, more } = this.#unsent(run);
       const { ended } = run;
@@ -423,24 +430,21 @@ export class Worker {
         }
         run.sent = answer.received;
         if (answer.stop) this.#stop(run);
-        // One that takes nothing of what there is, or not how it ended, is as one that doesn't answer: else it would be told of it
-        // for good. It may be another that begins its log, which has the next report.
-        if (more ? answer.received <= sent : ended !== undefined) throw new Error("it takes nothing of the job");
         [alone, asked] = [0, Date.now()];
-        if (more) continue;
+        // One that takes nothing of what there is, or not how it ended, isn't told of it for good: each such answer counts as a turn
+        // in which it said nothing, and whatever it takes in between makes up for none.
+        const stuck = more ? answer.received <= sent : ended !== undefined;
+        if (stuck) vain += reportMs;
+        if (vain >= aloneMs) return giveUp();
+        // It has the next part at once, also when it only said where to go on from: an answer was lost, or it is another now.
+        if (answer.received !== sent && (more || ended !== undefined)) continue;
+        if (stuck && this.#left) return;
       } catch {
         // Counted by the tick, never by the clock alone: a machine that slept asks again before it gives up.
         const now = Date.now();
         alone += Math.min(now - asked, reportMs * 3);
         asked = now;
-        if (alone >= aloneMs) {
-          if (ended === undefined) {
-            this.#say(run, `${giver} didn't answer for ${Math.round(aloneMs / 60_000)} minutes: stopped`);
-            this.#stop(run);
-          }
-          this.#o.say(`${giver} never heard how job \`${run.job.id}\` ended: it didn't answer`);
-          return;
-        }
+        if (alone >= aloneMs) return giveUp();
         if (this.#left) return;
       }
       // Its end is told as it comes.
@@ -475,6 +479,7 @@ export class Worker {
   }
 
   async #wait(ms: number, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return;
     const { promise, resolve } = Promise.withResolvers<void>();
     const timer = setTimeout(resolve, ms);
     signal.addEventListener("abort", () => resolve(), { once: true });

@@ -58,6 +58,9 @@ out for itself what it runs (`src/ownjob.ts`).
   those jobs is kept. A job that needs another text waits for the router, and the standby gives it to no machine.
 - **What isn't right isn't run, nor tried again** (`Refusal`), and the job's log says why. A code host that doesn't answer is no
   such thing: that is tried again, as a commit that doesn't come from a router is.
+- **It begins none before the standby has answered that the job is its own** (its first report): what it was given may come late, when
+  that job is another machine's by then. From its router it has the commit, which that one gives to none but the machine that has the
+  job; a code host gives it to both.
 - **It takes no more than it has room for**, whatever it is given, and begins none once its user has turned the setting off: one that
   waits for its turn then is canceled. A standby that never takes a job's log, or its end, is as one that doesn't answer, and is
   given up on after 10 minutes.
@@ -103,7 +106,7 @@ The standby's side is `src/standbymachines.ts`.
 - **A machine that is gone holds up nothing.** Its next job goes to another, or waits again: one that none took goes back to the queue,
   and doesn't fail as it does on the router, where a machine that left in that moment is rare.
 - **A container that is replaced in the middle of a job takes it up again** (`MachineTarget.follow`): the machine goes on
-  with it, reports to whichever answers, and says the log from its start.
+  with it, reports to whichever answers, and says the log from its start, which replaces what is left of it there.
 - **An ask starts a program in the container**, so a machine that has nothing new to say asks no more than once in 2 seconds, and
   reports on a job every 20. The starter runs 4 of one machine's at once, and has 16 more wait (`MOST_ASKS`): one key alone fills no
   container. When no standby works, it looks again after 30 seconds: that ends at the starter, and starts none.

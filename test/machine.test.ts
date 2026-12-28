@@ -150,17 +150,26 @@ describe("the router's side", () => {
     await expect(of.start(job({ id: "j2" }))).rejects.toThrow(NotNow);
   });
 
-  it("goes on with a job that a standby before this one gave, with its log from the start", async () => {
+  it.each([
+    ["with none of its log", false],
+    ["with a part of its log", true],
+  ])("goes on with a job that a standby before this one gave, %s, from the start", async (_, left) => {
     expect(target().follow).toBeUndefined();
     const of = target({ away: { router: "mac", gives: () => true } });
     const log = join(root, "j1.log");
+    // The agent alone started again there: what the one before had of it is said again. In another container there is none.
+    if (left) writeFileSync(log, "one\nt");
     of.follow?.(job({ log, remote: { id: "phone" } }));
     expect(await of.status(job())).toEqual({ state: "running" });
     // The machine goes on from where it was: it is told that nothing of that is here.
     const says = (at: number, text: string, more = {}) =>
       of.report("phone", "j1", { at, log: Buffer.from(text), ...more });
     expect(says(4, "two\n")).toEqual({ received: 0, stop: false, ended: false });
-    expect(says(0, "one\ntwo\n")).toEqual({ received: 8, stop: false, ended: false });
+    expect(says(0, "")).toEqual({ received: 0, stop: false, ended: false });
+    // Until it is, the log is what was kept.
+    expect(existsSync(log) && readFileSync(log, "utf8")).toBe(left && "one\nt");
+    expect(says(0, "one\n")).toEqual({ received: 4, stop: false, ended: false });
+    expect(says(4, "two\n")).toEqual({ received: 8, stop: false, ended: false });
     expect(of.report("nas", "j1", { at: 0, log: nothing })).toMatchObject({ stop: true, ended: true });
     expect(says(8, "", { ended: { exitCode: 0, result: { result: "success", outputs: {} } } })).toMatchObject({
       ended: true,
@@ -2249,6 +2258,36 @@ describe("a runner's job", () => {
       // It waits between two, as there is no news.
       expect(at.length).toBeWithin(3, 40);
     }
+  });
+
+  it("says how it ended as its agent stops, though the answer before that was lost", async () => {
+    let [has, lost] = [0, false];
+    let end: unknown;
+    const { made } = worker({
+      router: {
+        report: async (_, { at, log, ended }) => {
+          if (at !== has) return { received: has, stop: false, ended: false };
+          has += Buffer.from(log, "base64").length;
+          // It has these, and the machine doesn't know.
+          if (has > 0 && !lost) {
+            lost = true;
+            throw new Error("no answer");
+          }
+          end = ended;
+          return { received: has, stop: false, ended: ended !== undefined };
+        },
+        bundle: (_id, _to, signal) =>
+          new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("stopped")))),
+      },
+      reportMs: 1000,
+    });
+    made.take(given);
+    await until("an answer to be lost", () => lost);
+    const at = Date.now();
+    await made.stop();
+    expect(end).toEqual({ exitCode: null, state: "lost" });
+    // There may be no time for the next turn.
+    expect(Date.now() - at).toBeLessThan(900);
   });
 
   it("stops while its commit comes, even when its queue can't be told", async () => {
