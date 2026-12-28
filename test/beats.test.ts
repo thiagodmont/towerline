@@ -974,6 +974,29 @@ describe("a router's beats", () => {
     expect([its.there, heard.length]).toEqual(["unknown", 4]);
   });
 
+  it("say so too once the pushes are this router's again, which is when all that the standby dealt with is known", async () => {
+    at();
+    const heard: (boolean | string)[] = [];
+    let knows = () => {};
+    told.answers = [{ yours: false, round: 1, standby: { since: 5, jobs: { running: 1, waiting: 0 } } }];
+    const repositories = [{ project: "web", repo: REPO, watch: {}, heads: {} }];
+    const its = starts({
+      standsFor: async () => ({ repositories }) as unknown as StandsFor,
+      // A beat of its own would say so as well, later.
+      pace: 1,
+      adopt: () => new Promise<void>((resolve) => void (knows = resolve)),
+      onThere: () => void heard.push(typeof its.there === "object" ? its.there.lent : `${its.there}`),
+    });
+    await its.asks();
+    expect(heard).toEqual([true]);
+    told.answers = [{ round: 2 }];
+    await its.asks();
+    expect(heard).toEqual([true]);
+    knows();
+    await until("that to be said", () => heard.length > 1);
+    expect([heard, told.beats.length]).toEqual([[true, false], 3]);
+  });
+
   it("don't say to another starter that they have what the one before gave", async () => {
     at();
     told.parcels = { w1: "{}" };

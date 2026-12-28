@@ -112,8 +112,13 @@ describe("a standby on one of a router's machines", () => {
         "`towerline router` says how it is. `router pause` has it take over no more, and `router remove phone` deletes it",
       ],
     });
-    its.seen();
+    // Whoever read of one before that is late: this one is shown still.
+    const since = its.view()?.since as number;
+    its.seen(since - 1);
+    expect(its.view()?.since).toBe(since);
+    its.seen(since);
     expect(its.view()).toBeNull();
+    its.seen(since);
   });
 
   it("isn't asked for when it would hear no push, or another machine hosts one", async () => {

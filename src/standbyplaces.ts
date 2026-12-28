@@ -150,7 +150,7 @@ const titles = (what: ChangeView["what"], on: string): readonly [string, string,
       : [`Removing it from ${on}…`, `It is removed from ${on}`, "", `It isn't removed from ${on} yet`];
 
 /** What is being changed, or was last, until it is closed: its lines are the command's. */
-export function changePanel({ what, on, lines, ended }: ChangeView): Html {
+export function changePanel({ what, on, since, lines, ended }: ChangeView): Html {
   const [goes, well, unready, not] = titles(what, on ?? CLOUDFLARE);
   // As it goes on it can be stopped, and then this is asked.
   const force =
@@ -159,7 +159,7 @@ export function changePanel({ what, on, lines, ended }: ChangeView): Html {
       : "";
   const title = ended === null ? goes : ended.ok ? well : ended.why === null ? unready : not;
   const why = ended?.why ?? null;
-  return html`<form class="panel work" data-standby data-on="${on ?? ""}" aria-labelledby="work-title"><h2 id="work-title" data-first tabindex="-1">${title}</h2>
+  return html`<form class="panel work" data-standby data-on="${on ?? ""}" data-since="${since}" aria-labelledby="work-title"><h2 id="work-title" data-first tabindex="-1">${title}</h2>
 <ul class="lines">${lines.map((line) => html`<li>${quoted(line)}</li>`)}</ul>${
     // A machine's name is as its user wrote it, also at the start.
     why === null ? "" : html`<p class="why bad">${quoted(on !== null && why.startsWith(on) ? why : capital(why))}</p>`

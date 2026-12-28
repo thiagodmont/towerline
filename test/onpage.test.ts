@@ -374,7 +374,10 @@ describe("a standby set up on the dashboard", () => {
     });
     // What was typed is there still: it can be sent again.
     expect(its.view()).toMatchObject({ isReady: true, given: { github: { ends: "9Qf2" } } });
-    its.seen();
+    const since = its.view().work?.since as number;
+    its.seen(since - 1);
+    expect(its.view().work?.since).toBe(since);
+    its.seen(since);
     expect(its.view().work).toBeNull();
     const go = Promise.withResolvers<void>();
     account.before = (args) => (args[0] === "deploy" ? go.promise : undefined);
@@ -463,7 +466,11 @@ describe("a standby set up on the dashboard", () => {
     await until("it waits for its container", () =>
       its.view().work?.lines.some((line) => line.startsWith("Installing")),
     );
-    await its.stop();
+    // Not by whom it was asked of what went on before.
+    const since = its.view().work?.since as number;
+    await its.stop(since - 1);
+    expect(its.view().work?.ended).toBeNull();
+    await its.stop(since);
     expect(its.view().work?.ended).toEqual({ ok: false, why: "stopped" });
     // It is there, though nobody waited until it was ready.
     expect(secrets()).toMatchObject({ GH_TOKEN: TOKEN });

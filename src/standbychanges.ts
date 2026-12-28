@@ -238,9 +238,9 @@ export class StandbyChanges {
     return this.#going !== undefined && this.#going.ended === null;
   }
 
-  /** What was done last was read: it is shown no more. */
-  seen(): void {
-    if (!this.busy) this.#going = undefined;
+  /** What was done last was read: it is shown no more. With `since`, only what had begun by then: whoever read it may be late. */
+  seen(since = Number.POSITIVE_INFINITY): void {
+    if (!this.busy && this.#going !== undefined && this.#going.since <= since) this.#going = undefined;
   }
 
   /** Begins it: it goes on after whoever asked was answered. */

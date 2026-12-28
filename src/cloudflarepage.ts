@@ -45,7 +45,7 @@ const keyOf = (cloud: string): string => (cloud === GITHUB ? "GitHub token" : `$
 
 /** What is being done there, or was last, until it is closed: its lines are the command's. */
 export function workPanel(work: WorkView, isSetUp: boolean): Html {
-  const { what, cloud, lines, ended } = work;
+  const { what, cloud, since, lines, ended } = work;
   const [goes, well, not] = WORDS[what].map((words) =>
     words.replace("$ key", cloud === null ? "key" : keyOf(cloud)),
   ) as [string, string, string];
@@ -64,7 +64,7 @@ export function workPanel(work: WorkView, isSetUp: boolean): Html {
             isSetUp ? (ended.ok ? "To the Router page" : "Back to the keys") : "Close"
           }</button>`,
         ];
-  return html`<form class="panel work" data-cloudflare aria-labelledby="work-title"><h2 id="work-title" data-first tabindex="-1">${title}</h2>
+  return html`<form class="panel work" data-cloudflare data-since="${since}" aria-labelledby="work-title"><h2 id="work-title" data-first tabindex="-1">${title}</h2>
 ${said}${ended?.why == null ? "" : html`<p class="why bad">${quoted(capital(ended.why))}</p>`}${
   force === "" ? "" : html`<p class="quiet">Deleted anyway, what it did last and didn't give back yet is lost.</p>`
 }

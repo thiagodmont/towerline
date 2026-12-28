@@ -698,6 +698,7 @@ export class Beats {
       if (this.#said.delete("pushes")) this.#o.say("the watched branches are this router's again");
       this.#said.delete("heads");
       this.#o.onHolds();
+      this.#saysThere();
     } catch (error) {
       this.#once("heads", `couldn't take on what its standby dealt with: ${printable((error as Error).message)}`);
     } finally {

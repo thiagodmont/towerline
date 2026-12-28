@@ -701,9 +701,16 @@ async function changeKey(
   }
 }
 
-/** Whether the other change was before the one that was read now. The page shows the last of the two: that one is no news either. */
-const isOlder = (other: number | undefined, since: number | undefined) =>
-  other !== undefined && since !== undefined && other < since;
+/** Which one is to be stopped, or was read: by when it began, as the page shows it. Another may have begun since, on another page. */
+const sinceOf = ({ since }: Record<string, unknown>): number | undefined =>
+  Number.isSafeInteger(since) ? (since as number) : undefined;
+const WHICH = "`since` is when it began";
+
+/** How one ended was read, on Cloudflare or on a machine. The page shows the later of the two: the other is no news either. */
+function putAway(source: DashboardSource, since: number): void {
+  source.standby?.()?.seen(since);
+  source.cloudflare?.()?.seen(since);
+}
 
 /** Changes the standby on Cloudflare as the page asks: JSON with nothing of it, or why nothing was begun, in words. */
 async function changeCloudflare(
@@ -728,6 +735,8 @@ async function changeCloudflare(
   if (["cloud-key", "forget", "replace", "remove-key"].includes(what) && !CLOUD_NAMES.includes(String(cloud)))
     return text(400, `\`cloud\` is one of ${CLOUD_NAMES.join(", ")}`);
   if (["cloud-key", "replace"].includes(what) && key === undefined) return text(400, "the key is a text");
+  const since = sinceOf(asked);
+  if (["stop", "seen"].includes(what) && since === undefined) return text(400, WHICH);
   const [of, typed] = [String(cloud), key as string | undefined];
   const does: Record<string, () => unknown> = {
     // Its answer is on the page, once it is there.
@@ -741,12 +750,8 @@ async function changeCloudflare(
     replace: () => its.replace(of, typed as string, signal),
     "remove-key": () => its.removeKey(of),
     remove: () => its.remove(force),
-    stop: () => its.stop(),
-    seen: () => {
-      const other = source.standby?.();
-      if (isOlder(other?.view()?.since, its.view().work?.since)) other?.seen();
-      its.seen();
-    },
+    stop: () => its.stop(since),
+    seen: () => putAway(source, since as number),
     close: () => its.forget(),
   };
   try {
@@ -767,13 +772,12 @@ async function changeStandby(what: string, body: string, source: DashboardSource
   } catch {
     return text(400, "a change is JSON");
   }
+  const since = sinceOf(Object(asked));
+  if (["stop", "seen"].includes(what) && since === undefined) return text(400, WHICH);
   try {
-    if (what === "stop") await its.stop();
-    else if (what === "seen") {
-      const other = source.cloudflare?.();
-      if (isOlder(other?.view().work?.since, its.view()?.since)) other?.seen();
-      its.seen();
-    } else {
+    if (what === "stop") await its.stop(since);
+    else if (what === "seen") putAway(source, since as number);
+    else {
       const change = parseChange({ ...Object(asked), what });
       if (typeof change === "string") return text(400, change);
       its.begin(change);

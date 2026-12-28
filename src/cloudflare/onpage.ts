@@ -205,9 +205,9 @@ export class OnPage {
       void this.look(this.#chosen);
   }
 
-  /** What was done last was read: it is shown no more. */
-  seen(): void {
-    if (!this.#goesOn) this.#work = undefined;
+  /** What was done last was read: it is shown no more. With `since`, only what had begun by then: whoever read it may be late. */
+  seen(since = Number.POSITIVE_INFINITY): void {
+    if (!this.#goesOn && this.#work !== undefined && this.#work.since <= since) this.#work = undefined;
   }
 
   /** Forgets what was typed, and what was found. What is being done goes on. */
@@ -376,8 +376,9 @@ export class OnPage {
     });
   }
 
-  /** Stops what is being done, as Ctrl-C does the command. */
-  async stop(): Promise<void> {
+  /** Stops what is being done, as Ctrl-C does the command. With `since`, only what began then: whoever asks may be late. */
+  async stop(since?: number): Promise<void> {
+    if (since !== undefined && since !== this.#work?.since) return;
     this.#work?.stopping.abort(new Error("stopped"));
     await this.#work?.over;
   }

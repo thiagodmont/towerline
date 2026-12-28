@@ -325,6 +325,8 @@ describe("what is being changed of which standby there is, on the page", () => {
     const goes = change("add");
     expect(goes).toContain("<li>One <code>line</code></li>");
     expect(goes).toContain('<button class="b" name="stop" data-soon>Stop</button>');
+    // Which it is: another may go on by the time that this one is stopped.
+    expect(goes).toContain(`data-on="mini" data-since="${now}"`);
     expect(goes).not.toContain('name="seen"');
     const ended = change("add", badly);
     expect(ended).toContain('<p class="why bad">mini said no</p>');
@@ -435,12 +437,20 @@ describe("which standby there is, as the dashboard is asked to change it", () =>
       calls.push([name, ...given]);
       if (wrong !== undefined) throw wrong;
     };
-  const its = { begin: does("begin"), seen: does("seen"), stop: async () => does("stop")(), view: () => null };
+  const its = {
+    begin: does("begin"),
+    seen: does("seen"),
+    stop: async (since: number) => does("stop")(since),
+    view: () => null,
+  };
   const source = (more: object = { standby: () => its }) =>
     ({
       ...{ router: async () => router(both), machines: () => ({ schema: 1, machines: all }), pauses: true },
       ...{ queue: { list: () => [], history: () => [], get: () => undefined }, logs: undefined, now: () => now },
-      ...{ ls: () => ({ ...info, targets: [] }), cloudflare: () => ({ view: () => cloudflare, opened: () => {} }) },
+      ...{
+        ls: () => ({ ...info, targets: [] }),
+        cloudflare: () => ({ view: () => cloudflare, ...{ opened: () => {}, seen: () => {} } }),
+      },
       ...{ configure: () => {}, settings: () => settings, timeZone: "UTC", ...more },
     }) as unknown as DashboardSource;
   const settings = {
@@ -468,39 +478,25 @@ describe("which standby there is, as the dashboard is asked to change it", () =>
       ["remove", { on: "mini", force: true }, ["begin", { what: "remove", on: "mini", force: true }]],
       // What it is asked is the address's to say.
       ["add", { on: "mini", what: "remove" }, ["begin", { what: "add", on: "mini" }]],
-      ["stop", "", ["stop"]],
-      ["seen", {}, ["seen"]],
+      ["stop", { since: 5 }, ["stop", 5]],
+      ["seen", { since: 5 }, ["seen", 5]],
     ] as [string, unknown, unknown[]][]) {
       expect(await post(what, body)).toEqual([200, "{}"]);
       expect(calls).toEqual([call]);
     }
   });
 
-  it("puts away what ended before it too, once how it ended was read", async () => {
-    const seen = async (path: string, changed: number | null, sent: number | null) => {
-      const ended = { ok: true, why: null, at: now };
-      const changing = changed === null ? null : { what: "add", on: "mini", since: changed, lines: [], ended };
-      const work = sent === null ? null : { what: "update", cloud: null, since: sent, lines: [], ended };
-      const there = { view: () => ({ ...cloudflare, work }), seen: does("seen there") };
+  it("puts away what ended before it on Cloudflare too, once how it ended was read", async () => {
+    const both = source({ standby: () => its, cloudflare: () => ({ seen: does("seen there") }) });
+    for (const path of ["/api/standby/seen", "/api/cloudflare/seen"]) {
       calls = [];
-      await ask(
-        path,
-        { method: "POST", body: "{}", headers: { origin } },
-        source({
-          ...{ standby: () => ({ ...its, view: () => changing }), cloudflare: () => there },
-        }),
-      );
-      return calls.map(([name]) => name).sort();
-    };
-    const [here, there] = ["/api/standby/seen", "/api/cloudflare/seen"];
-    expect(await seen(here, 2, 1)).toEqual(["seen", "seen there"]);
-    expect(await seen(here, 1, 2)).toEqual(["seen"]);
-    expect(await seen(here, 1, null)).toEqual(["seen"]);
-    expect(await seen(here, null, 1)).toEqual(["seen"]);
-    expect(await seen(there, 1, 2)).toEqual(["seen", "seen there"]);
-    expect(await seen(there, 2, 1)).toEqual(["seen there"]);
-    expect(await seen(there, null, 1)).toEqual(["seen there"]);
-    expect(await seen(there, 1, null)).toEqual(["seen there"]);
+      const asks = { method: "POST", body: JSON.stringify({ since: 5 }), headers: { origin } };
+      expect(await ask(path, asks, both)).toEqual([200, "{}"]);
+      expect(calls).toEqual([
+        ["seen", 5],
+        ["seen there", 5],
+      ]);
+    }
   });
 
   it("is changed with its key, from its own page alone", async () => {
@@ -520,13 +516,15 @@ describe("which standby there is, as the dashboard is asked to change it", () =>
       ["use", {}],
       ["remove", { on: "mini", force: "yes" }],
       ["remove", { on: null }],
+      ["stop", ""],
+      ["seen", { since: 1.5 }],
     ] as [string, unknown][])
       expect([what, given, (await post(what, given))[0]]).toEqual([what, given, 400]);
     expect(calls).toEqual([]);
     // Why nothing was begun, as whatever does it says.
     for (const what of ["add", "stop"]) {
       wrong = new Error("mini isn't connected now");
-      expect(await post(what, body)).toEqual([409, "mini isn't connected now"]);
+      expect(await post(what, { ...body, since: 5 })).toEqual([409, "mini isn't connected now"]);
       wrong = undefined;
     }
   });

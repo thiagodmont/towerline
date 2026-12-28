@@ -239,21 +239,24 @@ export function serveRunners(options: {
       options.hosted?.hears(machines.standbyId(name), body.hosts);
       // What it has of its standby, by its id, as it says itself: only one that asks that one too.
       const { standby: has, lent = false } = body;
-      const there = typeof has === "string" ? await options.standby?.(name) : "unknown";
+      const itsStandby = async (name: string) => {
+        const there = typeof has === "string" ? await options.standby?.(name) : "unknown";
+        const standby = there === "unknown" ? undefined : there;
+        const isOther = there !== "unknown" && has !== (standby?.told.id ?? "");
+        return { standby, isOther, isNews: isOther || (there !== "unknown" && lent !== (standby?.lent ?? false)) };
+      };
+      let stands = await itsStandby(name);
       // Meanwhile too it may have been removed, or named otherwise.
       name = machines.of(key);
       if (name === undefined) return refused(401, "no machine has this key");
-      const standby = there === "unknown" ? undefined : there;
-      const isOther = there !== "unknown" && has !== (standby?.told.id ?? "");
       const wants = host(name);
       // It heard otherwise last: that changed between two of its asks, or the answer that said so was lost.
       const isNews =
         (body.labels !== undefined && !Bun.deepEquals(body.labels, machines.labels(name))) ||
         (body.paused !== undefined && body.paused !== machines.isPaused(name)) ||
-        isOther ||
+        stands.isNews ||
         // One from before this says nothing of what it hosts, and can't be told.
-        (body.hosts !== undefined && wants !== undefined && wants?.hash !== Object(body.hosts).hash) ||
-        (there !== "unknown" && lent !== (standby?.lent ?? false));
+        (body.hosts !== undefined && wants !== undefined && wants?.hash !== Object(body.hosts).hash);
       // That is answered at once, and so is its first ask: it learns that it is connected.
       const over =
         body.wait === false || isNews
@@ -262,6 +265,8 @@ export function serveRunners(options: {
       // Never more than it has: the one with the most free slots is given a job first.
       const free = Math.min(ask.free, about.slots);
       const job = await work.next(name, { ...ask, free }, over);
+      // Its standby may be what ended the wait. One that is given a job is answered at once: it asks again then.
+      if (job === undefined && !isNews) stands = await itsStandby(name);
       // Removed while it waited, or named otherwise: it is told its name each time.
       name = machines.of(key);
       if (name === undefined) return refused(401, "no machine has this key");
@@ -274,8 +279,8 @@ export function serveRunners(options: {
         mayPush: machines.mayPush(name),
         labels: machines.labels(name),
         ...(machines.isPaused(name) ? { paused: true } : {}),
-        ...(isOther ? { standby: standby?.told ?? null } : {}),
-        ...(standby?.lent === true ? { lent: true } : {}),
+        ...(stands.isOther ? { standby: stands.standby?.told ?? null } : {}),
+        ...(stands.standby?.lent === true ? { lent: true } : {}),
         ...(hosts === undefined ? {} : { host: hosts }),
         ...(job === undefined ? {} : { job }),
       });

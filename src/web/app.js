@@ -993,8 +993,8 @@ function typedThere(form) {
 
 /**
  * Asks something of the standby on Cloudflare, or of which one there is (`data-standby`, `data-on` a machine, or Cloudflare with
- * none): what, by its button's name. A key is tried first, for as long as its page is there, and nothing of it stays. What is begun
- * goes on without the page, which says how it goes.
+ * none): what, by its button's name; what is stopped or put away is the one that is shown (`data-since`). A key is tried first, for as
+ * long as its page is there, and nothing of it stays. What is begun goes on without the page, which says how it goes.
  */
 async function changeThere(form, submitter) {
   const button = submitter ?? form.querySelector("button[name]");
@@ -1029,6 +1029,7 @@ async function changeThere(form, submitter) {
     const asked = {
       ...(form.dataset.on === undefined ? {} : { on: form.dataset.on === "" ? null : form.dataset.on }),
       ...(form.dataset.of === undefined ? {} : { cloud: form.dataset.of }),
+      ...(form.dataset.since === undefined ? {} : { since: Number(form.dataset.since) }),
       ...(field === undefined ? {} : { key: field.value.trim() }),
       ...(name === "look" && value !== "" ? { account: value } : {}),
       // The one that is shown here: another may have been chosen since, on another page.

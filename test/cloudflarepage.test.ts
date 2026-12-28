@@ -441,8 +441,8 @@ describe("the standby on Cloudflare, as the dashboard is asked to change it", ()
       ["remove-key", { cloud: "boat" }, ["removeKey", "boat"]],
       ["remove", {}, ["remove", false]],
       ["remove", { force: true }, ["remove", true]],
-      ["stop", {}, ["stop"]],
-      ["seen", {}, ["seen"]],
+      ["stop", { since: 5 }, ["stop", 5]],
+      ["seen", { since: 5 }, ["seen", 5]],
       ["close", {}, ["forget"]],
     ] as [string, unknown, unknown[]][]) {
       expect(await post(what, body)).toEqual([200, "{}"]);
@@ -471,6 +471,8 @@ describe("the standby on Cloudflare, as the dashboard is asked to change it", ()
       ["look", { account: "../a" }],
       ["send", { account: "acme" }],
       ["remove", { force: "yes" }],
+      ["stop", {}],
+      ["seen", { since: "5" }],
       ["token", { key: { [SECRET]: 1 } }],
     ] as [string, unknown][]) {
       const [status, text] = await post(what, given);
