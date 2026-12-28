@@ -83,6 +83,14 @@ export interface WhoAsked {
   clouds?: readonly string[];
 }
 
+/**
+ * Whether the standby is removed or changed over from this page, and rests for that (`onceIdle`): having it go on ends that. One that
+ * a command does isn't known here, and going on is the way out of one that was cut short.
+ */
+export const isResting = ({ changing, cloudflare }: Pick<WhoAsked, "changing" | "cloudflare">): boolean =>
+  (changing?.ended === null && changing.what !== "add") ||
+  (cloudflare?.work?.ended === null && cloudflare.work.what === "remove");
+
 /** Who has the queue, to be chosen where it can be; and what becomes of it while that one is away. */
 export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued">, asked: WhoAsked): Html {
   const { router: its, pauses = false, cloudflare, changing } = asked;
@@ -92,7 +100,7 @@ export function whoPart(view: MachinesView, ls: Pick<LsView, "running" | "queued
   const does = "has the queue, and says where each job goes";
   const standby = its?.standby ?? null;
   const isThere = routesThere(its, view);
-  const turn = isThere ? "" : takesOver(standby, pauses, name);
+  const turn = isThere ? "" : takesOver(standby, pauses && !isResting(asked), name);
   if (router !== undefined && !router.here) {
     // One that had a standby before it joined another machine's queue has it still, for its own.
     return html`<div data-part="who"><p><b>${router.name}</b> ${does}. This machine runs jobs for it, and what you start here.</p>${

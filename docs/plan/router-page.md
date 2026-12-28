@@ -50,7 +50,9 @@ a question (`?do=route-there`, `?do=route-here`) that says what each thing becom
   for, and the projects whose pushes it doesn't hear.
 - **Where the standby routes it comes first in the picture**, with this machine beside it, yellow when it has the pushes for now. How many jobs run
   on a cloud isn't said there: it would be this machine's own number alone.
-- **The box and "Hand over now…" are this machine's as the router**: neither is there once the standby routes for good.
+- **The box and "Hand over now…" are this machine's as the router**: neither is there once the standby routes for good. While
+  the page removes the standby or changes it over, it rests for that, and the box is only said in words: having it go on would end the
+  change. It is there while a command does so in a terminal, as it is the way out of one that was cut short.
 - **Not as in the mockup**: this machine is called by its name, as it may be any system's, and no cost is given, as that is an
   account's own: the question says what is charged for, with a link to the prices. What waits in this machine's queue doesn't go along:
   it runs from here. Another machine asks the standby for jobs once its user has it do so there, with no number to type here. A
