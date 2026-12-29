@@ -133,7 +133,7 @@ jobs:
   ci/e2e: { targets: [local, instabox] } # may go to a box too
 ```
 
-The jobs wait for that machine when it is full or asleep, and your others get none of them. When it isn't your router, a one-command job (`run:`) needs the label itself too: with the one of `defaults` alone, it stays on the router. If you label a second machine, or another one becomes your router, check the steps that set things up: [name both `local` and `machine`](/docs/guides/workflow-jobs#tell-your-machine-from-ci) in those that your own machines don't need.
+The jobs wait for that machine when it is full or asleep, and your others get none of them. When it isn't your router, a one-command job (`run:`) needs the label itself too: with the one of `defaults` alone, it can't leave the router, and fails there for want of the label. If you label a second machine, or another one becomes your router, check the steps that set things up: [name both `local` and `machine`](/docs/guides/workflow-jobs#tell-your-machine-from-ci) in those that your own machines don't need.
 
 - The job runs on the first of its targets with room, and of your machines, only on one that has all of its labels.
 - The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too may run there, first when the cloud comes first, or when your machines that have its labels are busy or asleep.
