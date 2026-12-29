@@ -93,7 +93,7 @@ For a job that needs what only one of them has, such as a sign-in or a database,
 A third name, `here`, is the machine whose queue it is, which is another one once [your router](/docs/targets/machine) changes. It still works in `towerline.yml`, but a later version refuses the file. Since 0.35.0, `towerline jobs` and each run say where the file has it. Write in its place:
 
 - **For `targets: [here]`**, `local`, and [`labels`](#what-a-machine-must-have) when not every machine of yours can run the job.
-- **For `on: here`**, `on: local`, which holds on each of your machines. What differs on the others goes under `on: machine`, over it.
+- **For `on: here`**, `on: local`, which holds on each of your machines. On the others, `on: machine` goes over its `env` and its `sudo`, but only adds to its `skip` and its `locks`. To leave a step out on this machine alone, take it out of `skip` and give the step an `if:`: `env.TOWERLINE_TARGET != 'local'` ([how](/docs/guides/workflow-jobs#tell-your-machine-from-ci)).
 
 `towerline run --on here` stays: it is the machine you type it on.
 

@@ -92,7 +92,8 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
 queue it is, which isn't what the word says once the router is another one.
 
 - **In its place**: `local` with `labels` under `targets`, and `on: local` under `on:`. No settings by label: a lock under
-  `on: local` may have a job wait for one on another machine where nothing would clash, which costs time and breaks nothing.
+  `on: local` may have a job wait for one on another machine where nothing would clash, which costs time and breaks nothing. As
+  `skip` only adds up, a step to leave out on the router alone is its workflow's to say (`if:`, with `TOWERLINE_TARGET`).
 - **In two releases.** In the first it works as before, and `towerline jobs` and each run say where the file has it and what to write
   (`hereNotes`). A push says it before it is handed to the router, and a run in the background says it as it is queued, once. It is a
   warning, never one of the file's problems, which refuse every run. The second refuses the file with the same words. Never read
