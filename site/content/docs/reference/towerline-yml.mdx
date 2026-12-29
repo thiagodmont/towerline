@@ -89,7 +89,7 @@ Three names say which of your machines a job may run on:
 | `machine` | The others only. To say where they come in the list: `[local, boat, machine]`. Since 0.18.0. |
 | `here` | This one only. Use [`labels`](#what-a-machine-must-have) in its place. Since 0.20.0. |
 
-For a job that needs what only one of them has, such as a sign-in or a database, use `local` with [`labels`](#what-a-machine-must-have). `here` means the machine whose queue it is, which may be another one when [your router](/docs/targets/machine) changes. A later version won't take it in `towerline.yml` (`towerline run --on here` stays).
+For a job that needs what only one of them has, such as a sign-in or a database, use `local` with [`labels`](#what-a-machine-must-have). `here` means the machine whose queue it is, which may be another one when [your router](/docs/targets/machine) changes. A later version won't take it as a target in `towerline.yml` (`towerline run --on here` stays).
 
 Before 0.20.0, `local` was this machine only.
 
@@ -133,7 +133,7 @@ jobs:
   ci/e2e: { targets: [local, instabox] } # may go to a box too
 ```
 
-The jobs wait for that machine when it is full or asleep, and your others get none of them. If you label a second machine later, check the steps that set things up: [name both `local` and `machine`](/docs/guides/workflow-jobs#tell-your-machine-from-ci) in those that your own machines don't need.
+The jobs wait for that machine when it is full or asleep, and your others get none of them. When it isn't your router, a one-command job (`run:`) needs the label itself too: with the one of `defaults` alone, it can't leave the router, and fails there for want of the label. If you label a second machine, or another one becomes your router, check the steps that set things up: [name both `local` and `machine`](/docs/guides/workflow-jobs#tell-your-machine-from-ci) in those that your own machines don't need.
 
 - The job runs on the first of its targets with room, and of your machines, only on one that has all of its labels.
 - The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too may run there, first when the cloud comes first, or when your machines that have its labels are busy or asleep.
