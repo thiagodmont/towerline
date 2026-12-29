@@ -284,6 +284,7 @@ What it needs:
 Which jobs it runs:
 
 - **Those it could run for your computer**, with the same [labels, limits](/docs/targets/machine#limit-a-machine-to-some-projects) and [pauses](/docs/targets/machine#pause-a-machine-or-use-less-of-it). A job with `targets: [here]` waits.
+- **Those whose turn on another target doesn't come first.** A job goes to the first of its targets with room, as on your computer. One with `targets: [github, local]` goes to GitHub's machines, and to that machine only while they are full. With `[local, github]`, it goes to that machine first.
 - **Only what your branch has now.** It takes from the standby the name of a job and nothing else, looks up the newest commit of that watched branch on GitHub, and runs what that commit's own settings say. When the branch has moved on, the job is canceled, and the newer push has its own.
 - **A job that needs others only when each output of those is one plain word**, also one that it doesn't use: a version, a name, a path in the job's folder, some of these with commas between them, or a JSON list of such words with no space in it (`["18","20"]`). With any other text, the job waits for your computer.
 
