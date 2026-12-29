@@ -457,6 +457,20 @@ describe("a push from a runner", () => {
     const watched = await towerline("laptop", made.repo, "run", "--detach", "--on-remote", "--set", "all");
     expect(watched.err).toStartWith("towerline run: pushed to the router mac, which runs all at ");
     await until("the router to run them too", () => jobs(mac).filter((job) => job.endsWith("passed")).length === 4);
+    // What its settings are to say otherwise is said here too: the router would say it to no one.
+    writeFileSync(
+      join(made.repo, ".towerline", "towerline.yml"),
+      "defaults: { targets: [here] }\nsets: { all: [ci/one] }\n",
+    );
+    git(made.repo, "commit", "-qam", "here");
+    const warned = (await towerline("laptop", made.repo, "run", "--detach", "--set", "all")).err.split("\n");
+    expect(warned).toEqual([
+      expect.stringContaining(
+        "warning: .towerline/towerline.yml: `here` in `targets` stops working in a later version",
+      ),
+      expect.stringContaining("pushed to the router mac, which runs all at "),
+      "",
+    ]);
     // A mistake is said here, before anything is sent.
     const no = await towerline("laptop", made.repo, "run", "--detach", "--set", "none");
     expect(no.code).not.toBe(0);

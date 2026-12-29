@@ -59,7 +59,7 @@ towerline config set slots 0
 
 - A job with other targets goes to them: `targets: [local, github]` runs on GitHub's machines.
 - With [another machine of yours](/docs/targets/machine) added, jobs for `local` that it can run go there. They wait for it while it isn't connected.
-- A job that can only run here is refused at once (exit code 2): one for `here`, or for `local` when no other machine was added or none runs its system, `towerline run -- …`, and a `run:` job that says neither `runs-on` nor `labels`.
+- A job that can only run here is refused at once (exit code 2): one for `local` when no other machine was added or none runs its system, `towerline run -- …`, and a `run:` job that says neither `runs-on` nor `labels`.
 - What runs goes on to its end. The change is refused while a job waits that can only run here.
 
 `towerline config unset slots` puts it back to 1.
@@ -130,8 +130,8 @@ jobs:
 ```
 
 - **A lock keeps the job from its own target only.** While another job here holds `web:db`, this one may still start on Instabox.
-- **`on: local`** is each of your machines, `on: here` this one, and `on: machine` the others. Two jobs that name a lock under `on: local` take turns even when one runs here and the other on your second machine. Use `on: here` for what only this machine has.
-- **`on: local` and `on: here` go on any job**, also one that lists only a cloud target: `towerline run --on here --job ci/e2e` then takes the right locks by itself.
+- **`on: local`** is each of your machines, and `on: machine` the others only. Two jobs that name a lock under `on: local` take turns even when one runs here and the other on your second machine.
+- **`on: local` goes on any job**, also one that lists only a cloud target: `towerline run --on here --job ci/e2e` then takes the right locks by itself.
 - **While it waits, a job reserves the locks of every target it could still go to**, so later jobs can't pass it forever. It lets them go once it starts anywhere.
 
 ### Name them for the machine

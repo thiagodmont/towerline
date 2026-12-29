@@ -86,8 +86,18 @@ A project still never names someone's computer (`docs/plan/machines.md` › Your
 **Not protected**: labels say where a job works, not where its code may go. That is a limit's to say
 (`docs/plan/limits.md` › Limiting a machine to some projects).
 
-**After this**: `here` goes from `towerline.yml` (TOW-101), and stays for `--on here`. `--on` with a machine's name, for one run,
-is a card of its own.
+### `here` in the settings (TOW-101)
+
+`here` goes from `towerline.yml`, decided by the owner on 2026-12-26 (`targets`) and 2026-12-28 (`on:`): it is the machine whose
+queue it is, which isn't what the word says once the router is another one.
+
+- **In its place**: `local` with `labels` under `targets`, and `on: local` under `on:`. No settings by label: a lock under
+  `on: local` may have a job wait for one on another machine where nothing would clash, which costs time and breaks nothing.
+- **In two releases.** In the first it works as before, and `towerline jobs` and each run say where the file has it and what to write
+  (`hereNotes`). A push says it before it is handed to the router, and a run in the background says it as it is queued, once. It is a
+  warning, never one of the file's problems, which refuse every run. The second refuses the file with the same words. Never read
+  as `local` in silence: a job would go to a machine that can't run it.
+- **`--on here` stays**: typed in a terminal, it is the machine in front of the user, and `--on local` may take the job to another.
 
 ### Labels, in order
 

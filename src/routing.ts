@@ -131,7 +131,10 @@ export interface JobRouting {
  */
 export const LOCAL = "local";
 
-/** This machine and no other, in a project's settings: for a job that needs what is only here. */
+/**
+ * This machine and no other: what `--on here` says. A project's settings may still say it, and are told what to write
+ * instead (`hereNotes`): a job says what it needs with `labels`.
+ */
 export const HERE = "here";
 
 /** GitHub's machines (TOW-10). */
@@ -648,6 +651,27 @@ export function roomNotes(
       ? [`\`targets: ${name}: max_jobs\` is ${most}, but \`${name}\` runs ${room} at a time here: ${room} it is`]
       : [];
   });
+}
+
+/**
+ * What the settings still say with `here`, and what to write in its place, as a later version refuses it
+ * (docs/plan/labels.md › `here` in the settings). Of the whole file, whichever of its jobs run: it is refused whole then.
+ */
+export function hereNotes({ defaults, jobs }: Pick<Routing, "defaults" | "jobs">): string[] {
+  const all: [string, JobSettings][] = [["defaults", defaults], ...Object.entries(jobs)];
+  const where = (says: (job: JobSettings) => boolean) =>
+    all.flatMap(([key, job]) => (says(job) ? [`\`${key}\``] : [])).join(", ");
+  const targets = where((job) => job.targets?.includes(HERE) === true);
+  const on = where((job) => Object.hasOwn(job.on ?? {}, HERE));
+  const goes = "stops working in a later version";
+  return [
+    ...(targets === ""
+      ? []
+      : [
+          `\`here\` in \`targets\` ${goes} (${targets}): write \`local\`, and \`labels\` when not every machine of yours can run it (\`towerline machines label\` gives a machine its labels)`,
+        ]),
+    ...(on === "" ? [] : [`\`on: here\` ${goes} (${on}): write \`on: local\`, which holds on each of your machines`]),
+  ];
 }
 
 /**

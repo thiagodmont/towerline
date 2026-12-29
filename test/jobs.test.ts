@@ -1030,6 +1030,63 @@ sets:
     expect(one.err).toContain(`towerline run: ${note}\n`);
   });
 
+  it("warns once of `here` in the settings, whichever of its jobs run, and runs them as before", async () => {
+    agent = startAgent({ dir: home });
+    mkdirSync(join(repo, ".towerline"), { recursive: true });
+    settings(`defaults: { targets: [here] }\n${SETS.replace("}", ", on: { here: { locks: [cache] } } }")}`);
+    committed(CI);
+    const { sys } = machine();
+    const warned = (err: string) =>
+      err
+        .split("\n")
+        .filter((line) => line.includes("a later version"))
+        .map((line) => line.replace(/ stops working.*: write /, " > "));
+    const both = (command: string) => [
+      `towerline ${command}: warning: .towerline/towerline.yml: \`here\` in \`targets\` > \`local\`, and \`labels\` when not every machine of yours can run it (\`towerline machines label\` gives a machine its labels)`,
+      `towerline ${command}: warning: .towerline/towerline.yml: \`on: here\` > \`on: local\`, which holds on each of your machines`,
+    ];
+    // No problem, which would refuse every run.
+    const listed = await towerline(sys, "jobs");
+    expect([listed.code, warned(listed.err)]).toEqual([0, both("jobs")]);
+    expect(await towerline(sys, "jobs", "--json")).toMatchObject({
+      code: 0,
+      out: expect.stringContaining('"problems":[]'),
+    });
+    for (const args of [
+      ["--set", "pre-push"],
+      ["--job", "ci/changes"],
+      ["--on", "here", "--job", "ci/changes"],
+    ]) {
+      const ran = await towerline(sys, "run", ...args);
+      expect([args, ran.code, warned(ran.err)]).toEqual([args, 0, both("run")]);
+    }
+    const lint = agent.queue.list().find((job) => job.name === "checks/lint");
+    expect(lint).toMatchObject({ targets: ["local"], locksOn: { local: ["cache"] } });
+    // In the background, where it is queued: not again by its run.
+    const queued = agent.queue.list().length;
+    const back = await towerline(sys, "run", "--detach", "--job", "checks/lint");
+    expect([back.code, warned(back.err)]).toEqual([0, both("run")]);
+    await until(() => (agent as Agent).queue.list().filter((job) => job.state === "passed").length > queued);
+    expect(warned(readFileSync(paths(home).detachedLog, "utf8"))).toEqual([]);
+  });
+
+  it("warns of nothing for `--on here`, which takes what `on: local` says", async () => {
+    const instabox = new FakeTarget("instabox", 1);
+    agent = startAgent({ dir: home, targets: [instabox], followMs: 5 });
+    workflow(CI);
+    settings(`jobs:
+  ci/changes: { targets: [instabox], locks: [staging], on: { local: { locks: ["web:db"] } } }
+`);
+    const { sys } = machine();
+    const ran = await towerline(sys, "run", "--on", "here", "--job", "ci/changes");
+    expect(ran.code).toBe(0);
+    expect(ran.err).not.toContain("warning");
+    expect(agent.queue.list().map((job) => [job.name, job.targets, job.locks, job.locksOn])).toEqual([
+      ["ci/changes", ["local"], ["staging"], { local: ["web:db"] }],
+    ]);
+    expect(instabox.started).toEqual([]);
+  });
+
   it("warns once of a target that can't run jobs, which its jobs pass over, and gives no job a key", async () => {
     const boat = new FakeTarget("boat", 1);
     boat.away = "it isn't signed in";
