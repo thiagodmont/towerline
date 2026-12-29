@@ -2,14 +2,19 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.34.0
+
+A job on Instabox no longer gets your workspace's shared folder, and all of your standby is managed on the dashboard, pausing it too.
+Upgrade each of your machines, as they need the same version. Your next standby gets it by itself; one that stands in as you upgrade keeps
+its own until it ends, and its jobs on Instabox have that folder still.
 
 - **`towerline run --on phone` runs a job on one machine of yours, by its name**, this once: to try it there, or to see why it fails
   there. It waits for that machine and goes to no other, `towerline rerun` sends it there again, and it says at once when that machine could
   never run it. The names are the ones that `towerline machines` lists, and a target's name (`github`) comes first. `ls` and `status` say
   which machine a job is for (`onMachine` in `--json`). Restart the agent after the upgrade: one from before this doesn't know such jobs.
 - **See how long your standby stood in this month**, and the last: on the dashboard's Router page and in `towerline router` (`standby.stood`
-  in `--json`). With a standby on Cloudflare, run `towerline router add cloudflare` again after the upgrade: it counts from then on.
+  in `--json`). With a standby on Cloudflare, run `towerline router add cloudflare` again after the upgrade: it counts from
+  then on.
 - **Pause and resume your standby beside its name**, on the dashboard's Router page, next to handing over and removing it.
 - **Take your pushes back from the menu bar**, once you handed them over to your standby: **Take them back**, under "Your pushes".
 - **A job on Instabox no longer gets your workspace's shared folder.** On a paid plan, Instabox gives it to every box, to read and to write.
@@ -17,7 +22,8 @@ Each release's notes are its section here; the release workflow publishes them.
   fails. A job that kept files in `/insta_volume` has to keep them elsewhere, such as with `actions/upload-artifact`.
 - The dashboard's Router page no longer goes on saying why the standby couldn't be handed your pushes ("The standby is paused…") once that
   is over.
-- While your standby is removed or changed over, the box that has it take over is not there: ticking it could end that half-way.
+- While the Router page removes your standby or changes it over, the box that has it take over is not there: ticking it ended that
+  half-way.
 
 ## 0.33.0
 
