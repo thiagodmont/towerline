@@ -35,6 +35,7 @@ import {
   GITHUB,
   HERE,
   HERE_VAR,
+  hereNotes,
   type JobRouting,
   jobRouting,
   type KnownTarget,
@@ -491,6 +492,11 @@ function commandPlaces(
   return `${key} runs on ${runsOn.join(", ")}: this machine is ${system} ${arch}, and no other of yours connected to it runs that`;
 }
 
+/** What a project's settings say that a later version refuses, as a run and `towerline jobs` warn of it. */
+export function settingsWarnings(settings: Settings | undefined): string[] {
+  return settings === undefined ? [] : hereNotes(settings.routing).map((note) => `warning: ${SETTINGS_FILE}: ${note}`);
+}
+
 /** `towerline jobs [--json]`: the project's jobs, whether each runs here, and why not. */
 export async function jobs(args: readonly string[], io: Io, sys: System): Promise<number> {
   const json = args.includes("--json");
@@ -546,7 +552,8 @@ export async function jobs(args: readonly string[], io: Io, sys: System): Promis
     for (const [name, most] of Object.entries(maxJobs)) {
       io.out(`target ${name}: at most ${most} of its jobs at once\n`);
     }
-    for (const note of roomNotes(maxJobs, known)) io.err(`towerline jobs: ${note}\n`);
+    const warnings = settingsWarnings(typeof settings === "string" ? undefined : settings);
+    for (const note of [...roomNotes(maxJobs, known), ...warnings]) io.err(`towerline jobs: ${note}\n`);
   }
   return problems.length > 0 ? 1 : 0;
 }
@@ -994,6 +1001,8 @@ export async function runList(
     for (const job of its) if (!planned.has(job.key)) planned.set(job.key, job);
     asked.push(its.map((job) => job.key));
   }
+  // One in the background said it as it was queued (`detach`).
+  if (background === undefined) for (const text of settingsWarnings(plans[0]?.settings)) say(text);
   const before = options.finish === undefined ? undefined : await Before.of(dir, options.finish);
   // What passed for this commit isn't run again, nor what only that needed. A run that goes on with another has its jobs,
   // however they ended (each as it is come to), and what those gave: not those that a later run made pass.

@@ -1427,7 +1427,8 @@ describe("two machines", () => {
     // None added yet: all as if there were no such thing.
     const alone = await towerline("run", "--job", "ci/check");
     expect(alone.code).toBe(0);
-    expect(alone.err).not.toContain("machine");
+    // But for what its settings are told of `here`, which one of its jobs says.
+    expect(alone.err.replace(/^.* stops working in a later version .*\n/m, "")).not.toContain("machine");
     const phone = await runner({ slots: 2 });
     await connected(mac);
     expect((await towerline("run", "--job", "checks/any")).err).not.toContain("it runs on");
@@ -2159,7 +2160,7 @@ sets:
     writeFileSync(
       join(of.repo, ".towerline", "towerline.yml"),
       `jobs:
-  checks/where: { run: 'echo on $TOWERLINE_TARGET', targets: [here], runs-on: ${HERE} }
+  checks/where: { run: 'echo on $TOWERLINE_TARGET', targets: [boat], runs-on: ${HERE} }
   checks/mine: { run: 'echo never' }
   checks/gpu: { run: 'echo never', labels: [gpu] }
   checks/boxed: { run: 'echo never', container: 'node:24' }
@@ -2198,7 +2199,7 @@ sets:
       const code = await cli(args, { out: (t) => (said.out += t), err: (t) => (said.err += t) }, sys);
       return { code, ...said };
     };
-    /** The command of its settings, on this one: its own say `here`. */
+    /** The command of its settings, on this one: its own say `boat`. */
     const where = (name: string, more = {}) => towerline(["run", "--job", "checks/where", "--on", name], more);
     const last = () => mac.queue.recent(1)[0] as Job;
     // A command of the settings and a workflow's job, each in place of the targets that its project says.

@@ -2,6 +2,13 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **`here` in `towerline.yml` stops working in a later version**, and `towerline jobs` and each run now say where yours has it. For
+  `targets: [here]`, write `local`, and `labels` when not every machine of yours can run the job. For `on: here`, write `on: local`,
+  which holds on each of your machines. Until then it works as before, and `towerline run --on here` stays.
+  [What to write](https://towerline.dev/docs/reference/towerline-yml#your-own-machines).
+
 ## 0.34.0
 
 A job on Instabox no longer gets your workspace's shared folder, and all of your standby is managed on the dashboard, pausing it too.

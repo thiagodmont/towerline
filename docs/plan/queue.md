@@ -34,9 +34,9 @@ when it has its slots and no running job holds any of its locks.
     could never take it.
   - **What it waits for** is a lock when that keeps it from the first target it could go to, which is then said
     (`for the lock web:db on local`); on the others it may wait for room.
-  - **By the settings' words**, as the rest of `on:`: `on: local` is each of the user's machines, `on: here` this one,
-    `on: machine` the others. The locks are the agent's all the same: `on: local` keeps a job on the phone and one here
-    apart, and `on: here` is for what only this machine has.
+  - **By the settings' words**, as the rest of `on:`: `on: local` is each of the user's machines, `on: machine` the others.
+    The locks are the agent's all the same: `on: local` keeps a job on the phone and one here apart, also where each has its own
+    of what the lock names. That is a wait, never a clash.
 - **A nested run** (in a job that holds its slot) runs in its job's slot, and with its job's locks. One that names a
   lock its job doesn't hold is refused (2), rather than run without it. When the agent can't say which locks its job
   holds, it doesn't run (125).

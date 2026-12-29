@@ -21,7 +21,7 @@ then on Boat. A project never names someone's computer.
 - **The implied target is silent**: a job that can't go there (a tree with changes, a commit not pushed) runs here, and
   nothing is said. In the background too, a commit must be pushed, or the run be its push's (`--detach --report`, as a
   hook's): another machine would wait for one that may never come. A list that names `machine` says where the others come, and is warned when they can't run jobs.
-- **`on: local` applies on all of them**, `on: here` and `on: machine` over it. `TOWERLINE_TARGET` still tells them apart:
+- **`on: local` applies on all of them**, `on: machine` over it on the others. `TOWERLINE_TARGET` still tells them apart:
   a workflow may start something this machine alone has.
 - **A command goes there only when it says `runs-on`**, or has labels (`docs/plan/labels.md`), since it may need this machine's
   sign-ins. It is the settings' own:
@@ -32,8 +32,8 @@ then on Boat. A project never names someone's computer.
   `ubuntu-latest` alone may go to an ARM machine.
 - **Which of a matrix's entries run never depends on what is connected**: a job for the user's machines only runs this
   one's, as before. Where this one runs no jobs, or has not its labels, those its runners run.
-- **Not chosen by speed**: the first machine with room takes a job, so a slow one may take longer than the wait here. `here`
-  keeps a heavy job.
+- **Not chosen by speed**: the first machine with room takes a job, so a slow one may take longer than the wait here. A label
+  keeps a heavy job from it.
 
 **The runner connects, the router never does.** A runner opens no port and needs no SSH. It asks its router for a job
 when it has room, and the question waits there until there is one.

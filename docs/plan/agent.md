@@ -202,7 +202,7 @@ they decide for the other:
   reach, they go to the computer's own queue, and the push says so: a push never goes unchecked. A commit's job the
   router finds already run or running elsewhere isn't run again.
 - **`local` is any machine of the user's** (TOW-51): the one the run was asked for on first, then those connected to it.
-  `here` is that one alone, and `machine` the others alone. For a push a runner hands to its router, and for a run no one
+  `--on here` is that one alone, and `machine` the others alone. For a push a runner hands to its router, and for a run no one
   asked for (a watched branch), "here" is the router. The cloud is what makes a machine for a job: GitHub, Instabox, Boat, Celesto.
 - **The router's settings are the router's**: cloud targets, keys and `watch:` count there only. A runner that has some
   keeps them for its own queue, and `towerline config` says its router doesn't use them.
