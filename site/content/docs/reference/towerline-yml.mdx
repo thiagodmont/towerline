@@ -37,7 +37,7 @@ Applies to every job, under the job's own settings.
     locks: { type: "string[]", description: "Locks every job holds while it runs, added to its own and the run's --lock.", default: "[]" },
     labels: { type: "string[]", description: "What the machine of yours that runs any job must have, added to the job's own. Since 0.32.0.", default: "[]" },
     outside: { type: "boolean", description: "Whether pull requests from forks and bots run a job on GitHub's machines, whatever its targets. Not for run: jobs. Since 0.30.0.", default: "true for a job with github in its targets, else false" },
-    on: { type: "mapping", description: "Per target, what applies there only: env, sudo and locks (since 0.26.0). Each target must be one a job runs on, or local or here, or github for jobs that say outside: true." },
+    on: { type: "mapping", description: "Per target, what applies there only: env, sudo and locks (since 0.26.0). Each target must be one a job runs on, or local, or github for jobs that say outside: true." },
   }}
 />
 
@@ -57,7 +57,7 @@ Keyed by the job's name as `towerline run --job` takes it: `<workflow>/<job>` fo
     run: { type: "string", description: "Makes this a one-command job: sh -c the command, in the repository's root, with its env and TOWERLINE=1. Runs on your own machines only: this one, and the others when it says runs-on or labels." },
     "runs-on": { type: "string | string[]", description: "For a run: job, what it may run on: macos, linux, or both, with x64 or arm64 when the processor matters. Without it, or labels, the job stays on this machine. Since 0.20.0.", default: "this machine only" },
     outside: { type: "boolean", description: "Whether pull requests from forks and bots run it on GitHub's machines, whatever its targets (below). Not for a run: job. Since 0.30.0.", default: "defaults' outside, else true when github is one of its targets" },
-    on: { type: "mapping", description: "Per target, what applies there only: env, skip, sudo and locks (since 0.26.0). Each target must be one of the job's targets, or local or here (for --on here), or github with outside: true." },
+    on: { type: "mapping", description: "Per target, what applies there only: env, skip, sudo and locks (since 0.26.0). Each target must be one of the job's targets, or local (for --on here), or github with outside: true." },
     container: { type: "string | mapping", description: "The image of the container it runs in on your own machine, or a mapping of image, network, cpus and memory (below). Since 0.25.0.", default: "none: it runs in no container" },
   }}
 />
@@ -81,15 +81,21 @@ No other key is taken: a project can't mount a folder or ask for privileges. `su
 
 ### Your own machines
 
-Three names say which of your machines a job may run on:
+Two names say which of your machines a job may run on:
 
 | Target | Machines |
 | ------ | -------- |
 | `local` | Any of yours: this one first, then [those connected to it](/docs/targets/machine), when one has room. With none connected, this one. |
 | `machine` | The others only. To say where they come in the list: `[local, boat, machine]`. Since 0.18.0. |
-| `here` | This one only. Use [`labels`](#what-a-machine-must-have) in its place. Since 0.20.0. |
 
-For a job that needs what only one of them has, such as a sign-in or a database, use `local` with [`labels`](#what-a-machine-must-have). `here` means the machine whose queue it is, which may be another one when [your router](/docs/targets/machine) changes. A later version won't take it in `towerline.yml` (`towerline run --on here` stays).
+For a job that needs what only one of them has, such as a sign-in or a database, use `local` with [`labels`](#what-a-machine-must-have).
+
+A third name, `here`, is the machine whose queue it is, which is another one once [your router](/docs/targets/machine) changes. It still works in `towerline.yml`, but a later version refuses the file. Since 0.35.0, `towerline jobs` and each run say where the file has it. Write in its place:
+
+- **For `targets: [here]`**, `local`, and [`labels`](#what-a-machine-must-have) when not every machine of yours can run the job.
+- **For `on: here`**, `on: local`, which holds on each of your machines. On the others, `on: machine` goes over its `env` and its `sudo`, but only adds to its `skip` and its `locks`. To leave a step out on this machine alone, take it out of `skip` and give the step an `if:`: `env.TOWERLINE_TARGET != 'local'` ([how](/docs/guides/workflow-jobs#tell-your-machine-from-ci)).
+
+`towerline run --on here` stays: it is the machine you type it on.
 
 Before 0.20.0, `local` was this machine only.
 
@@ -133,7 +139,7 @@ jobs:
   ci/e2e: { targets: [local, instabox] } # may go to a box too
 ```
 
-The jobs wait for that machine when it is full or asleep, and your others get none of them. If you label a second machine later, check the steps that set things up: [name both `local` and `machine`](/docs/guides/workflow-jobs#tell-your-machine-from-ci) in those that your own machines don't need.
+The jobs wait for that machine when it is full or asleep, and your others get none of them. When it isn't your router, a one-command job (`run:`) needs the label itself too: with the one of `defaults` alone, it can't leave the router, and fails there for want of the label. If you label a second machine, or another one becomes your router, check the steps that set things up: [name both `local` and `machine`](/docs/guides/workflow-jobs#tell-your-machine-from-ci) in those that your own machines don't need.
 
 - The job runs on the first of its targets with room, and of your machines, only on one that has all of its labels.
 - The clouds ignore labels: there, a job's steps install what it needs. So a job that lists a cloud too may run there, first when the cloud comes first, or when your machines that have its labels are busy or asleep.
@@ -176,7 +182,7 @@ On the target that runs it, as its steps start:
 | `targets` | The job's, else `defaults`', else `[local]`. `--on` replaces it for one run. |
 | `weight` | The job's, else `defaults`', else `1`. `--weight` replaces it for one run. |
 | `env` | `defaults.env`, then `defaults.on.<target>.env`, then the job's `env`, then the job's `on.<target>.env`: each later one wins. |
-| `on.local` | Applies on all your machines. `on.here` (this one) and `on.machine` (the others) go over it. |
+| `on.local` | Applies on all your machines. `on.machine` goes over it on the others. |
 | `skip` | The job's `skip` plus its `on.<target>.skip`. |
 | `sudo` | The first set of: the job's `on.<target>.sudo`, the job's `sudo`, `defaults.on.<target>.sudo`, `defaults.sudo`. Else `false` on `local` and `machine`, `true` elsewhere (each cloud target gives a job a fresh machine). |
 | `locks` | `defaults`' plus the job's plus the run's `--lock`, each once: held wherever it runs. |

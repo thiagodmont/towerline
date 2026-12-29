@@ -33,6 +33,7 @@ import {
   queuesMore,
   reusedOf,
   runJobs,
+  settingsWarnings,
   stillRun,
 } from "./jobs.ts";
 import { withoutKeys } from "./keys.ts";
@@ -615,6 +616,8 @@ async function detach(args: readonly string[], options: Options, io: Io, sys: Sy
       }
       plans.push(found);
     }
+    // The commit's settings, the same for each. Before a router is handed the jobs: it would say it to no one.
+    for (const text of settingsWarnings(plans[0]?.settings)) io.err(`towerline run: ${text}\n`);
     // They are right: a runner that may have its router run them does. Where each goes is then the router's to say.
     const pushed = await handOver(options, made, dir, sys);
     if ("router" in pushed) {

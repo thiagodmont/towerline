@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { parseRequest } from "../src/api.ts";
 import {
   fullText,
+  hereNotes,
   isContainer,
   jobRouting,
   noTargetHere,
@@ -105,6 +106,24 @@ describe("the user's machines", () => {
     expect(on(["here"], "machine")).toBe(true);
     expect([on(["machine"], "here"), on(["boat"], "local"), on(["boat"], "here")]).toEqual([false, false, false]);
     expect([on(["here"], "local"), on(["machine"], "local"), on(["local"], "machine")]).toEqual([false, false, false]);
+  });
+
+  it("are told what to write for `here`, wherever the settings say it, and only there", () => {
+    const targets = (where: string) =>
+      `\`here\` in \`targets\` stops working in a later version (${where}): write \`local\`, and \`labels\` when not every machine of yours can run it (\`towerline machines label\` gives a machine its labels)`;
+    const on = (where: string) =>
+      `\`on: here\` stops working in a later version (${where}): write \`on: local\`, which holds on each of your machines`;
+    const here = { on: { here: { locks: ["db"] } } };
+    expect(hereNotes(routing({ targets: ["here"], ...here }, { "ci/a": { weight: 2 } }))).toEqual([
+      targets("`defaults`"),
+      on("`defaults`"),
+    ]);
+    const jobs = { "ci/a": { targets: ["here", "boat"] }, "ci/b": here, "ci/c": { targets: ["here"], ...here } };
+    expect(hereNotes(routing({}, jobs))).toEqual([targets("`ci/a`, `ci/c`"), on("`ci/b`, `ci/c`")]);
+    // A job, a set or a variable may be called so.
+    const named = { "ci/here": { targets: ["local", "machine"], env: { here: "1" }, labels: ["here"] } };
+    expect(hereNotes(routing({ on: { local: { locks: ["here"] } } }, named, { here: ["ci/here"] }))).toEqual([]);
+    expect(hereNotes(routing({}, {}))).toEqual([]);
   });
 
   it("keep the project's most jobs at once on the others, for a job that lists `local`", () => {

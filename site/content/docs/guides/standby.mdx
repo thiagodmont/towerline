@@ -40,7 +40,7 @@ The jobs themselves cost what they always do on your cloud targets.
 - **Your computer runs the agent as a service**, with Towerline 0.32.0 or later: `towerline agent install`.
 - **A project watches its branches.** In its `.towerline/towerline.yml`, `watch:` names the branches and the set of jobs for each. A pre-push hook alone isn't enough, since no hook runs on the standby. Commit it and push it, as each commit's own settings say what runs. The agent knows the project once it ran there in the background. [Watch branches](/docs/guides/watched-branches) has all of these steps.
 - **A [cloud target](/docs/targets) is on**, and at least some of the jobs may run there: `targets: [local, instabox]`. Turn one on with `towerline config add targets instabox` (before 0.33.0, then `towerline agent restart`). The `github` target is on unless you turned it off.
-- **So may the jobs that those need.** A job starts once all of its `needs` have ended. So a first one that runs only on your computer, such as one that finds out what changed, holds up every job after it until you are back. Let that one run on a cloud too: with `targets: [here, instabox]`, it still runs on your computer while that is there and has room.
+- **So may the jobs that those need.** A job starts once all of its `needs` have ended. So a first one that runs only on your computer, such as one that finds out what changed, holds up every job after it until you are back. Let that one run on a cloud too: with `targets: [local, instabox]`, it still runs on your own machines while one is there and has room.
 - **A Cloudflare account with the Workers Paid plan.** A free account isn't enough, as it has no containers. Change the plan first, in Cloudflare's dashboard. See [what the plan has](https://developers.cloudflare.com/workers/platform/pricing/).
 - **Cloudflare's command line**, 4.177.0 or later, signed in:
 
@@ -283,7 +283,7 @@ What it needs:
 
 Which jobs it runs:
 
-- **Those it could run for your computer**, with the same [labels, limits](/docs/targets/machine#limit-a-machine-to-some-projects) and [pauses](/docs/targets/machine#pause-a-machine-or-use-less-of-it). A job with `targets: [here]` waits.
+- **Those it could run for your computer**, with the same [labels, limits](/docs/targets/machine#limit-a-machine-to-some-projects) and [pauses](/docs/targets/machine#pause-a-machine-or-use-less-of-it). A job with a label that only your computer has waits for it, unless a cloud is among its targets.
 - **Those whose turn on another target doesn't come first.** A job goes to the first of its targets with room, as on your computer. One with `targets: [github, local]` goes to GitHub's machines, and to that machine only when those can't take it: they are full, GitHub [gives the job no machine](/docs/targets/github#when-github-gives-a-job-no-machine), or `github` is off. With `[local, github]`, it goes to that machine first.
 - **Only what your branch has now.** It takes from the standby the name of a job and nothing else, looks up the newest commit of that watched branch on GitHub, and runs what that commit's own settings say. When the branch has moved on, the job is canceled, and the newer push has its own.
 - **A job that needs others only when each output of those is one plain word**, also one that it doesn't use: a version, a name, a path in the job's folder, some of these with commas between them, or a JSON list of such words with no space in it (`["18","20"]`). With any other text, the job waits for your computer.
