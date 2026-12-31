@@ -78,7 +78,7 @@ jobs:
       # machine's own when it runs on a local slot. No caches: the job may run any commit, and a cache it wrote would
       # be read by the next. Other projects' actions are pinned by commit, their version beside.
       - if: fromJSON(env.TOOLS).pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ fromJSON(env.TOOLS).pnpm.version }}
       - if: fromJSON(env.TOOLS).node
@@ -116,11 +116,11 @@ jobs:
           deno-version: ${{ fromJSON(env.TOOLS).deno.version }}
           deno-version-file: ${{ fromJSON(env.TOOLS).deno.file }}
       - if: fromJSON(env.TOOLS).ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1
         with:
           ruby-version: ${{ fromJSON(env.TOOLS).ruby.version }}
       - if: fromJSON(env.TOOLS).uv
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ fromJSON(env.TOOLS).uv.version }}
           version-file: ${{ fromJSON(env.TOOLS).uv.file }}
@@ -253,7 +253,7 @@ jobs:
       # machine's own when it runs on a local slot. No caches: the job may run any commit, and a cache it wrote would
       # be read by the next. Other projects' actions are pinned by commit, their version beside.
       - if: fromJSON(env.TOOLS).pnpm
-        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: ${{ fromJSON(env.TOOLS).pnpm.version }}
       - if: fromJSON(env.TOOLS).node
@@ -291,11 +291,11 @@ jobs:
           deno-version: ${{ fromJSON(env.TOOLS).deno.version }}
           deno-version-file: ${{ fromJSON(env.TOOLS).deno.file }}
       - if: fromJSON(env.TOOLS).ruby
-        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        uses: ruby/setup-ruby@34b365e1e32b15356c6b9ac5c747c8bcfc9ffd5b # v1
         with:
           ruby-version: ${{ fromJSON(env.TOOLS).ruby.version }}
       - if: fromJSON(env.TOOLS).uv
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: ${{ fromJSON(env.TOOLS).uv.version }}
           version-file: ${{ fromJSON(env.TOOLS).uv.file }}
