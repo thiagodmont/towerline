@@ -18,8 +18,8 @@ export const LARGE = 100 * 1024;
 /** From how many bytes of them, all together, they come from the host: less is sent sooner than it is asked for. */
 export const WORTH = 20 * 1024 ** 2;
 
-/** What leaves the large files of every commit out of a bundle. */
-export const WITHOUT_LARGE = `--filter=blob:limit=${LARGE}`;
+/** The most of them that are left out of a bundle: each is named in git's command, which has an end. */
+const MOST_FILES = 10_000;
 
 /** The large files of a job's commit, in the folder of its box: each one's id and path, a line for each. */
 export const LARGE_LIST = "large";
@@ -58,7 +58,7 @@ export async function largeFiles(git: Git, dir: string, commit: string): Promise
     bytes += Number(size);
   }
   // One whose name git quotes isn't asked about below: such a repository is sent whole.
-  if (bytes < WORTH || large.some(({ path }) => path.startsWith('"'))) return undefined;
+  if (bytes < WORTH || large.length > MOST_FILES || large.some(({ path }) => path.startsWith('"'))) return undefined;
   const asked = [...new Set(large.flatMap(({ path }) => [path, ...foldersOf(path)]))];
   // An older git doesn't know `--source`: it says so, and the repository is sent whole.
   for (let at = 0; at < asked.length; at += 1000) {
@@ -72,6 +72,12 @@ export async function largeFiles(git: Git, dir: string, commit: string): Promise
   }
   return large.map(({ id, path }) => `${id}\t${path}\n`).join("");
 }
+
+/**
+ * What leaves the files of such a list out of a bundle: git leaves out what one says it has (`^`), which may be a file. All
+ * else is in it, older versions of them too.
+ */
+export const without = (list: string): string[] => [...new Set(list.match(/^[0-9a-f]+/gm))].map((id) => `^${id}`);
 
 /** The folders a path is in, as an attribute may name them (`films/`). */
 function foldersOf(path: string): string[] {
@@ -95,6 +101,7 @@ export function githubArchives(api: GitHubApi): Archives {
     const query = `{repository(owner:"${owner}",name:"${name}"){object(oid:"${commit}"){... on Commit{tarballUrl}}}}`;
     try {
       const answer = await api.request("POST", "graphql", { query });
+      if (answer.status !== 200) return undefined;
       const said = JSON.parse(answer.body)?.data?.repository?.object?.tarballUrl;
       // Nothing but GitHub's own address, in letters that mean nothing to curl's settings.
       return typeof said === "string" && /^https:\/\/codeload\.github\.com\/[\w./?=&%-]+$/.test(said)
@@ -111,19 +118,15 @@ export const LARGE_SCRIPT = "large.sh";
 
 /**
  * Fills `job`, the empty repository of a box that was sent a job's bundle without its large files: these come from the
- * archive, and go into the repository under the ids they have by what is in them, so none but the commit's own counts. Old
- * versions of large files aren't there, as in a partial clone: git says so when a step asks for one. Nothing is left of the
- * address before any step runs. A script of its own, in the folder `dir` of its box: it stops at the first thing that fails.
+ * archive, and go into the repository under the ids they have by what is in them, so none but the commit's own counts. It is
+ * as complete then as from a whole bundle. Nothing is left of the address before any step runs. A script of its own, in the
+ * folder `dir` of its box: it stops at the first thing that fails.
  */
 export const largeScript = (dir: string) => `#!/bin/bash
 set -euo pipefail
 cd ${dir}
-get() { git -C job "$@"; }
-get config core.repositoryFormatVersion 1
-get config extensions.partialClone origin
-get config remote.origin.promisor true
-get config remote.origin.partialCloneFilter blob:limit=${LARGE}
-get bundle unbundle "$PWD/job.bundle" | awk 'index($2, "refs/") == 1 { print "create", $2, $1 }' | get update-ref --stdin
+trap 'rm -rf ${ARCHIVE_LINK} archive.tar.gz whole paths ids refs' EXIT
+git -C job bundle unbundle "$PWD/job.bundle" > refs
 before=$(date +%s)
 curl -fsSL --retry 3 --config ${ARCHIVE_LINK} -o archive.tar.gz ||
   { echo "towerline: couldn't get its large files from its repository's host"; exit 1; }
@@ -132,9 +135,10 @@ mkdir whole
 tar -xzf archive.tar.gz --strip-components=1 -C whole
 rm -f archive.tar.gz
 cut -f 2- ${LARGE_LIST} > paths
-(cd whole && git --git-dir=../job/.git -c core.looseCompression=0 hash-object -w --no-filters --stdin-paths) < paths > ids
+(cd whole && git --git-dir=../job/.git -c core.looseCompression=0 hash-object -w --no-filters --stdin-paths) < paths > ids || true
 cut -f 1 ${LARGE_LIST} | cmp -s - ids ||
   { echo "towerline: its repository's host has other large files than its commit"; exit 1; }
+# Only now: git makes no branch of a commit it hasn't.
+awk 'index($2, "refs/") == 1 { print "create", $2, $1 }' refs | git -C job update-ref --stdin
 echo "towerline: got its $(($(wc -l < ids))) large files from its repository's host, in $(($(date +%s) - before)) s"
-rm -rf whole paths ids
 `;

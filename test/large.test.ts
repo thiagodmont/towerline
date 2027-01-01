@@ -156,8 +156,10 @@ describe("an archive at GitHub", () => {
       () => said(null),
       () => said(ADDRESS.replace("codeload.github.com", "example.com")),
       () => said(`${ADDRESS}"\noutput = "/etc/passwd`),
-      () => ({ status: 401, body: '{"message":"Bad credentials"}' }),
-      () => ({ status: 502, body: "<html>" }),
+      // Only what it says it did counts, whatever is in it.
+      () => ({ ...said(ADDRESS), status: 401 }),
+      () => ({ ...said(ADDRESS), status: 502 }),
+      () => ({ status: 200, body: "<html>" }),
       () => {
         throw new Error("no network");
       },

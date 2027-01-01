@@ -14,7 +14,7 @@ import {
   LARGE_SCRIPT,
   largeFiles,
   largeScript,
-  WITHOUT_LARGE,
+  without,
 } from "./large.ts";
 import { cutText, keptOf, LOG_CAP } from "./logs.ts";
 import {
@@ -112,7 +112,7 @@ export interface Commits {
    * remote hasn't the commit (yet).
    *
    * `hasArchive` says whether the box can get the commit's large files elsewhere, and is asked only when that is worth it:
-   * the bundle is then without them, and `LARGE_LIST` beside it says which they are.
+   * the bundle is then without those, and `LARGE_LIST` beside it says which they are.
    */
   bundle(
     repo: string,
@@ -175,11 +175,11 @@ export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolea
     const listed = hasArchive === undefined ? undefined : await largeFiles(git, dir, commit);
     const large = listed !== undefined && (await hasArchive?.()) ? listed : undefined;
     if (large !== undefined) writeFileSync(join(into, LARGE_LIST), large, { mode: 0o600 });
-    const without = large === undefined ? [] : [WITHOUT_LARGE];
+    const but = large === undefined ? [] : without(large);
     const ref = `refs/towerline/${name}`;
     await fails(["update-ref", ref, commit], dir);
     try {
-      await fails(["bundle", "create", "-q", join(into, "job.bundle"), ...without, ref, "--remotes"], dir);
+      await fails(["bundle", "create", "-q", join(into, "job.bundle"), ref, "--remotes", ...but], dir);
     } finally {
       await gitHere(["update-ref", "-d", ref], dir);
     }
@@ -203,6 +203,10 @@ export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolea
 /** How long a start waits for its commit to reach its repository's remote, and how often it looks. */
 const PUSH_WAIT_MS = 10 * 60_000;
 const PUSH_POLL_MS = 5_000;
+
+/** How often a host is asked for the address of a commit's large files, and how long between. */
+const LINK_TRIES = 5;
+const LINK_POLL_MS = 5_000;
 
 /** Why a job can't run from its commit alone, in a clone made elsewhere (`where`), or nothing when it can. */
 export function notACommit(job: JobRequest, where: string): string | undefined {
@@ -312,7 +316,7 @@ git init -q job &&
   git -C job remote add origin "$(cat repo)" &&
   { if [ -f ${LARGE_SCRIPT} ]; then bash ${LARGE_SCRIPT}; else git -C job fetch -q "$base/job.bundle" 'refs/*:refs/*'; fi; } &&
   git -C job for-each-ref --format='delete %(refname)' refs/towerline | git -C job update-ref --stdin &&
-  GIT_NO_LAZY_FETCH=1 git -C job -c advice.detachedHead=false checkout -q --detach "$commit" ||
+  git -C job -c advice.detachedHead=false checkout -q --detach "$commit" ||
   { echo "towerline: couldn't check out its commit"; exit 1; }
 rm -f job.bundle
 case "$(uname -m)" in
@@ -705,7 +709,7 @@ export class BoxTarget implements Target {
       try {
         await this.#boxes.push(box, staged, this.#dir);
         // Asked for only now: it is good for minutes, which a slow push may take.
-        if (isSplit) await this.#pushLink(box, await archive());
+        if (isSplit) await this.#pushLink(box, archive);
         // A box that lives only as long as it is kept is kept once its files are there (a large commit takes a while).
         await this.#keep(box, job.id);
         await this.#boxes.start(box, `bash ${this.#dir}/job.sh`);
@@ -723,7 +727,13 @@ export class BoxTarget implements Target {
   }
 
   /** Tells a box where its commit's large files are, in a file: a provider may keep its commands. */
-  async #pushLink(box: string, archive: string | undefined): Promise<void> {
+  async #pushLink(box: string, ask: () => Promise<string | undefined>): Promise<void> {
+    let archive = await ask();
+    // It gave one a moment ago: one answer that doesn't come is no reason for a job to fail.
+    for (let tries = 1; archive === undefined && tries < LINK_TRIES; tries++) {
+      await this.#sleep(LINK_POLL_MS);
+      archive = await ask();
+    }
     if (archive === undefined) throw new Error("its repository's host gave no address of its large files");
     const folder = mkdtempSync(join(tmpdir(), "towerline-box-"));
     try {

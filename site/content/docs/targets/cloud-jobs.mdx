@@ -28,11 +28,18 @@ A start that fails is never tried twice, since the job may have started there. W
 A repository with films, pictures or data may be hundreds of MB, which a home connection sends for minutes, or not at all. Since 0.35.0, a box gets them from GitHub:
 
 - **When**: the repository is on github.com, and the commit has 20 MB or more of files of 100 kB or more. All else is sent from your machine, as it always was.
-- **How**: your machine asks GitHub for the address of the commit's files as an archive, with the login it has (`gh`, or `GH_TOKEN`), and sends the box that address. It is good for five minutes and for that commit alone, and it is deleted before your first step. The box never gets a login.
-- **The same files**: git checks each one by its id, and the job doesn't run if one differs.
-- **Old versions of large files aren't there.** A step that needs one, such as `git diff` with an older commit that had another version of a film, fails. The history, its messages and all small files are there.
+- **How**: your machine asks GitHub for the address of the commit's files as an archive, with the login it has (`gh`, `GH_TOKEN` or `GITHUB_TOKEN`), and sends the box that address. It is good for five minutes and for that commit alone, and it is deleted before your first step. The box never gets a login.
+- **The same files**: each one's id is checked against the commit, and the job doesn't run if one differs.
+- **The same history**: everything else is sent, older versions of large files too. So a step finds all that it would find here.
 
-All of it is sent from your machine when GitHub gives no address, or when your `.gitattributes` leaves large files out of archives or changes them there (`export-ignore`, `export-subst`, `ident`, `eol=crlf`, `working-tree-encoding`).
+All of it is sent from your machine, as it always was, when:
+
+- the repository is on another host, or GitHub gives no address, as to a login that can't read it;
+- your `.gitattributes` leaves large files out of archives or changes them there (`export-ignore`, `export-subst`, `ident`, `eol=crlf`, `working-tree-encoding`);
+- a large file has a name that git writes in quotes, such as one with an accent;
+- git on your machine is older than 2.40.
+
+When GitHub gave an address, and then gives no newer one for the box within half a minute, the job fails and says so.
 
 The **recipe** is what `towerline steps` runs there: the workflow file and job, its matrix entry, its `github`, `inputs` and `strategy` contexts, and the results and outputs of the jobs it needs. It has no path, folder or user name of your machine, and none of its environment variables. The steps, and your settings, are read there from the commit itself.
 
