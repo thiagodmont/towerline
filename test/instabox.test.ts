@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -8,6 +9,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -1712,7 +1714,9 @@ echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0)
   });
 
   describe("with a commit's large files from its repository's host", () => {
-    const film = (n: number) => Buffer.alloc(WORTH, `film ${n}`);
+    // Nothing that gets smaller when it is packed: what a box is sent would be small with them too.
+    const films = [0, 1, 2, 3].map(() => randomBytes(WORTH));
+    const film = (n: number) => films[n] ?? Buffer.alloc(0);
     const link = () => join(base, ARCHIVE_LINK);
     let work: string;
 
@@ -1738,8 +1742,9 @@ echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0)
       writeFileSync(link(), curlSettings("https://codeload.github.com/acme/web/its"));
     });
 
-    it("checks out the same commit, though hardly anything of it was sent", async () => {
-      expect(readFileSync(join(base, "job.bundle")).length).toBeLessThan(WORTH / 10);
+    it("checks out the same commit, though its film wasn't sent", async () => {
+      // The film's old version was.
+      expect(statSync(join(base, "job.bundle")).size).toBeWithin(WORTH, 1.1 * WORTH);
       await start().exited;
       expect(log()).toContain("got its 2 large files from its repository's host, in");
       expect(log()).toContain('{"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}');

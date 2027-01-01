@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { mirrorCommits } from "../src/boxes.ts";
@@ -70,8 +80,11 @@ describe("the large files of a commit", () => {
         attributes,
         expect.stringContaining("\tfilms/a.mp4\n"),
       ]);
-    for (const name of ["films/é.mp4", "two\nlines.mp4", '"quoted".mp4'])
-      expect([name, await largeFiles(git, work, await commit({ [name]: LARGE }))]).toEqual([name, undefined]);
+    for (const name of ["films/é.mp4", "two\nlines.mp4", '"quoted".mp4']) {
+      expect([name, await listed({ [name]: LARGE })]).toEqual([name, undefined]);
+      rmSync(join(work, name));
+      expect(await listed({ "a.md": name })).toBeDefined();
+    }
   });
 
   it("are sent from here when git is too old to say so", async () => {
@@ -99,11 +112,7 @@ describe("the large files of a commit", () => {
     // Nothing large: whether there is an archive isn't even asked.
     expect((await sent(await commit({ "a.txt": "a" }), has(true))).list).toBe(false);
     expect(asked).toBe(0);
-    writeFileSync(join(work, "a.mp4"), crypto.getRandomValues(new Uint8Array(65_536)));
-    const noise = Buffer.concat(
-      Array.from({ length: WORTH / 65_536 }, () => crypto.getRandomValues(new Uint8Array(65_536))),
-    );
-    writeFileSync(join(work, "a.mp4"), noise);
+    writeFileSync(join(work, "a.mp4"), randomBytes(WORTH));
     const id = await commit({ "b.txt": "b" });
     const split = await sent(id, has(true));
     expect(split.bytes).toBeLessThan(10_000);
@@ -113,6 +122,33 @@ describe("the large files of a commit", () => {
       expect(whole.list).toBe(false);
       expect(whole.bytes).toBeGreaterThan(WORTH);
     }
+  });
+
+  it("leave old versions of them whole, also once git has tidied the mirror", async () => {
+    const origin = join(dir, "origin.git");
+    const mirrors = join(dir, "mirrors");
+    await run(dir, "init", "-q", "--bare", "-b", "main", origin);
+    writeFileSync(join(work, "a.mp4"), randomBytes(WORTH));
+    // A lockfile, in which one line changes: git keeps one of the two as what differs from the other.
+    const lines = Array.from({ length: 2_000 }, () => randomBytes(40).toString("hex"));
+    await commit({ lock: lines.join("\n") });
+    const id = await commit({ lock: [...lines, "one more", ...lines.slice(0, 50)].join("\n") });
+    await run(work, "push", "-q", origin, "HEAD:main");
+    const commits = mirrorCommits(mirrors, git);
+    const send = async (into: string) => {
+      mkdirSync(into);
+      expect(await commits.bundle(origin, id, "job/j1", into, undefined, async () => true)).toBe(true);
+      expect(readFileSync(join(into, LARGE_LIST), "utf8")).toContain("\tlock\n");
+      const box = join(into, "box");
+      await run(dir, "init", "-q", box);
+      await run(box, "bundle", "unbundle", join(into, "job.bundle"));
+      const old = await run(work, "rev-parse", `${id}~1:lock`);
+      expect(await run(box, "cat-file", "-p", old)).toBe(lines.join("\n"));
+    };
+    await send(join(dir, "fresh"));
+    const [mirror = ""] = readdirSync(mirrors);
+    await run(join(mirrors, mirror), "repack", "-a", "-d", "-f", "-b", "-q");
+    await send(join(dir, "tidied"));
   });
 });
 

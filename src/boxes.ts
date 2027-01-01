@@ -179,7 +179,10 @@ export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolea
     const ref = `refs/towerline/${name}`;
     await fails(["update-ref", ref, commit], dir);
     try {
-      await fails(["bundle", "create", "-q", join(into, "job.bundle"), ref, "--remotes", ...but], dir);
+      // With a bitmap of the mirror, git would send an old version as what changed in a file that is left out: the box
+      // couldn't read it.
+      const settings = but.length === 0 ? [] : ["-c", "pack.useBitmaps=false"];
+      await fails([...settings, "bundle", "create", "-q", join(into, "job.bundle"), ref, "--remotes", ...but], dir);
     } finally {
       await gitHere(["update-ref", "-d", ref], dir);
     }
