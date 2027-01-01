@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -8,6 +9,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -35,6 +37,7 @@ import {
   JOB_SCRIPT,
   STATUS_SCRIPT,
 } from "../src/instabox.ts";
+import { ARCHIVE_LINK, curlSettings, LARGE, LARGE_LIST, LARGE_SCRIPT, largeScript, WORTH } from "../src/large.ts";
 import { type Job, type JobRequest, StartCanceled, StartRefused, type Status } from "../src/model.ts";
 import { madeFor } from "../src/run.ts";
 import { realSystem } from "../src/system.ts";
@@ -797,6 +800,58 @@ describe("the Instabox target", () => {
     const other = target();
     const { steps: ___, ...command } = job();
     await expect(other.instabox.start(command)).rejects.toThrow("isn't a workflow job");
+  });
+
+  it("tells the box where its commit's large files are, once the rest is there", async () => {
+    const asked: string[] = [];
+    const address = (nth: number) => `https://codeload.github.com/acme/web/legacy.tar.gz/${COMMIT}?token=T${nth}`;
+    let answers: (string | undefined)[] = [address(1), address(2)];
+    const split = (isLarge: boolean) =>
+      target({
+        archives: async (repo, commit) => {
+          asked.push(`${repo} ${commit}`);
+          return answers.shift();
+        },
+        commits: {
+          async bundle(_repo, _commit, _name, into, _signal, hasArchive) {
+            writeFileSync(join(into, "job.bundle"), "bundle");
+            if (isLarge && (await hasArchive?.())) writeFileSync(join(into, LARGE_LIST), `${COMMIT}\tfilm.mp4\n`);
+            return true;
+          },
+        },
+      });
+    const { instabox, boxes, asked: done } = split(true);
+    await instabox.start(job());
+    // Once to know that there is one, and again for an address that is as new as can be.
+    expect(asked).toEqual(Array(2).fill(`${request.repo} ${COMMIT}`));
+    expect(done).toEqual([
+      ...["create tl-j1 j1", `push m_1 ${BOX_DIR}`, `push m_1 ${BOX_DIR}`, `start m_1 bash ${BOX_DIR}/job.sh`],
+    ]);
+    const files = (boxes.get("m_1") as { files: Record<string, string> }).files;
+    expect(files[LARGE_SCRIPT]).toBe(largeScript(BOX_DIR));
+    expect(files[ARCHIVE_LINK]).toBe(`url = "${address(2)}"\n`);
+    // An answer that doesn't come is asked for again.
+    const [first, none] = [address(1), undefined];
+    answers = [first, none, none, address(2)];
+    await split(true).instabox.start(job());
+    expect(answers).toEqual([]);
+    // An address that isn't there any more: the box can do nothing, and goes.
+    answers = [first, none, none, none, none, none, first];
+    const gone = split(true);
+    await expect(gone.instabox.start(job())).rejects.toThrow("gave no address of its large files");
+    expect([answers, gone.boxes.size]).toEqual([[first], 0]);
+    // With none to begin with, or nothing large, all of it is sent.
+    answers = [];
+    const whole = split(true);
+    await whole.instabox.start(job());
+    answers = [address(1)];
+    const small = split(false);
+    await small.instabox.start(job());
+    for (const its of [whole, small]) {
+      expect(its.asked.filter((one) => one.startsWith("push"))).toHaveLength(1);
+      const names = Object.keys((its.boxes.get("m_1") as { files: Record<string, string> }).files);
+      expect(names.filter((name) => [LARGE_LIST, LARGE_SCRIPT, ARCHIVE_LINK].includes(name))).toEqual([]);
+    }
   });
 
   it("waits for a background run's commit to be pushed, and fails a foreground one's at once", async () => {
@@ -1592,7 +1647,12 @@ exit "\${STEPS_CODE:-0}"
     writeFileSync(
       join(bin, "curl"),
       `#!/bin/bash
-while [ $# -gt 0 ]; do case "$1" in -o) out=$2; shift 2 ;; -*) shift ;; *) url=$1; shift ;; esac; done
+while [ $# -gt 0 ]; do case "$1" in
+  -o) out=$2; shift 2 ;;
+  --config) url=$(sed -n 's/^url = "\\(.*\\)"$/\\1/p' "$2"); shift 2 ;;
+  -*) shift ;;
+  *) url=$1; shift ;;
+esac; done
 cp "${release}/$(basename "$url")" "$out"
 `,
       { mode: 0o755 },
@@ -1651,6 +1711,97 @@ echo $(( $(/bin/date +%s) + $(cat "${join(dir, "later")}" 2>/dev/null || echo 0)
     // Whether its steps packed files is said with it.
     writeFileSync(join(base, "files.pack"), "");
     expect(sh(here(STATUS_SCRIPT))).toBe("done files");
+  });
+
+  describe("with a commit's large files from its repository's host", () => {
+    // Nothing that gets smaller when it is packed: what a box is sent would be small with them too.
+    const films = [0, 1, 2, 3].map(() => randomBytes(WORTH));
+    const film = (n: number) => films[n] ?? Buffer.alloc(0);
+    const link = () => join(base, ARCHIVE_LINK);
+    let work: string;
+
+    /** Its commit: an old version of a film, then another one, a small file, and one in a folder that is run. */
+    beforeEach(async () => {
+      work = join(dir, "work");
+      mkdirSync(join(work, "films and more"));
+      writeFileSync(join(work, "films and more", "one.mp4"), film(1));
+      await run(work, "add", "-A");
+      await run(work, "commit", "-q", "-m", "one");
+      writeFileSync(join(work, "films and more", "one.mp4"), film(2));
+      writeFileSync(join(work, "tool"), Buffer.alloc(LARGE, "tool"), { mode: 0o755 });
+      await run(work, "add", "-A");
+      await run(work, "commit", "-q", "-m", "two");
+      await run(work, "push", "-q", "origin", "HEAD:main");
+      const commit = await run(work, "rev-parse", "HEAD");
+      const commits = mirrorCommits(join(dir, "mirrors"), git);
+      const origin = join(dir, "origin.git");
+      expect(await commits.bundle(origin, commit, "job/j1", base, undefined, async () => true)).toBe(true);
+      await run(work, "archive", "--format=tar.gz", "--prefix=acme-web-1/", "-o", join(dir, "release", "its"), commit);
+      writeFileSync(join(base, "commit"), commit);
+      writeFileSync(join(base, LARGE_SCRIPT), largeScript(base));
+      writeFileSync(link(), curlSettings("https://codeload.github.com/acme/web/its"));
+    });
+
+    it("checks out the same commit, though its film wasn't sent", async () => {
+      // The film's old version was.
+      expect(statSync(join(base, "job.bundle")).size).toBeWithin(WORTH, 1.1 * WORTH);
+      await start().exited;
+      expect(log()).toContain("got its 2 large files from its repository's host, in");
+      expect(log()).toContain('{"v":1,"exitCode":0,"result":"success","outputs":{"a":"1"}}');
+      const there = join(base, "job");
+      expect(readFileSync(join(there, "films and more", "one.mp4")).equals(film(2))).toBe(true);
+      expect(await run(there, "status", "--short")).toBe("");
+      expect(await run(there, "rev-parse", "HEAD^{tree}")).toBe(await run(work, "rev-parse", "HEAD^{tree}"));
+      expect(await run(there, "ls-files", "-s")).toBe(await run(work, "ls-files", "-s"));
+      // All of its history is there, old versions of large files too: nothing is missing, and no remote is asked.
+      expect(await run(there, "log", "--format=%s")).toBe("two\none\na");
+      expect(await run(there, "rev-parse", "origin/main")).toBe(readFileSync(join(base, "commit"), "utf8"));
+      await run(there, "remote", "remove", "origin");
+      expect(await run(there, "fsck", "--full")).toBe("");
+      expect(await run(there, "rev-parse", "HEAD~1:films and more/one.mp4")).toBe(
+        await run(work, "rev-parse", "HEAD~1:films and more/one.mp4"),
+      );
+      expect(await run(there, "cat-file", "-s", "HEAD~1:films and more/one.mp4")).toBe(String(WORTH));
+      expect(readdirSync(base).sort()).toEqual([
+        ...[LARGE_LIST, LARGE_SCRIPT, "bin", "checksums.txt", "commit", "done", "exit", "job", "job.sh", "log"].sort(),
+        ...["pgid", "pid", "repo", "result.json", "seen", "spec.json"],
+        ...readdirSync(base).filter((name) => name.startsWith("towerline-")),
+        "version",
+      ]);
+    });
+
+    /** Puts other files in the archive, and runs the script again from the start. */
+    const again = async (files: Record<string, Buffer>) => {
+      for (const name of ["job", "done", "log"]) rmSync(join(base, name), { recursive: true, force: true });
+      const folder = join(dir, "other", "acme-web-1");
+      rmSync(folder, { recursive: true, force: true });
+      mkdirSync(join(folder, "films and more"), { recursive: true });
+      for (const [name, its] of Object.entries(files)) writeFileSync(join(folder, name), its);
+      Bun.spawnSync(["tar", "-czf", join(dir, "release", "its"), "-C", join(dir, "other"), "acme-web-1"]);
+      writeFileSync(link(), curlSettings("https://codeload.github.com/acme/web/its"));
+      await start().exited;
+    };
+
+    it("runs no step when they can't be had, or aren't the commit's own", async () => {
+      writeFileSync(link(), curlSettings("https://codeload.github.com/acme/web/gone"));
+      await start().exited;
+      expect(log()).toContain("couldn't get its large files from its repository's host");
+      expect(log()).toContain('towerline-result: {"v":1,"exitCode":null}');
+      const tool = Buffer.alloc(LARGE, "tool");
+      for (const files of [
+        { tool, "films and more/one.mp4": film(3) },
+        { tool },
+        { "films and more/one.mp4": film(2) },
+      ]) {
+        await again(files);
+        expect(log()).toContain("its repository's host has other large files than its commit");
+        expect(log()).not.toContain("steps of check");
+        // Nor is the address left behind.
+        expect(existsSync(link())).toBe(false);
+      }
+      await again({ tool, "films and more/one.mp4": film(2) });
+      expect(log()).toContain("steps of check");
+    });
   });
 
   it("leaves the end of a long log once it ended, or is given up, and one that is short or goes on as it is", () => {

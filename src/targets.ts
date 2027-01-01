@@ -6,6 +6,7 @@ import { GITHUB_SYSTEMS, GitHubTarget } from "./github.ts";
 import { githubApi } from "./githubapi.ts";
 import { INSTABOX_SYSTEMS, instaboxTarget } from "./instabox.ts";
 import { keysOf, type ProviderKey } from "./keys.ts";
+import { githubArchives } from "./large.ts";
 import type { Target } from "./model.ts";
 import { paths } from "./paths.ts";
 import { BOAT, CELESTO, GITHUB, INSTABOX } from "./routing.ts";
@@ -34,6 +35,9 @@ export interface CloudTargetKind {
   make(agent: ForAgent): Target;
 }
 
+/** Where a box gets a commit's large files: GitHub is the one host that Towerline asks for them. */
+const archivesFor = (env: ForAgent["env"]) => githubArchives(githubApi({ ...env }));
+
 /**
  * The cloud targets Towerline has, by name: the agent makes its targets from this table, and `towerline jobs` reads
  * their systems here (docs/plan/targets.md › Cloud targets).
@@ -49,21 +53,22 @@ export const CLOUD_TARGETS: Readonly<Record<string, CloudTargetKind>> = Object.f
     make: ({ env, version, dir, keyOf, clouds }) => {
       const { mirrors, files } = paths(dir);
       const its = { room: () => clouds?.most(INSTABOX), size: () => clouds?.size(INSTABOX) };
-      return instaboxTarget({ env, version, mirrors, files, key: keyOf(INSTABOX), ...its });
+      return instaboxTarget({ env, version, mirrors, files, key: keyOf(INSTABOX), archives: archivesFor(env), ...its });
     },
   },
   [BOAT]: {
     systems: BOAT_SYSTEMS,
     make: ({ env, version, dir, keyOf, clouds, home = signInHome(paths(dir).boat) }) => {
       const { mirrors, files } = paths(dir);
-      return boatTarget({ env, version, mirrors, files, home, key: keyOf(BOAT), room: () => clouds?.most(BOAT) });
+      const its = { archives: archivesFor(env), room: () => clouds?.most(BOAT) };
+      return boatTarget({ env, version, mirrors, files, home, key: keyOf(BOAT), ...its });
     },
   },
   [CELESTO]: {
     systems: CELESTO_SYSTEMS,
     make: ({ env, version, dir, keyOf, clouds, saved }) => {
       const { mirrors, files, celesto } = paths(dir);
-      const its = { key: keyOf(CELESTO), saved, room: () => clouds?.most(CELESTO) };
+      const its = { key: keyOf(CELESTO), archives: archivesFor(env), saved, room: () => clouds?.most(CELESTO) };
       return celestoTarget({ env, version, mirrors, files, folder: celesto, ...its });
     },
   },

@@ -249,6 +249,7 @@ export function instaboxTarget({
   env,
   version,
   mirrors,
+  archives,
   files,
   key,
   room,
@@ -260,7 +261,7 @@ export function instaboxTarget({
   /** Where the files of its jobs are kept. */
   files: string;
   key: ProviderKey;
-} & Pick<BoxTargetOptions, "room" | "size">): InstaboxTarget {
+} & Pick<BoxTargetOptions, "archives" | "room" | "size">): InstaboxTarget {
   const more = () => {
     const { value } = key;
     return {
@@ -273,5 +274,5 @@ export function instaboxTarget({
   const exec = execWith(instaboxPath(env), CLI_MS, more, CLI_MOST);
   const git = gitWith({ ...env, GIT_TERMINAL_PROMPT: "0" });
   const [boxes, commits] = [instaboxCli(exec, key), mirrorCommits(mirrors, git)];
-  return new InstaboxTarget({ boxes, commits, version, files, key, room, size });
+  return new InstaboxTarget({ boxes, commits, archives, version, files, key, room, size });
 }

@@ -22,6 +22,10 @@ with the same settings rules (`on: { instabox: … }`, `TOWERLINE_TARGET=instabo
   the agent keeps a bare mirror of each repository in Towerline's folder (`mirrors/`), fetches it with this machine's
   own git access, and pushes the commit as a git bundle with its history and the remote's branches
   (`refs/remotes/origin/*`), as a checkout here has them. So a private repository needs nothing more.
+- **Large files** may come from GitHub (`src/large.ts`): with 20 MB or more of files of 100 kB or more in the commit, the bundle has all
+  but those, and the box takes them from GitHub's archive of it. The agent asks for its address with its own login and sends it last: it is
+  good for five minutes and that archive alone, and is deleted before any step. Each file's id is checked. What is there is as complete as
+  from a whole bundle, which is sent where that can't be: another host, no address, an old git, or a list GitHub's archive wouldn't match.
 - **Nor has it their shared folder** (TOW-131): on a paid plan Instabox gives every box the workspace's (`/insta_volume`), to read and to
   write, with no way to leave it out. The box's first script (`first.sh`, `folderOff` in `src/instabox.ts`) takes off the program that
   mounts it, then the folder, and looks until it stays gone, before anything of the commit is there. Where it can't, the job doesn't run.
