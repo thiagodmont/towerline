@@ -36,7 +36,7 @@ All of it is sent from your machine, as it always was, when:
 
 - the repository is on another host, or GitHub gives no address, as to a login that can't read it;
 - your `.gitattributes` leaves large files out of archives or changes them there (`export-ignore`, `export-subst`, `ident`, `eol=crlf`, `working-tree-encoding`);
-- a large file has a name that git writes in quotes, such as one with an accent;
+- a large file's name has anything but plain letters, digits and signs, such as an accent;
 - git on your machine is older than 2.40.
 
 When GitHub gave an address, and then gives no newer one for the box within half a minute, the job fails and says so.

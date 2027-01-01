@@ -36,6 +36,11 @@ const CHANGES: Readonly<Record<string, (value: string) => boolean>> = {
   eol: (value) => value === "crlf",
 };
 
+/** Whether a path can be a line that git reads on the box, as it is: with others, the repository is sent whole. */
+function isPlain(path: string): boolean {
+  return /^[ -~]+$/.test(path) && !path.startsWith('"');
+}
+
 function isSet(value: string): boolean {
   return value !== "unspecified" && value !== "unset";
 }
@@ -45,20 +50,19 @@ function isSet(value: string): boolean {
  * commit. `dir`: a repository that has the commit.
  */
 export async function largeFiles(git: Git, dir: string, commit: string): Promise<string | undefined> {
-  // Its paths are quoted as git quotes them, whatever the user's settings say: git reads them again on the box.
-  const tree = await git(["-c", "core.quotePath=true", "ls-tree", "-r", "-l", "--full-tree", commit], dir);
+  // `-z`: paths as they are, not quoted, and a space at the end of the last one isn't trimmed.
+  const tree = await git(["ls-tree", "-r", "-l", "-z", "--full-tree", commit], dir);
   if (tree.code !== 0) return undefined;
   const large: { id: string; path: string }[] = [];
   let bytes = 0;
-  for (const line of tree.out.split("\n")) {
+  for (const entry of tree.out.split("\0")) {
     // `<mode> blob <id> <size>\t<path>`: a submodule has no size.
-    const [, id, size, path] = /^\d+ blob ([0-9a-f]+) +(\d+)\t(.+)$/.exec(line) ?? [];
+    const [, id, size, path] = /^\d+ blob ([0-9a-f]+) +(\d+)\t(.+)$/s.exec(entry) ?? [];
     if (id === undefined || path === undefined || Number(size) < LARGE) continue;
     large.push({ id, path });
     bytes += Number(size);
   }
-  // One whose name git quotes isn't asked about below: such a repository is sent whole.
-  if (bytes < WORTH || large.length > MOST_FILES || large.some(({ path }) => path.startsWith('"'))) return undefined;
+  if (bytes < WORTH || large.length > MOST_FILES || large.some(({ path }) => !isPlain(path))) return undefined;
   const asked = [...new Set(large.flatMap(({ path }) => [path, ...foldersOf(path)]))];
   // An older git doesn't know `--source`: it says so, and the repository is sent whole.
   for (let at = 0; at < asked.length; at += 1000) {

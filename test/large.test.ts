@@ -49,7 +49,11 @@ describe("the large files of a commit", () => {
     expect(await largeFiles(git, work, COMMIT)).toBeUndefined();
   });
 
-  it("are sent from here where an archive has them otherwise, or git would quote their names", async () => {
+  it("keep a space at the end of their names", async () => {
+    expect(await listed({ "z.mp4 ": WORTH })).toEndWith("\tz.mp4 \n");
+  });
+
+  it("are sent from here where an archive has them otherwise, or the box could misread their names", async () => {
     await commit({ "films/a.mp4": WORTH });
     for (const attributes of [
       ...["*.mp4 export-ignore", "films/ export-ignore", "a.mp4 export-subst", "*.mp4 ident", "*.mp4 text eol=crlf"],
@@ -66,7 +70,8 @@ describe("the large files of a commit", () => {
         attributes,
         expect.stringContaining("\tfilms/a.mp4\n"),
       ]);
-    expect(await listed({ "films/é.mp4": LARGE })).toBeUndefined();
+    for (const name of ["films/é.mp4", "two\nlines.mp4", '"quoted".mp4'])
+      expect([name, await largeFiles(git, work, await commit({ [name]: LARGE }))]).toEqual([name, undefined]);
   });
 
   it("are sent from here when git is too old to say so", async () => {
