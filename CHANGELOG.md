@@ -4,8 +4,8 @@ Each release's notes are its section here; the release workflow publishes them.
 
 ## 0.35.0
 
-A job on Instabox, Boat or Celesto starts sooner in a repository with films, pictures or data: its box gets those files from GitHub, and
-not from your machine. Upgrade each of your machines, as they need the same version.
+A job on Instabox, Boat or Celesto starts sooner in a repository on GitHub with many large files, such as films or pictures: where it can,
+its box gets those from GitHub, and not from your machine. Upgrade each of your machines, as they need the same version.
 
 - **A box gets a commit's large files from GitHub, where it can, and not from your machine.** On Instabox, Boat and Celesto, for a repository on
   GitHub whose commit has 20 MB or more of files of 100 kB or more. Your machine sends the rest: 53 MB instead of 459 MB for a project
