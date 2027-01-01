@@ -151,8 +151,8 @@ export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolea
     hasArchive: (() => Promise<boolean>) | undefined,
   ) => {
     const git = (args: readonly string[], cwd: string) => gitHere(args, cwd, signal);
-    const fails = async (args: readonly string[], cwd: string) => {
-      const said = await git(args, cwd);
+    const fails = async (args: readonly string[], cwd: string, settings: readonly string[] = []) => {
+      const said = await git([...settings, ...args], cwd);
       if (said.code !== 0)
         throw new Error(`\`git ${args[0]}\` failed: ${said.err.split("\n").at(-1) || `exit ${said.code}`}`);
     };
@@ -182,7 +182,7 @@ export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolea
       // With a bitmap of the mirror, git would send an old version as what changed in a file that is left out: the box
       // couldn't read it.
       const settings = but.length === 0 ? [] : ["-c", "pack.useBitmaps=false"];
-      await fails([...settings, "bundle", "create", "-q", join(into, "job.bundle"), ref, "--remotes", ...but], dir);
+      await fails(["bundle", "create", "-q", join(into, "job.bundle"), ref, "--remotes", ...but], dir, settings);
     } finally {
       await gitHere(["update-ref", "-d", ref], dir);
     }
