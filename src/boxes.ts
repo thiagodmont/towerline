@@ -6,6 +6,16 @@ import { LogCopy, PackCopy } from "./boxfiles.ts";
 import type { Git } from "./checkout.ts";
 import { sizeText } from "./clouds.ts";
 import { type KeyPlace, type ProviderKey, placeOfKey } from "./keys.ts";
+import {
+  ARCHIVE_LINK,
+  type Archives,
+  curlSettings,
+  LARGE_LIST,
+  LARGE_SCRIPT,
+  largeFiles,
+  largeScript,
+  WITHOUT_LARGE,
+} from "./large.ts";
 import { cutText, keptOf, LOG_CAP } from "./logs.ts";
 import {
   type Job,
@@ -100,8 +110,18 @@ export interface Commits {
    * Writes `job.bundle` into `into`: the commit (under `refs/towerline/<name>`) with its history and its repository's
    * branches as `refs/remotes/origin/*`, as a checkout with its whole history has them. False when its repository's
    * remote hasn't the commit (yet).
+   *
+   * `hasArchive` says whether the box can get the commit's large files elsewhere, and is asked only when that is worth it:
+   * the bundle is then without them, and `LARGE_LIST` beside it says which they are.
    */
-  bundle(repo: string, commit: string, name: string, into: string, signal?: AbortSignal): Promise<boolean>;
+  bundle(
+    repo: string,
+    commit: string,
+    name: string,
+    into: string,
+    signal?: AbortSignal,
+    hasArchive?: () => Promise<boolean>,
+  ): Promise<boolean>;
 }
 
 /**
@@ -128,6 +148,7 @@ export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolea
     [dir, only]: [string, boolean],
     [repo, commit, name, into]: [string, string, string, string],
     signal: AbortSignal | undefined,
+    hasArchive: (() => Promise<boolean>) | undefined,
   ) => {
     const git = (args: readonly string[], cwd: string) => gitHere(args, cwd, signal);
     const fails = async (args: readonly string[], cwd: string) => {
@@ -151,21 +172,27 @@ export function mirrorCommits(mirrors: string, gitHere: Git, exact: () => boolea
     // A commit on no branch (a pull request's) is asked for by its id; a remote may refuse that.
     if (!(await has())) await git([...fetch, commit], dir);
     if (!(await has())) return false;
+    const listed = hasArchive === undefined ? undefined : await largeFiles(git, dir, commit);
+    const large = listed !== undefined && (await hasArchive?.()) ? listed : undefined;
+    if (large !== undefined) writeFileSync(join(into, LARGE_LIST), large, { mode: 0o600 });
+    const without = large === undefined ? [] : [WITHOUT_LARGE];
     const ref = `refs/towerline/${name}`;
     await fails(["update-ref", ref, commit], dir);
     try {
-      await fails(["bundle", "create", "-q", join(into, "job.bundle"), ref, "--remotes"], dir);
+      await fails(["bundle", "create", "-q", join(into, "job.bundle"), ...without, ref, "--remotes"], dir);
     } finally {
       await gitHere(["update-ref", "-d", ref], dir);
     }
     return true;
   };
   return {
-    bundle(repo, commit, name, into, signal) {
+    bundle(repo, commit, name, into, signal, hasArchive) {
       const only = exact() && onGitHub(repo) === undefined;
       const dir = mirrorOf(repo, only);
       const after = busy.get(dir) ?? Promise.resolve();
-      const mine = after.catch(() => {}).then(() => bundle([dir, only], [repo, commit, name, into], signal));
+      const mine = after
+        .catch(() => {})
+        .then(() => bundle([dir, only], [repo, commit, name, into], signal, hasArchive));
       busy.set(dir, mine);
       void mine.finally(() => busy.get(dir) === mine && busy.delete(dir)).catch(() => {});
       return mine;
@@ -199,12 +226,14 @@ export async function commitInto(
   into: string,
   options: { pushWaitMs?: number; pushPollMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> },
   turn?: StartTurn,
+  hasArchive?: () => Promise<boolean>,
 ): Promise<void> {
   const { pushWaitMs = PUSH_WAIT_MS, pushPollMs = PUSH_POLL_MS, now = Date.now, sleep = Bun.sleep } = options;
   const background = job.background === true;
   const until = now() + (background ? pushWaitMs : 0);
   for (let tries = 0; ; tries++) {
-    if (await commits.bundle(job.repo as string, job.commit as string, `job/${job.id}`, into)) {
+    const ref = `job/${job.id}`;
+    if (await commits.bundle(job.repo as string, job.commit as string, ref, into, undefined, hasArchive)) {
       if (tries > 0) turn?.asks();
       return;
     }
@@ -281,9 +310,9 @@ echo "towerline: on ${provider}, $(uname -sm), commit $commit"
 # The whole history and every branch, as a local checkout has: a job's steps may ask git for them.
 git init -q job &&
   git -C job remote add origin "$(cat repo)" &&
-  git -C job fetch -q "$base/job.bundle" 'refs/*:refs/*' &&
+  { if [ -f ${LARGE_SCRIPT} ]; then bash ${LARGE_SCRIPT}; else git -C job fetch -q "$base/job.bundle" 'refs/*:refs/*'; fi; } &&
   git -C job for-each-ref --format='delete %(refname)' refs/towerline | git -C job update-ref --stdin &&
-  git -C job -c advice.detachedHead=false checkout -q --detach "$commit" ||
+  GIT_NO_LAZY_FETCH=1 git -C job -c advice.detachedHead=false checkout -q --detach "$commit" ||
   { echo "towerline: couldn't check out its commit"; exit 1; }
 rm -f job.bundle
 case "$(uname -m)" in
@@ -374,6 +403,8 @@ export interface BoxTargetOptions {
   key?: ProviderKey;
   boxes: Boxes;
   commits: Commits;
+  /** Where its box gets a commit's large files: without it, all of the commit is sent from here. */
+  archives?: Archives | undefined;
   /** The Towerline release a box installs: this agent's own. */
   version: string;
   /** The folder the files of jobs are kept in (`src/files.ts`): without it, none are brought from a box. */
@@ -464,6 +495,7 @@ export class BoxTarget implements Target {
   readonly #first: string | undefined;
   readonly #boxes: Boxes;
   readonly #commits: Commits;
+  readonly #archives: Archives | undefined;
   readonly #version: string;
   readonly #files: string | undefined;
   readonly #copyMs: number | undefined;
@@ -515,6 +547,7 @@ export class BoxTarget implements Target {
     key,
     boxes,
     commits,
+    archives,
     version,
     files,
     copyMs,
@@ -540,6 +573,7 @@ export class BoxTarget implements Target {
     this.#key = key;
     this.#boxes = boxes;
     this.#commits = commits;
+    this.#archives = archives;
     this.#version = version;
     this.#files = files;
     this.#copyMs = copyMs;
@@ -636,7 +670,9 @@ export class BoxTarget implements Target {
     this.#starting.add(job.id);
     try {
       const times = { pushWaitMs: this.#pushWaitMs, pushPollMs: this.#pushPollMs, now: this.#now, sleep: this.#sleep };
-      await commitInto(this.#commits, job, staged, times, turn);
+      const archive = async () => await this.#archives?.(job.repo as string, job.commit as string);
+      await commitInto(this.#commits, job, staged, times, turn, async () => (await archive()) !== undefined);
+      const isSplit = existsSync(join(staged, LARGE_LIST));
       const spec = {
         ...steps.spec,
         result: `${this.#dir}/result.json`,
@@ -645,6 +681,7 @@ export class BoxTarget implements Target {
       const files: Record<string, string> = {
         "job.sh": jobScript(this.#dir, this.name, this.#provider, this.#powerOff),
         ...(this.#first === undefined ? {} : { "first.sh": this.#first }),
+        ...(isSplit ? { [LARGE_SCRIPT]: largeScript(this.#dir) } : {}),
         "spec.json": JSON.stringify(spec),
         version: this.#version,
         commit: job.commit as string,
@@ -667,6 +704,8 @@ export class BoxTarget implements Target {
       }
       try {
         await this.#boxes.push(box, staged, this.#dir);
+        // Asked for only now: it is good for minutes, which a slow push may take.
+        if (isSplit) await this.#pushLink(box, await archive());
         // A box that lives only as long as it is kept is kept once its files are there (a large commit takes a while).
         await this.#keep(box, job.id);
         await this.#boxes.start(box, `bash ${this.#dir}/job.sh`);
@@ -680,6 +719,18 @@ export class BoxTarget implements Target {
     } finally {
       this.#starting.delete(job.id);
       rmSync(staged, { recursive: true, force: true });
+    }
+  }
+
+  /** Tells a box where its commit's large files are, in a file: a provider may keep its commands. */
+  async #pushLink(box: string, archive: string | undefined): Promise<void> {
+    if (archive === undefined) throw new Error("its repository's host gave no address of its large files");
+    const folder = mkdtempSync(join(tmpdir(), "towerline-box-"));
+    try {
+      writeFileSync(join(folder, ARCHIVE_LINK), curlSettings(archive), { mode: 0o600 });
+      await this.#boxes.push(box, folder, this.#dir);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
     }
   }
 

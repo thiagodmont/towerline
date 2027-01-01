@@ -8,6 +8,11 @@ Each release's notes are its section here; the release workflow publishes them.
   `targets: [here]`, write `local`, and `labels` when not every machine of yours can run the job. For `on: here`, write `on: local`,
   which holds on each of your machines. Until then it works as before, and `towerline run --on here` stays.
   [What to write](https://towerline.dev/docs/reference/towerline-yml#your-own-machines).
+- **A job of a repository with large files starts on Instabox, Boat and Celesto without your machine sending them.** With 20 MB or more of files of
+  100 kB or more, the box gets those from GitHub, and your machine sends the rest: 27 MB instead of 459 MB for a project with films,
+  whose jobs failed when its upload was slow. It needs nothing set up. The box still gets no login of yours: only an address of that one
+  commit's files, which GitHub gives out for five minutes. Old versions of large files aren't on the box then.
+  [How it works](https://towerline.dev/docs/targets/cloud-jobs#large-files).
 
 ## 0.34.0
 
