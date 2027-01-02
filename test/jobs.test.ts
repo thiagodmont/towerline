@@ -827,6 +827,62 @@ jobs:
     expect((await towerline(sys, "jobs")).out).toMatch(/w\/there +can't run here: the action/);
   });
 
+  it("asks for a job's own size of machine, and sends it elsewhere when the plan there doesn't have it", async () => {
+    const instabox = new FakeTarget("instabox", 4);
+    instabox.sizes = ["4x8", "8x16"];
+    agent = startAgent({ dir: home, targets: [instabox], followMs: 5 });
+    const one = (id: string) => `  ${id}:\n    runs-on: ubuntu-latest\n    steps: [{run: 'true'}]\n`;
+    workflow(`on: push\njobs:\n${["big", "only", "plain", "here"].map(one).join("")}`, "w.yml");
+    settings(`defaults: { targets: [instabox, local], on: { instabox: { size: 4x8 } } }
+jobs:
+  w/big: { on: { instabox: { size: 8x16 } } }
+  w/only: { targets: [instabox], on: { instabox: { size: 8x16 } } }
+  w/here: { targets: [local] }
+  do/lint: { run: 'true' }
+`);
+    const { sys } = machine();
+    const listed = async () => (await towerline(sys, "jobs")).out.split("\n").map((line) => line.replace(/ +/g, " "));
+    expect(await listed()).toEqual([
+      "w/big runs here · on instabox, local · size 8x16 on instabox",
+      "w/only runs elsewhere · on instabox · size 8x16 on instabox",
+      "w/plain runs here · on instabox, local · size 4x8 on instabox",
+      "w/here runs here",
+      "do/lint runs here · on instabox, local · runs `true`",
+      "",
+    ]);
+    const { jobs } = JSON.parse((await towerline(sys, "jobs", "--json")).out);
+    expect(jobs.map((job: ProjectJob) => job.sizes)).toEqual([
+      ...[{ instabox: "8x16" }, { instabox: "8x16" }, { instabox: "4x8" }, undefined, undefined],
+    ]);
+    const passed = { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } } as const;
+    const big = towerline(sys, "run", "--job", "w/big");
+    await until(() => instabox.started.length === 1);
+    expect(instabox.started[0]?.steps?.sizes).toEqual({ instabox: "8x16" });
+    instabox.end(instabox.started[0]?.id as string, passed);
+    expect((await big).code).toBe(0);
+
+    instabox.sizes = ["4x8", "2x4"];
+    const why = "on `instabox` (its plan has no box of 8 processors, 16 GB: it has 4x8, 2x4)";
+    expect((await listed()).slice(0, 3)).toEqual([
+      `w/big runs here · on instabox, local · size 8x16 on instabox · not ${why}`,
+      `w/only can't run here: it can't run ${why} · on instabox · size 8x16 on instabox`,
+      "w/plain runs here · on instabox, local · size 4x8 on instabox",
+    ]);
+    expect(await towerline(sys, "run", "--job", "w/only")).toMatchObject({
+      code: 2,
+      err: `towerline run: w/only can't run ${why}\n`,
+    });
+    const moved = await towerline(sys, "run", "--job", "w/big");
+    expect(moved).toMatchObject({
+      code: 0,
+      err: expect.stringContaining(`w/big can't run ${why}: it goes to local`),
+    });
+    expect(agent.queue.list().map((j) => [j.name, j.target])).toEqual([
+      ["w/big", "instabox"],
+      ["w/big", "local"],
+    ]);
+  });
+
   it("runs a one-command job through the queue, with its env and TOWERLINE=1", async () => {
     agent = startAgent({ dir: home });
     workflow(MORE, "more.yml");

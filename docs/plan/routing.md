@@ -48,12 +48,13 @@ targets: # per cloud target, the project's (› What a project may say of a targ
   every job not given its own runs on, `local` when it says none, or one a job lists: a block for any other target is
   an error, not a typo that silently applies nowhere; but for `local`, as `--on here` sends any job here, and for
   `github` with `outside: true`), says what applies on one only: `env`, `skip` and `locks` there add to the top level's (its
-  `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env`, `sudo` and `locks`. The settings are
+  `env` over it), and its `sudo` replaces it. `defaults:` may say `on:` too, with `env`, `sudo`, `locks` and `size`. The settings are
   resolved on the target the job runs on, as its steps start (`towerline steps`, told by `TOWERLINE_TARGET`: a run
   sets it to the target that gave it its slot, never one it inherited, and GitHub's dispatcher to `github`), and its steps see `TOWERLINE_TARGET` beside `TOWERLINE=1`, so a workflow can tell this machine
   from GitHub's (`if: env.TOWERLINE_TARGET == 'local'`). `sudo` is allowed by default on the cloud targets
   (each gives a job a fresh machine, thrown away after it) and refused by default here and on the user's other machines. `targets` and `weight` say where
-  a job is queued, before its target is known: they stay at the top level. `locks` may go under `on:` too (› Locks).
+  a job is queued, before its target is known: they stay at the top level. `locks` may go under `on:` too (› Locks), and `size`, for a cloud whose machines have one to choose, only there
+  (`docs/plan/targets.md` › A cloud's settings): both are the queue's to know, before the job starts.
 - **A job goes to those of its targets that can run it** (TOW-93). What keeps a workflow's job from running (a secret, an
   action Towerline doesn't know, services) is read with its settings for each of its targets, since `on:` may leave the
   step out on some only. A target that can't run it is passed over, and the run says why; with none that can, the run

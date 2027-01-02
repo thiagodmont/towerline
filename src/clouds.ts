@@ -80,6 +80,12 @@ export const CHECK_MS = 5000;
 /** A machine's size as it is written: its processors, and its memory in GB (`4x8`). */
 export const SIZE = /^([1-9][0-9]{0,2})x([1-9][0-9]{0,3})$/;
 
+/** Why a plan has no machine of a size, given those it has; nothing when it has it, or they aren't known. */
+export function noSuchSize(size: string, sizes: readonly string[] | undefined): string | undefined {
+  if (sizes === undefined || sizes.includes(size)) return undefined;
+  return `its plan has no box of ${sizeText(size)}: it has ${sizes.join(", ")}`;
+}
+
 /** A size in words: "4 processors, 8 GB". */
 export function sizeText(size: string): string {
   const [, processors, gb] = SIZE.exec(size) ?? [];

@@ -17,6 +17,7 @@
     "why": null,
     "locks": ["port:8787"],
     "locksOn": {},
+    "sizes": {},
     "labels": [],
     "onMachine": null,
     "waitsFor": null,

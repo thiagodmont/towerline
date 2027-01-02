@@ -1,3 +1,4 @@
+import { SIZE } from "./clouds.ts";
 import { type PullRequest, repoUrl } from "./codehost.ts";
 import type { Given } from "./coming.ts";
 import type { Unopened } from "./folders.ts";
@@ -250,7 +251,7 @@ export function parseRequest(body: unknown): JobRequest | string {
   const badLabels = b.labels === undefined ? undefined : labelsProblem(b.labels);
   if (badLabels !== undefined) return badLabels;
   if (b.steps !== undefined && !isSteps(b.steps)) {
-    return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
+    return "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?, sizes?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, an object with an `image`, and sizes (`8x16`) by target";
   }
   if (b.pushedBy !== undefined && !isText(b.pushedBy)) return "`pushedBy` is a machine's id";
   if (b.run !== undefined && !isText(b.run)) return "`run` is the id of the run it is of";
@@ -368,6 +369,7 @@ function isSteps(value: unknown): value is Steps {
   }
   if (value.command !== undefined && value.command !== true) return false;
   if (value.container !== undefined && !isContainer(value.container)) return false;
+  if (value.sizes !== undefined && !(isObject(value.sizes) && Object.values(value.sizes).every(isSize))) return false;
   // A command's recipe is said to be one: a provider's machines run none.
   if ("command" in value.spec !== (value.command === true)) return false;
   const { tools } = value;
@@ -377,6 +379,8 @@ function isSteps(value: unknown): value is Steps {
     Object.values(tools).every((t) => isObject(t) && Object.values(t).every((v) => typeof v === "string"))
   );
 }
+
+const isSize = (value: unknown) => typeof value === "string" && SIZE.test(value);
 
 function isStrings(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === "string");

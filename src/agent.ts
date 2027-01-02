@@ -24,7 +24,7 @@ import { sentKeys } from "./cloudflare/made.ts";
 import { OnPage, type OnPageOptions } from "./cloudflare/onpage.ts";
 import { removeKilled } from "./cloudflare/setup.ts";
 import { removeLeft } from "./cloudflare/wrangler.ts";
-import { CHECK_MS, type CloudChange, type CloudSettings, sizeText, TARGETS_VAR } from "./clouds.ts";
+import { CHECK_MS, type CloudChange, type CloudSettings, noSuchSize, TARGETS_VAR } from "./clouds.ts";
 import { type CodeHost, hostOf as codeHostOf, PullRequests } from "./codehost.ts";
 import { Coming, parseRunNow, parseRunToCome, type RunToCome } from "./coming.ts";
 import { BadChange, type Config, changeConfig, changeStatus, readConfig, Stranded } from "./config.ts";
@@ -880,8 +880,8 @@ export function startAgent({
     const refuseSizes = (asked: unknown) => {
       for (const [name, size] of Object.entries(Object(Object(asked).size) as Record<string, unknown>)) {
         const { sizes } = queue.targets().find((target) => target.name === name) ?? {};
-        if (size === null || sizes === undefined || sizes.includes(String(size))) continue;
-        throw new BadChange(`its plan has no box of ${sizeText(String(size))}: it has ${sizes.join(", ")}`);
+        const why = size === null ? undefined : noSuchSize(String(size), sizes);
+        if (why !== undefined) throw new BadChange(why);
       }
     };
     // A change to config.json, made here while the agent runs: it counts at once, but for the variables that keys are in.

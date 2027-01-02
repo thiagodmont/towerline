@@ -742,6 +742,8 @@ export type StatusJob = Omit<
   locks: string[];
   /** What it needs alone on one target only, by target. */
   locksOn: Record<string, string[]>;
+  /** The size of the machine it asks for, by target (`on:` in towerline.yml). */
+  sizes: Record<string, string>;
   /** What the user's machine that runs it must have, all of them. */
   labels: string[];
   /** The one machine of the user's that it is for, by name; nothing for any that can run it. */
@@ -808,6 +810,7 @@ export function statusView(job: Job, wait?: LockWait, estimate: StatusEstimate =
       why: job.why ?? null,
       locks: [...(job.locks ?? [])],
       locksOn: locksByTarget(job.locksOn ?? {}),
+      sizes: { ...job.steps?.sizes },
       labels: [...(job.labels ?? [])],
       onMachine: job.onMachine ?? null,
       waitsFor: waitsFor(wait),
@@ -884,6 +887,8 @@ export function statusText(
   if (job.weight !== 1) rows.push(["weight", String(job.weight)]);
   const locks = locksText(job);
   if (locks !== "") rows.push(["locks", printable(locks)]);
+  const sizes = Object.entries(job.steps?.sizes ?? {}).map(([name, size]) => `${size} on ${name}`);
+  if (sizes.length > 0) rows.push(["size", printable(sizes.join(", "))]);
   if (job.labels !== undefined) rows.push(["labels", job.labels.join(", ")]);
   if (job.onMachine !== undefined) rows.push(["for", `${printable(job.onMachine)} alone`]);
   rows.push(["queued", ago(job.createdAt)]);

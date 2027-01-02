@@ -229,6 +229,9 @@ describe("ls", () => {
     });
     expect(lsText(view, lsAt)).toContain(", for the lock web:db on local, held by web › e2e\n");
     expect(statusText(waits, lsAt)).toContain("\nlocks      port:8787, gpu on machine, web:db on local and machine\n");
+    const sized = { ...waits, steps: { spec: {}, runsOn: [], sizes: { instabox: "8x16" } } };
+    expect(statusText(sized, lsAt)).toContain("\nsize       8x16 on instabox\n");
+    expect([statusView(sized).job.sizes, statusView(waits).job.sizes]).toEqual([{ instabox: "8x16" }, {}]);
     expect(statusView(waits).job.locksOn).toEqual(locksOn);
     // A target that can't run jobs now keeps no one waiting for its locks.
     const cloud = { ...waits, id: "c", targets: ["github", "local"], locks: [], locksOn: { github: ["quota"] } };

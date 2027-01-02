@@ -20,6 +20,7 @@ import { cutText, keptOf, LOG_CAP } from "./logs.ts";
 import {
   type Job,
   type JobRequest,
+  NotNow,
   type Packed,
   type Remote,
   StartCanceled,
@@ -50,6 +51,9 @@ const STOPPED = ["stopped", "stopping", "suspended", "paused"];
 
 /** No such box: deleted, or never made. */
 export class NoBox extends Error {}
+
+/** No box was made, as the provider's plan has none of the size asked for. */
+export class NoSize extends StartRefused {}
 
 /** How long a provider says to wait before the next start, in ms, from the seconds it gives; or nothing. */
 export const waitOf = (seconds: unknown): number | undefined =>
@@ -514,6 +518,8 @@ export class BoxTarget implements Target {
   readonly #size: () => string | undefined;
   /** Its plan, once a check has heard it. */
   #plan: Plan | undefined;
+  /** The sizes that its provider refused since, for a job that asked for one of its own. */
+  readonly #lacks = new Set<string>();
   readonly #deleteAfter: string;
   readonly #keepEveryMs: number;
   readonly #pushWaitMs: number;
@@ -621,6 +627,7 @@ export class BoxTarget implements Target {
     this.#answered = nth;
     this.#why = why;
     this.#plan = plan;
+    this.#lacks.clear();
   }
 
   /** Where its provider's key is now, when it can have one. */
@@ -659,7 +666,17 @@ export class BoxTarget implements Target {
   }
 
   refuses(job: JobRequest): string | undefined {
-    return notACommit(job, this.#provider);
+    const size = this.#sizeFor(job);
+    // Not by what its plan is known to have: a run looks at that before it queues a job, and one that waits would wait on.
+    return (
+      notACommit(job, this.#provider) ??
+      (size !== undefined && this.#lacks.has(size) ? `its plan has no box of ${sizeText(size)}` : undefined)
+    );
+  }
+
+  /** The size of box that a job asks for itself: over the one its user chose. */
+  #sizeFor(job: Pick<JobRequest, "steps">): string | undefined {
+    return job.steps?.sizes?.[this.name];
   }
 
   fits(): boolean {
@@ -698,7 +715,8 @@ export class BoxTarget implements Target {
       let box: string;
       if (this.#stopped) throw new Error("the agent is stopping");
       try {
-        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, this.size, this.#plan);
+        const size = this.#sizeFor(job) ?? this.size;
+        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, size, this.#plan);
       } catch (error) {
         // It may have made one all the same (an answer lost): none is left behind.
         const swept = await this.#sweep(job.id).then(
@@ -707,7 +725,11 @@ export class BoxTarget implements Target {
         );
         // Refused, and yet it can't be seen that there is none: not surely.
         if (error instanceof StartRefused && !swept) throw new Error(error.message);
-        throw error;
+        const own = this.#sizeFor(job);
+        if (!(error instanceof NoSize) || own === undefined) throw error;
+        // It is the job that asked for this size: it goes to its next target, and those that don't still start here.
+        this.#lacks.add(own);
+        throw job.targets.length > 1 ? new NotNow(error.message) : new Error(error.message);
       }
       try {
         await this.#boxes.push(box, staged, this.#dir);

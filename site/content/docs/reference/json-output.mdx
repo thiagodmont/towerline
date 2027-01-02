@@ -310,13 +310,14 @@ One job, under `job`.
 | `job.replacedBy` | string or `null` | The newer job that replaced it (`--replace`). |
 | `job.why` | string or `null` | Why it never ran, when its target couldn't start it, or no machine of yours has its labels. Since 0.30.0. |
 | `job.locks`, `waitsFor` | | Its locks, and the lock it waits for. |
+| `job.sizes` | object | The size of the machine it asks for, by target (`{"instabox": "8x16"}`); empty when it asks for none. Since 0.36.0. |
 | `job.onMachine` | string or `null` | The one machine of yours that it is for, by name; `null` for any that can run it. Since 0.34.0. |
 | `job.labels`, `away` | string[] | What the machine of yours that runs it must have, and the machines it waits for while none of them takes a job. Since 0.32.0. |
 | `job.paused` | string[] | Those of `away` that you paused. Since 0.33.0. |
 | `job.exitCode` | number or `null` | Its exit code, once it ended. |
 | `job.cpuP95`, `cpuAvg`, `peakRss`, `waitLoad` | number or `null` | What its run measured. |
 | `job.log` | string or `null` | Its log's path or URL. |
-| `router` | string | The router that has the job, when it was pushed there from this machine; absent otherwise. What the router doesn't tell is left empty then: `command`, `locks`, `locksOn`, `labels` and `away` are empty, and `waitsFor`, `startsAt` and what its run measured are `null`. `log` is `null` when the router keeps it (`towerline logs` shows it). Since 0.30.0. |
+| `router` | string | The router that has the job, when it was pushed there from this machine; absent otherwise. What the router doesn't tell is left empty then: `command`, `locks`, `locksOn`, `sizes`, `labels` and `away` are empty, and `waitsFor`, `startsAt` and what its run measured are `null`. `log` is `null` when the router keeps it (`towerline logs` shows it). Since 0.30.0. |
 
 ```json title="docs/samples/status.json"
 {
@@ -338,6 +339,7 @@ One job, under `job`.
     "why": null,
     "locks": ["port:8787"],
     "locksOn": {},
+    "sizes": {},
     "labels": [],
     "onMachine": null,
     "waitsFor": null,
@@ -426,6 +428,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
       "why": null,
       "locks": [],
       "locksOn": {},
+      "sizes": {},
       "labels": [],
       "onMachine": null,
       "waitsFor": null,
@@ -465,6 +468,7 @@ How the jobs of a commit ended: one object, once they all did, or once `towerlin
       "why": null,
       "locks": [],
       "locksOn": {},
+      "sizes": {},
       "labels": [],
       "onMachine": null,
       "waitsFor": null,
@@ -930,6 +934,7 @@ The project's jobs, as `towerline jobs` lists them. This sample is Towerline's o
 | `jobs[].blockers` | string[] | Why it can't run here; empty when it can. |
 | `jobs[].notes` | string[] | What it does here that GitHub wouldn't. |
 | `jobs[].targets`, `weight`, `locks`, `locksOn` | | Its settings from towerline.yml. `locksOn`, only when it has some: its locks for one target only, by target, where `local` is this machine and `machine` your others (since 0.26.0). |
+| `jobs[].sizes` | object | The size of the machine it asks for, by target (`{"instabox": "8x16"}`), only when it asks for one. Since 0.36.0. |
 | `jobs[].labels` | string[] | What the machine of yours that runs it must have, the defaults' among them. Since 0.32.0. |
 | `jobs[].run` | string | A one-command job's command. |
 | `jobs[].runsOn` | string[] | What a one-command job may run on (`runs-on`), when it says. Since 0.20.0. |
