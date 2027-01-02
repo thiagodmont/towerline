@@ -15,8 +15,9 @@ jobs:
   # The dashboard's own code, in Chrome: GitHub's machines have it, and of the user's, one labelled so
   # (`towerline machines label <name> chrome`).
   checks/dashboard: { targets: [github, local], labels: [chrome] }
-  # The website (site/, towerline.dev): its typecheck, lint and static build.
-  site/check: { targets: [github, local] }
+  # The website (site/, towerline.dev): its typecheck, lint and static build. Of the user's machines, only on the one that
+  # publishes it too: an Android phone, where Linux is emulated, often lacks some of its packages' files, another each time.
+  site/check: { targets: [github, local], labels: [cloudflare] }
   # `pnpm check` on Linux. GitHub's machines only: on a Mac it would pass without having run on Linux.
   ci/check: { targets: [github] }
   # Publishes the website to Cloudflare (site/scripts/deploy.sh): its own checks and build first, then wrangler, with
