@@ -2,7 +2,10 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
-## Unreleased
+## 0.36.0
+
+A slow job can have a bigger box on Instabox, and the others stay on the standard one. Upgrade each of your machines, as they need the same
+version.
 
 - **A job can have a box size of its own.** `on: { instabox: { size: 8x16 } }` in `towerline.yml` gives one slow job a bigger box and leaves the
   others as they are; under `defaults:`, it is for all of the project's jobs. It goes over the size set on your machine. When your plan
