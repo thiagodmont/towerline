@@ -134,6 +134,28 @@ An Instabox box has 4 processors and 8 GB. Your plan may have others: `towerline
 
 Both count at once, and are in the cloud's **Edit** panel on the dashboard too.
 
+### A size for one job
+
+Since 0.36.0. Give a slow job a bigger box, and leave the others as they are, in the project's settings:
+
+```yaml title=".towerline/towerline.yml"
+jobs:
+  ci/browser-tests:
+    targets: [instabox, local]
+    on:
+      instabox: { size: 8x16 } # this job's boxes: 8 processors, 16 GB
+```
+
+A job's size goes over the machine's `size.instabox`. Under `defaults: on:`, it is for all of the project's jobs that don't say their own. `towerline jobs` lists it.
+
+When your plan doesn't have the size, the job goes to its next target, and the run says so. With no other target, the run is refused, with the sizes your plan has:
+
+```text
+ci/browser-tests can't run on `instabox` (its plan has no box of 8 processors, 16 GB: it has 4x8)
+```
+
+A Towerline older than 0.36.0 refuses a file that says `size`: upgrade each of your machines first.
+
 ## What a job's steps see
 
 A workflow job's steps see `TOWERLINE=1` and `TOWERLINE_TARGET`, the target that runs them: `local`, `machine`, `github`, `instabox`, `boat` or `celesto` ([Environment](/docs/reference/environment) lists every variable). It is `local` on this machine only: on another of yours it is `machine`. Use it to tell this machine from any other in a workflow:

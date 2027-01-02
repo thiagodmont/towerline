@@ -15,6 +15,7 @@ import {
   roomNotes,
   routingProblems,
   runsForOutside,
+  sizesOn,
   skipped,
   TARGET_NAMES,
   targetsHere,
@@ -331,6 +332,31 @@ describe("a project's routing", () => {
     // Whatever target it is resolved for: it is queued before that is known.
     expect(jobRouting(r, "ci/a", "github").locksOn).toEqual(jobRouting(r, "ci/a").locksOn);
     expect(jobRouting(r, "ci/b").locksOn).toEqual({ local: ["port:1"], machine: ["port:1"] });
+  });
+
+  it("gives a job the size of machine it asks for on a cloud: its own over the defaults'", () => {
+    const r = routing(
+      { targets: ["instabox", "local"], on: { instabox: { size: "4x8" } } },
+      { "ci/a": { on: { instabox: { size: "8x16" } } }, "ci/b": { on: { instabox: { env: { A: 1 } } } } },
+    );
+    expect(jobRouting(r, "ci/a").sizes).toEqual({ instabox: "8x16" });
+    expect(jobRouting(r, "ci/b").sizes).toEqual({ instabox: "4x8" });
+    expect(jobRouting(routing({}, {}), "ci/a")).not.toHaveProperty("sizes");
+    // None is asked of a target that it doesn't run on.
+    expect([sizesOn(jobRouting(r, "ci/a"), ["local"]), sizesOn({}, ["instabox"])]).toEqual([{}, {}]);
+    const on = (its: object) => parseRouting({ targets: ["instabox", "github", "local"] }, { "ci/a": its });
+    for (const size of ["8", "8x", "0x4", "8x16GB", 8, null]) {
+      expect(on({ on: { instabox: { size } } })).toBe(
+        "`jobs: ci/a: on: instabox: size` is a number of processors and of GB of memory, such as `8x16`",
+      );
+    }
+    for (const name of ["github", "local"]) {
+      expect(on({ on: { [name]: { size: "8x16" } } })).toBe(
+        `\`jobs: ci/a: on: ${name}: size\`: only these have a size to choose: instabox`,
+      );
+    }
+    // Of one target alone: each cloud has sizes of its own.
+    expect(on({ size: "8x16" })).toStartWith("`jobs: ci/a: size`: unknown key");
   });
 
   it("takes any variable's name, `__proto__` too", () => {

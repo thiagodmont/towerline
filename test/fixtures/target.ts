@@ -34,6 +34,8 @@ export class FakeTarget implements Target {
   saysWhere = true;
   /** Why it can't run jobs now, when it can't. */
   away: string | undefined;
+  /** The sizes its plan has, when it says. */
+  sizes?: readonly string[];
   /** Whether its provider takes a job before it has a machine for it (`machine`, `refuse`). */
   waits = false;
   /** The variable its provider's key comes from, and whether it is set. */

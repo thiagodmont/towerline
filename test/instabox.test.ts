@@ -23,6 +23,7 @@ import {
   JOB_TAG,
   mirrorCommits,
   NoBox,
+  NoSize,
   type Plan,
   statusScript,
 } from "../src/boxes.ts";
@@ -38,7 +39,7 @@ import {
   STATUS_SCRIPT,
 } from "../src/instabox.ts";
 import { ARCHIVE_LINK, curlSettings, LARGE, LARGE_LIST, LARGE_SCRIPT, largeScript, WORTH } from "../src/large.ts";
-import { type Job, type JobRequest, StartCanceled, StartRefused, type Status } from "../src/model.ts";
+import { type Job, type JobRequest, StartCanceled, StartRefused, type Status, type Steps } from "../src/model.ts";
 import { madeFor } from "../src/run.ts";
 import { realSystem } from "../src/system.ts";
 import { until } from "./until.ts";
@@ -222,6 +223,7 @@ describe("the instabox CLI", () => {
     expect(await refusal(5, { code: "credit_exhausted" })).toEqual([why, false, undefined]);
     expect(await refusal(5, { code: "spend_limit_reached" })).toEqual([why, false, undefined]);
     expect(await refusal(5, { code: "spec_not_allowed" })).toEqual([why, false, undefined]);
+    expect(await failing(5, { error: { message: "no", code: "spec_not_allowed" } })).toBeInstanceOf(NoSize);
     // It may have made one: an answer that was lost, or that says nothing of it, whatever the exit code.
     expect(await refusal(75, { code: "internal", retryable: true })).toBe(why);
     expect(await refusal(75, { code: "host_unavailable", retryable: true })).toBe(why);
@@ -719,6 +721,53 @@ describe("the Instabox target", () => {
     );
     size = undefined;
     expect(instabox.unavailable()).toBeUndefined();
+  });
+
+  it("makes a box of the size a job asks for itself, over its user's, while its plan has it", async () => {
+    const fake = fakeBoxes();
+    let sizes: string[] | undefined;
+    const create = fake.api.create;
+    const instabox = new InstaboxTarget({
+      boxes: { ...fake.api, plan: async () => ({ boxes: 1, ...(sizes === undefined ? {} : { sizes }) }) },
+      commits: { bundle: async () => true },
+      version: "1",
+      size: () => "2x4",
+    });
+    const asks = (id: string, size: string) => {
+      const plain = job({ id });
+      return { ...plain, steps: { ...(plain.steps as Steps), sizes: { boat: "1x2", instabox: size } } };
+    };
+    await instabox.check();
+    await instabox.start(asks("j1", "8x16"));
+    await instabox.start(job({ id: "j2" }));
+    expect(fake.asked.filter((what) => what.startsWith("create")).map((what) => what.split(" ").slice(2))).toEqual([
+      ["j1", "8x16"],
+      ["j2", "2x4"],
+    ]);
+    // Its plan isn't known to lack it: the job may go there.
+    expect(instabox.refuses(asks("j3", "8x16"))).toBeUndefined();
+    sizes = ["4x8", "2x4"];
+    await instabox.check();
+    const why = "its plan has no box of 8 processors, 16 GB: it has 4x8, 2x4";
+    expect([instabox.refuses(asks("j3", "8x16")), instabox.refuses(asks("j4", "4x8"))]).toEqual([why, undefined]);
+    // The others go on there.
+    expect([instabox.refuses(job({ id: "j5" })), instabox.unavailable()]).toEqual([undefined, undefined]);
+    // Refused for its size as it starts, the plan changed since: it fails alone, and the target takes other jobs. For
+    // the size that its user chose, no job could start there.
+    fake.api.create = async () => {
+      throw new NoSize("no such size", { ends: false });
+    };
+    const late = new InstaboxTarget({
+      ...{ boxes: fake.api, commits: { bundle: async () => true }, version: "1", size: () => "2x4" },
+    });
+    const failed = async (one: Job) => (await late.start(one).catch((error: unknown) => error)) as Error;
+    const [own, user] = [await failed(asks("j6", "8x16")), await failed(job({ id: "j7" }))];
+    expect([own.message, own instanceof StartRefused, user instanceof StartRefused]).toEqual([
+      "no such size",
+      false,
+      true,
+    ]);
+    fake.api.create = create;
   });
 
   it("believes the check that began last, as its key may have changed since the others did", async () => {

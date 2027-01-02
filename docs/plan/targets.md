@@ -189,7 +189,11 @@ machine's, in `config.json`. Until 0.33.0 the agent read the first as it started
 - **A standby goes by the same**: its router says which are on with each beat, and how it limits them, as such a limit is often there
   to spend less. A standby leaves out what its own version can't go by. In the minutes when both still have jobs running, each
   counts its own. Its key may be of an account that hasn't the size: that cloud takes none of its jobs then, and says so.
-- **Not chosen: a size per job.** A project's `runs-on` says a system, and the same file has to run on every target.
+- **A job may say its own** (TOW-133), for that one target (`on: { instabox: { size: 8x16 } }`), as the same file has to run on
+  every target: over this machine's, which is for the jobs that don't say. It goes with the job's recipe (`Steps.sizes`), as it is
+  needed before there is a box to read the settings on. A size that the plan doesn't have keeps that job alone from the cloud, as a
+  step it can't run there does (`docs/plan/routing.md` › Routing): it goes to its next target. When the provider refuses it
+  only as the box is asked for (the plan changed since), that job fails, and the cloud isn't shut for the others, as it is by any other refusal.
 
 ### What a user is told
 

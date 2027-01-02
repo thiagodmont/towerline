@@ -154,6 +154,8 @@ export interface Steps {
   command?: true;
   /** The container it runs in on the user's machines, when it asks for one: never without it there. */
   container?: Container;
+  /** The size of the machine it asks for, by target (`on: { instabox: { size: 8x16 } }`): over the one its user chose. */
+  sizes?: Record<string, string>;
 }
 
 /** A job's run at the provider of a target that runs it itself: its id there, and its page when it has one. */

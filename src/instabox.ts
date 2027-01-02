@@ -9,6 +9,7 @@ import {
   jobScript,
   mirrorCommits,
   NoBox,
+  NoSize,
   statusScript,
   waitOf,
 } from "./boxes.ts";
@@ -77,7 +78,6 @@ const REFUSED: Readonly<Record<string, boolean>> = {
   quota_exceeded: true,
   credit_exhausted: false,
   spend_limit_reached: false,
-  // Its plan had the size when it was last looked at.
   spec_not_allowed: false,
 };
 
@@ -118,6 +118,8 @@ export function instaboxCli(given: Exec, key: ProviderKey = providerKey(KEY_VARS
     if (typeof error?.code !== "string" || !Object.hasOwn(REFUSED, error.code)) return undefined;
     // `no_capacity` that isn't `retryable` is an account no host is for: it stays so.
     const ends = REFUSED[error.code] === true && !(error.code === "no_capacity" && error.retryable === false);
+    // Its plan had the size when it was last looked at.
+    if (error.code === "spec_not_allowed") return new NoSize(failure("create", said).message, { ends });
     return new StartRefused(failure("create", said).message, { afterMs: waitOf(error.retryAfterSeconds), ends });
   };
   return {

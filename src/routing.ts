@@ -5,6 +5,7 @@
  * machine.
  */
 
+import { noSuchSize, SIZE } from "./clouds.ts";
 import type { KeyPlace } from "./keys.ts";
 import { type HasLabels, labelList, labelsProblem, MOST_LABELS } from "./labels.ts";
 import { badLock, type Job, lockList, locksByTarget, MAX_LOCKS } from "./model.ts";
@@ -41,6 +42,8 @@ export interface JobSettings {
   outside?: boolean;
   /** What applies on one target only, by its name (`on: { local: { skip: [...] } }`): over what applies on all. */
   on?: Record<string, TargetSettings>;
+  /** The size of its machine (`SIZE`): under `on:` alone, for a cloud whose machines have one to choose (`SIZED`). */
+  size?: string;
   /** The container of its own it runs in on the user's machines. Without it, it runs in none. */
   container?: Container;
 }
@@ -78,11 +81,11 @@ export function isImage(value: unknown): value is string {
 export const CONTAINER_VAR = "TOWERLINE_CONTAINER";
 
 /** What the settings may say of a job on one target: its env, skipped steps and locks add, its `sudo` replaces. */
-export type TargetSettings = Pick<JobSettings, "env" | "skip" | "sudo" | "locks">;
+export type TargetSettings = Pick<JobSettings, "env" | "skip" | "sudo" | "locks" | "size">;
 
 /** A project's routing: its defaults, each job's own, and its named sets of jobs. */
 export interface Routing {
-  defaults: Omit<JobSettings, "skip" | "run" | "runsOn" | "container">;
+  defaults: Omit<JobSettings, "skip" | "run" | "runsOn" | "container" | "size">;
   jobs: Record<string, JobSettings>;
   /** Jobs run together by name (`towerline run --set pre-push`), in order. */
   sets: Record<string, string[]>;
@@ -112,6 +115,8 @@ export interface JobRouting {
   locks: string[];
   /** Those it needs on one of the queue's targets only (`on:`), by target, beside `locks`: none when it has none. */
   locksOn?: Record<string, string[]>;
+  /** The size of the machine it asks for, by target: its own over the defaults'. None when it asks for none. */
+  sizes?: Record<string, string>;
   /** The defaults' and its own, each once: all of them, on the one machine of the user's that runs it. */
   labels: string[];
   /** It has some of its own, which say what a command needs: it may leave this machine. The defaults' don't. */
@@ -459,6 +464,10 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       const container = readContainer(at, value);
       if (typeof container === "string") return container;
       job.container = container;
+    } else if (key === "size") {
+      if (typeof value !== "string" || !SIZE.test(value))
+        return `${at} is a number of processors and of GB of memory, such as \`8x16\``;
+      job.size = value;
     } else if (key === "sudo" || key === OUTSIDE) {
       if (typeof value !== "boolean") return `${at} is true or false`;
       job[key] = value;
@@ -468,7 +477,10 @@ function readJob(where: string, given: unknown, keys: readonly string[]): JobSet
       if (!isMapping(value)) return `${at} maps a target's name (\`local\`, \`github\`) to what applies there only`;
       const on: [string, TargetSettings][] = [];
       for (const [target, given] of Object.entries(value)) {
-        const read = readJob(`${where}: on: ${target}`, given, onKeys);
+        const isSized = SIZED.includes(target);
+        if (!isSized && isMapping(given) && Object.hasOwn(given, "size"))
+          return `\`${where}: on: ${target}: size\`: only these have a size to choose: ${SIZED.join(", ")}`;
+        const read = readJob(`${where}: on: ${target}`, given, isSized ? [...onKeys, "size"] : onKeys);
         if (typeof read === "string") return read;
         on.push([target, read]);
       }
@@ -577,6 +589,12 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
       ]),
     ),
   );
+  const sizes = Object.fromEntries(
+    SIZED.flatMap((name) => {
+      const size = own.on?.[name]?.size ?? defaults.on?.[name]?.size;
+      return size === undefined ? [] : [[name, size]];
+    }),
+  );
   return {
     target,
     targets: own.targets ?? defaults.targets ?? [LOCAL],
@@ -586,6 +604,7 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
     sudo: ownThere.sudo ?? own.sudo ?? defaultsThere.sudo ?? defaults.sudo ?? (target !== LOCAL && target !== MACHINE),
     locks,
     ...(Object.keys(locksOn).length === 0 ? {} : { locksOn }),
+    ...(Object.keys(sizes).length === 0 ? {} : { sizes }),
     labels: labelList([...(defaults.labels ?? []), ...(own.labels ?? [])]),
     ...((own.labels ?? []).length === 0 ? {} : { ownLabels: true as const }),
     ...(outside === undefined || own.run !== undefined ? {} : { outside }),
@@ -635,6 +654,21 @@ export function fullText({ why, again, repo }: { why: string; again: number; rep
   const s = Math.max(1, Math.round((again - now) / 1000));
   const when = again <= now ? "now" : `in ${s < 90 ? `${s} s` : `${Math.round(s / 60)} min`}`;
   return `takes no job${repo === undefined ? "" : ` of ${repo}`} now: ${why}; asked again ${when}`;
+}
+
+/** Of the sizes a job asks for, those on these targets: none is asked of one it doesn't run on. */
+export function sizesOn({ sizes = {} }: Pick<JobRouting, "sizes">, targets: readonly string[]): Record<string, string> {
+  return Object.fromEntries(Object.entries(sizes).filter(([name]) => targets.includes(name)));
+}
+
+/** Why a job can't run on a cloud: it asks for a size that its plan doesn't have, as far as the agent says those. */
+export function sizeMissing(
+  { sizes }: Pick<JobRouting, "sizes">,
+  target: string,
+  known: readonly KnownTarget[] | undefined,
+): string | undefined {
+  const size = sizes?.[target];
+  return size === undefined ? undefined : noSuchSize(size, known?.find((k) => k.name === target)?.sizes);
 }
 
 /**

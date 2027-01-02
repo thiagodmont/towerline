@@ -127,8 +127,8 @@ describe("the API's bodies", () => {
     const { tools: _, ...bare } = steps;
     expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: bare })).toMatchObject({ steps: bare });
     const wrongSteps =
-      "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, and an object with an `image`";
-    const withDispatcher = { ...bare, pushed: true, dispatcher: "ci.yml" };
+      "`steps` is `{spec, runsOn, tools?, pushed?, dispatcher?, container?, sizes?}`: an object, a list of strings, objects of strings by tool, true or false, a workflow file's name, an object with an `image`, and sizes (`8x16`) by target";
+    const withDispatcher = { ...bare, pushed: true, dispatcher: "ci.yml", sizes: { instabox: "8x16" } };
     expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: withDispatcher })).toMatchObject({
       steps: withDispatcher,
     });
@@ -142,6 +142,9 @@ describe("the API's bodies", () => {
       { ...steps, pushed: "yes" },
       { ...steps, dispatcher: "../ci.yml" },
       { ...steps, dispatcher: 1 },
+      { ...steps, sizes: "8x16" },
+      { ...steps, sizes: { instabox: "big" } },
+      { ...steps, sizes: { instabox: 8 } },
     ]) {
       expect(parseRequest({ project: "p", name: "n", command: ["a"], steps: wrong })).toBe(wrongSteps);
     }

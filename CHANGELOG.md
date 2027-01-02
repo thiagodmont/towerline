@@ -2,6 +2,14 @@
 
 Each release's notes are its section here; the release workflow publishes them.
 
+## Unreleased
+
+- **A job can have a box size of its own.** `on: { instabox: { size: 8x16 } }` in `towerline.yml` gives one slow job a bigger box and leaves the
+  others as they are; under `defaults:`, it is for all of the project's jobs. It goes over the size set on your machine. When your plan
+  doesn't have the size, the job goes to its next target, and the run says why. `towerline jobs` and `towerline status` say it. Upgrade each of
+  your machines before you use it: an older Towerline refuses a file that has it.
+  [A size for one job](https://towerline.dev/docs/targets#a-size-for-one-job).
+
 ## 0.35.0
 
 A job on Instabox, Boat or Celesto starts sooner in a repository on GitHub with many large files, such as films or pictures: where it can,

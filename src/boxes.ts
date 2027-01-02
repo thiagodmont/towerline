@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LogCopy, PackCopy } from "./boxfiles.ts";
 import type { Git } from "./checkout.ts";
-import { sizeText } from "./clouds.ts";
+import { noSuchSize, sizeText } from "./clouds.ts";
 import { type KeyPlace, type ProviderKey, placeOfKey } from "./keys.ts";
 import {
   ARCHIVE_LINK,
@@ -50,6 +50,9 @@ const STOPPED = ["stopped", "stopping", "suspended", "paused"];
 
 /** No such box: deleted, or never made. */
 export class NoBox extends Error {}
+
+/** No box was made, as the provider's plan has none of the size asked for. */
+export class NoSize extends StartRefused {}
 
 /** How long a provider says to wait before the next start, in ms, from the seconds it gives; or nothing. */
 export const waitOf = (seconds: unknown): number | undefined =>
@@ -659,7 +662,13 @@ export class BoxTarget implements Target {
   }
 
   refuses(job: JobRequest): string | undefined {
-    return notACommit(job, this.#provider);
+    const size = this.#sizeFor(job);
+    return notACommit(job, this.#provider) ?? (size === undefined ? undefined : noSuchSize(size, this.sizes));
+  }
+
+  /** The size of box that a job asks for itself: over the one its user chose. */
+  #sizeFor(job: Pick<JobRequest, "steps">): string | undefined {
+    return job.steps?.sizes?.[this.name];
   }
 
   fits(): boolean {
@@ -698,7 +707,8 @@ export class BoxTarget implements Target {
       let box: string;
       if (this.#stopped) throw new Error("the agent is stopping");
       try {
-        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, this.size, this.#plan);
+        const size = this.#sizeFor(job) ?? this.size;
+        box = await this.#boxes.create(boxName(job.id), job.id, this.#deleteAfter, size, this.#plan);
       } catch (error) {
         // It may have made one all the same (an answer lost): none is left behind.
         const swept = await this.#sweep(job.id).then(
@@ -707,6 +717,8 @@ export class BoxTarget implements Target {
         );
         // Refused, and yet it can't be seen that there is none: not surely.
         if (error instanceof StartRefused && !swept) throw new Error(error.message);
+        // It is the job that asked for this size: the jobs that don't still start here.
+        if (error instanceof NoSize && this.#sizeFor(job) !== undefined) throw new Error(error.message);
         throw error;
       }
       try {

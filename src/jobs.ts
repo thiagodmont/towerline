@@ -49,6 +49,8 @@ import {
   roomNotes,
   routingProblems,
   runsForOutside,
+  sizeMissing,
+  sizesOn,
   TARGET_NAMES,
 } from "./routing.ts";
 import {
@@ -127,6 +129,8 @@ export interface ProjectJob {
   locks: string[];
   /** Those it needs on one of the queue's targets only, by target, when it has some. */
   locksOn?: Record<string, string[]>;
+  /** The size of the machine it asks for, by target, when it asks for one. */
+  sizes?: Record<string, string>;
   /** What the user's machine that runs it must have. */
   labels: string[];
   /** Some of them are its own, and let a command leave this machine: not in `--json`. */
@@ -210,14 +214,25 @@ function placement(
   routing: JobRouting,
 ): Pick<
   ProjectJob,
-  "targets" | "weight" | "locks" | "locksOn" | "labels" | "ownLabels" | "outside" | "outsideSaid" | "container"
+  | "targets"
+  | "weight"
+  | "locks"
+  | "locksOn"
+  | "sizes"
+  | "labels"
+  | "ownLabels"
+  | "outside"
+  | "outsideSaid"
+  | "container"
 > {
   const { targets, weight, locks, locksOn, labels, ownLabels, outside, container } = routing;
+  const sizes = sizesOn(routing, targets);
   return {
     targets,
     weight,
     locks,
     ...(locksOn === undefined ? {} : { locksOn }),
+    ...(Object.keys(sizes).length === 0 ? {} : { sizes }),
     labels,
     ...(ownLabels === undefined ? {} : { ownLabels }),
     outside: runsForOutside(routing),
@@ -363,14 +378,23 @@ export function projectJob(job: WorkflowJob, settings: Settings = NO_SETTINGS): 
 
 /**
  * What keeps a workflow's job from each of these places, by its settings there: a step that needs a secret, left out
- * on some targets only (`skip` in `on:`). Those that can run it aren't in it.
+ * on some targets only (`skip` in `on:`), or a size that the plan of a cloud (`known`) doesn't have. Those that can run
+ * it aren't in it.
  */
-function barredFrom(job: WorkflowJob, settings: Settings, places: readonly string[], here = LOCAL) {
+function barredFrom(
+  job: WorkflowJob,
+  settings: Settings,
+  places: readonly string[],
+  here = LOCAL,
+  known?: readonly KnownTarget[],
+) {
   const barred: Record<string, string[]> = {};
+  const routing = jobRouting(settings.routing, job.key);
   for (const name of places) {
     // Towerline has no such target: a typo, which `placementProblem` says.
     if (!TARGET_NAMES.includes(name)) continue;
-    const why = blockersOn(job, settings, name === LOCAL ? here : name);
+    const size = sizeMissing(routing, name, known);
+    const why = [...blockersOn(job, settings, name === LOCAL ? here : name), ...(size === undefined ? [] : [size])];
     if (why.length > 0) barred[name] = why;
   }
   return barred;
@@ -399,9 +423,10 @@ function runnable(
   places: string[],
   options: Pick<Options, "detach">,
   sys: Pick<System, "env">,
+  known?: readonly KnownTarget[],
 ): { places: string[]; barred: Record<string, string[]> } | string {
   const slot = Boolean(sys.env.TOWERLINE_JOB) && options.detach !== true;
-  const barred = barredFrom(job, settings, slot ? [LOCAL] : places, sys.env[HERE_VAR] || LOCAL);
+  const barred = barredFrom(job, settings, slot ? [LOCAL] : places, sys.env[HERE_VAR] || LOCAL, known);
   if (Object.keys(barred).length === 0) return { places, barred };
   const able = places.filter((name) => barred[name] === undefined);
   if (!slot && able.length > 0) return { places: able, barred };
@@ -580,6 +605,7 @@ export function listJobs(found: readonly ProjectJob[], io: Io, here = true): voi
       ...(job.container === undefined ? [] : [`in a container of ${job.container}`]),
       ...(job.weight === 1 ? [] : [`weight ${job.weight}`]),
       ...locksSaid(job),
+      ...Object.entries(job.sizes ?? {}).map(([on, size]) => `size ${size} on ${on}`),
       ...(job.run === undefined ? [] : [`runs \`${job.run}\``]),
       ...(job.needs.length === 0 ? [] : [`needs ${job.needs.join(", ")}`]),
       ...(job.outsideSaid === undefined
@@ -1610,7 +1636,7 @@ async function runWorkflowJob(
   const container = containerOf(options, routing, run.sys);
   const labels = labelsNeeded(routing, run.sys);
   const hasLabels = hereHas(labels, run.known);
-  const able = runnable(job, settings, queueTargets(asked, othersRun(run.known)), options, run.sys);
+  const able = runnable(job, settings, queueTargets(asked, othersRun(run.known)), options, run.sys, run.known);
   if (typeof able === "string") {
     // Since it was checked: the machine that could run it was removed.
     say(able);
@@ -1984,6 +2010,7 @@ async function runEntry(
     },
     routing.env,
   );
+  const sizes = sizesOn(routing, targets);
   const request = {
     spec: { ...there, github: { ...spec.github, workspace: "", actor: "" } },
     runsOn,
@@ -1991,6 +2018,7 @@ async function runEntry(
     ...(pushed ? { pushed: true } : {}),
     ...(settings.dispatcher === undefined ? {} : { dispatcher: settings.dispatcher }),
     ...(container === undefined ? {} : { container }),
+    ...(Object.keys(sizes).length === 0 ? {} : { sizes }),
   };
   const { code, as } = await queueJob(
     job.key,
@@ -2090,7 +2118,12 @@ export async function placeJobs(found: readonly ProjectJob[], sys: System): Prom
             systemOf(job) ?? own.platform,
             own,
           );
-    const { barred = {} } = job;
+    // Its plan's sizes are the agent's to say: the rest was read with the settings.
+    const barred = { ...job.barred };
+    for (const name of Object.keys(job.sizes ?? {})) {
+      const why = sizeMissing(job, name, known);
+      if (why !== undefined) barred[name] = [...(barred[name] ?? []), why];
+    }
     const open = typeof places === "string" ? places : places.filter((name) => barred[name] === undefined);
     if (open.length === 0) {
       // None of them can run it: this machine's own reasons are its blockers already.
@@ -2262,7 +2295,8 @@ export async function misplacement(
           );
     if (typeof places === "string") return places;
     const job = found.jobs.find((one) => one.key === key);
-    const able = job === undefined ? { places, barred: {} } : runnable(job, found.settings, places, options, sys);
+    const able =
+      job === undefined ? { places, barred: {} } : runnable(job, found.settings, places, options, sys, known);
     if (typeof able === "string") return able;
     places = able.places;
     // Of the targets there are: one this machine didn't turn on is no one's to miss.

@@ -100,6 +100,7 @@ Teammates without Instabox aren't affected: their machines skip it.
 | What | On Instabox |
 | --- | --- |
 | **Jobs at once** | What your plan allows: 1 on the free plan, 100 on Pro. A box you made by hand takes one of them. `max_jobs` can lower it for a project. So can you, for all your projects (`towerline config set most.instabox 5`), since 0.33.0. |
+| **Size** | 4 processors and 8 GB, or another that your plan has: [for all your jobs](/docs/targets#how-many-jobs-at-once-and-on-what-machines), since 0.33.0, or [for one](/docs/targets#a-size-for-one-job), since 0.36.0. |
 | **Time** | [120 minutes](/docs/targets/cloud-jobs#how-long-it-may-run) for a job. Then it is stopped, and fails. |
 | **Cost** | Nothing on the free plan. Pro is $20 a month, which includes $20 of use: $0.004 an hour for each vCPU, and $0.00225 for each GiB of memory. A box is deleted once its job ended. When your computer sleeps by then, the box waits for it with the job's log, for some two hours at most, and that counts as use. |
 | **System** | Linux on x64 (Debian). A `macos-*` job never goes there. |
