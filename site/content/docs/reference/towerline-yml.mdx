@@ -37,7 +37,7 @@ Applies to every job, under the job's own settings.
     locks: { type: "string[]", description: "Locks every job holds while it runs, added to its own and the run's --lock.", default: "[]" },
     labels: { type: "string[]", description: "What the machine of yours that runs any job must have, added to the job's own. Since 0.32.0.", default: "[]" },
     outside: { type: "boolean", description: "Whether pull requests from forks and bots run a job on GitHub's machines, whatever its targets. Not for run: jobs. Since 0.30.0.", default: "true for a job with github in its targets, else false" },
-    on: { type: "mapping", description: "Per target, what applies there only: env, sudo and locks (since 0.26.0). Each target must be one a job runs on, or local, or github for jobs that say outside: true." },
+    on: { type: "mapping", description: "Per target, what applies there only: env, sudo, locks (since 0.26.0) and, for instabox, size (since 0.36.0), which a job's own goes over. Each target must be one a job runs on, or local, or github for jobs that say outside: true." },
   }}
 />
 

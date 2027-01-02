@@ -192,8 +192,10 @@ machine's, in `config.json`. Until 0.33.0 the agent read the first as it started
 - **A job may say its own** (TOW-133), for that one target (`on: { instabox: { size: 8x16 } }`), as the same file has to run on
   every target: over this machine's, which is for the jobs that don't say. It goes with the job's recipe (`Steps.sizes`), as it is
   needed before there is a box to read the settings on. A size that the plan doesn't have keeps that job alone from the cloud, as a
-  step it can't run there does (`docs/plan/routing.md` › Routing): it goes to its next target. When the provider refuses it
-  only as the box is asked for (the plan changed since), that job fails, and the cloud isn't shut for the others, as it is by any other refusal.
+  step it can't run there does (`docs/plan/routing.md` › Routing): its run looks at it before the job is queued, and it goes to its
+  next target. When the provider refuses it only as the box is asked for (the plan changed since, or never said its sizes), it
+  goes to its next target too, or fails when it has none, and the cloud isn't shut for the others, as it is by any other refusal.
+  This machine's own size has to be one that the plan has all the same: with another, the cloud takes no job until it is set right.
 
 ### What a user is told
 

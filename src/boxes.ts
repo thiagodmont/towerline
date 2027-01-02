@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LogCopy, PackCopy } from "./boxfiles.ts";
 import type { Git } from "./checkout.ts";
-import { noSuchSize, sizeText } from "./clouds.ts";
+import { sizeText } from "./clouds.ts";
 import { type KeyPlace, type ProviderKey, placeOfKey } from "./keys.ts";
 import {
   ARCHIVE_LINK,
@@ -20,6 +20,7 @@ import { cutText, keptOf, LOG_CAP } from "./logs.ts";
 import {
   type Job,
   type JobRequest,
+  NotNow,
   type Packed,
   type Remote,
   StartCanceled,
@@ -517,6 +518,8 @@ export class BoxTarget implements Target {
   readonly #size: () => string | undefined;
   /** Its plan, once a check has heard it. */
   #plan: Plan | undefined;
+  /** The sizes that its provider refused since, for a job that asked for one of its own. */
+  readonly #lacks = new Set<string>();
   readonly #deleteAfter: string;
   readonly #keepEveryMs: number;
   readonly #pushWaitMs: number;
@@ -624,6 +627,7 @@ export class BoxTarget implements Target {
     this.#answered = nth;
     this.#why = why;
     this.#plan = plan;
+    this.#lacks.clear();
   }
 
   /** Where its provider's key is now, when it can have one. */
@@ -663,7 +667,11 @@ export class BoxTarget implements Target {
 
   refuses(job: JobRequest): string | undefined {
     const size = this.#sizeFor(job);
-    return notACommit(job, this.#provider) ?? (size === undefined ? undefined : noSuchSize(size, this.sizes));
+    // Not by what its plan is known to have: a run looks at that before it queues a job, and one that waits would wait on.
+    return (
+      notACommit(job, this.#provider) ??
+      (size !== undefined && this.#lacks.has(size) ? `its plan has no box of ${sizeText(size)}` : undefined)
+    );
   }
 
   /** The size of box that a job asks for itself: over the one its user chose. */
@@ -717,9 +725,11 @@ export class BoxTarget implements Target {
         );
         // Refused, and yet it can't be seen that there is none: not surely.
         if (error instanceof StartRefused && !swept) throw new Error(error.message);
-        // It is the job that asked for this size: the jobs that don't still start here.
-        if (error instanceof NoSize && this.#sizeFor(job) !== undefined) throw new Error(error.message);
-        throw error;
+        const own = this.#sizeFor(job);
+        if (!(error instanceof NoSize) || own === undefined) throw error;
+        // It is the job that asked for this size: it goes to its next target, and those that don't still start here.
+        this.#lacks.add(own);
+        throw job.targets.length > 1 ? new NotNow(error.message) : new Error(error.message);
       }
       try {
         await this.#boxes.push(box, staged, this.#dir);

@@ -591,7 +591,8 @@ export function jobRouting(routing: Routing, key: string, target: string = LOCAL
   );
   const sizes = Object.fromEntries(
     SIZED.flatMap((name) => {
-      const size = own.on?.[name]?.size ?? defaults.on?.[name]?.size;
+      // A command never runs on a cloud.
+      const size = own.run === undefined ? (own.on?.[name]?.size ?? defaults.on?.[name]?.size) : undefined;
       return size === undefined ? [] : [[name, size]];
     }),
   );

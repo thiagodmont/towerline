@@ -838,6 +838,7 @@ jobs:
   w/big: { on: { instabox: { size: 8x16 } } }
   w/only: { targets: [instabox], on: { instabox: { size: 8x16 } } }
   w/here: { targets: [local] }
+  do/lint: { run: 'true' }
 `);
     const { sys } = machine();
     const listed = async () => (await towerline(sys, "jobs")).out.split("\n").map((line) => line.replace(/ +/g, " "));
@@ -846,11 +847,12 @@ jobs:
       "w/only runs elsewhere · on instabox · size 8x16 on instabox",
       "w/plain runs here · on instabox, local · size 4x8 on instabox",
       "w/here runs here",
+      "do/lint runs here · on instabox, local · runs `true`",
       "",
     ]);
     const { jobs } = JSON.parse((await towerline(sys, "jobs", "--json")).out);
     expect(jobs.map((job: ProjectJob) => job.sizes)).toEqual([
-      ...[{ instabox: "8x16" }, { instabox: "8x16" }, { instabox: "4x8" }, undefined],
+      ...[{ instabox: "8x16" }, { instabox: "8x16" }, { instabox: "4x8" }, undefined, undefined],
     ]);
     const passed = { state: "passed", exitCode: 0, result: { result: "success", outputs: {} } } as const;
     const big = towerline(sys, "run", "--job", "w/big");
